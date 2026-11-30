@@ -1,0 +1,11 @@
+node_modules/
+.next/
+out/
+dist/
+.env*
+.secrets
+.DS_Store
+*.log
+*.tsbuildinfo
+next-env.d.ts
+coverage/

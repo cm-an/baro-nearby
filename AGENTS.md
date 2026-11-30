@@ -1,0 +1,20 @@
+# 바로여기 작업 안내
+
+- 먼저 `README.md`와 `docs/PRD.md`의 현재 범위와 미검증 항목을 확인한다.
+- Next.js 16.4.5 App Router, React 19.3.1, TypeScript strict, Tailwind v4, pnpm 10을 사용한다. Next API 변경 시 설치된 `node_modules/next/dist/docs/`의 관련 가이드를 먼저 읽는다.
+- `src/app`은 진입점, `src/features/nearby`가 지도·검색·즐겨찾기 기능을 소유한다. MetLife 저장소의 인증·API·배포 설정을 가져오지 않는다.
+- 입력 폼은 React Hook Form, 브라우저 상태는 클라이언트 컴포넌트와 훅으로 관리한다. Leaflet은 브라우저에서만 불러오며 언마운트 시 정리한다.
+- 기존 전역 스타일과 Tailwind 토큰을 재사용한다. CSS Modules는 추가하지 않는다.
+- API 키 발급 전 기본 모드는 예시 데이터다. 예시와 실제 결과를 섞거나 실제 검색이 검증된 것처럼 표시하지 않는다.
+- `.env*`, `.secrets`, API 키를 커밋하지 않는다.
+- 변경 후 관련 테스트, `pnpm check:types`, `pnpm build`를 실행한다. 지도·즐겨찾기 변경은 모바일 브라우저에서도 확인한다.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

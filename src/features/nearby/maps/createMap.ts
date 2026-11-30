@@ -1,0 +1,278 @@
+import type { Marker } from 'leaflet'
+import {
+	buildOverpassQuery,
+	escapeHtml,
+	normalizePlaces,
+} from '../model/search'
+import type {
+	Brand,
+	Coordinate,
+	MapController,
+	OsmElement,
+} from '../model/types'
+
+export async function createMap(
+	container: HTMLElement,
+	center: Coordinate,
+	onMove: () => void,
+	signal: AbortSignal,
+): Promise<MapController> {
+	const key = process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY
+	if (key) return createKakaoMap(container, center, onMove, signal, key)
+	const L = await import('leaflet')
+	signal.throwIfAborted()
+	const map = L.map(container, {
+		zoomControl: false,
+		minZoom: 6,
+		maxZoom: 19,
+	}).setView([center.lat, center.lng], 15)
+	L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+		attribution:
+			'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+		maxZoom: 19,
+		keepBuffer: 1,
+	}).addTo(map)
+	map.attributionControl.setPrefix(false)
+	const observer = new ResizeObserver(() =>
+		map.invalidateSize({ animate: false, pan: false }),
+	)
+	observer.observe(container)
+	map.on('dragend', onMove)
+	let markers: {
+		id: string
+		marker: Marker
+		brand: Brand
+		lat: number
+		lng: number
+	}[] = []
+	let origin: Marker | undefined
+	const icon = (brand: Brand, active = false) =>
+		L.divIcon({
+			className: `store-pin-wrapper${active ? ' active' : ''}`,
+			html: `<div class="store-pin" style="--brand-color:${brand.color}"><span>${escapeHtml(brand.mark)}</span></div>`,
+			iconSize: [39, 48],
+			iconAnchor: [19, 44],
+			tooltipAnchor: [0, -45],
+		})
+	return {
+		provider: 'osm',
+		getCenter: () => ({ lat: map.getCenter().lat, lng: map.getCenter().lng }),
+		setCenter: p => {
+			map.setView([p.lat, p.lng], 15, { animate: false })
+		},
+		zoom: delta => {
+			map.setZoom(map.getZoom() + delta)
+		},
+		setOrigin(p, gps) {
+			origin?.remove()
+			origin = L.marker([p.lat, p.lng], {
+				interactive: false,
+				zIndexOffset: 100,
+				icon: L.divIcon({
+					className: '',
+					html: `<div class="center-dot${gps ? '' : ' manual'}"></div>`,
+					iconSize: [15, 15],
+					iconAnchor: [7, 7],
+				}),
+			}).addTo(map)
+		},
+		showPlaces(places, brand, select) {
+			markers.forEach(m => m.marker.remove())
+			markers = places.map(p => {
+				const marker = L.marker([p.lat, p.lng], {
+					icon: icon(brand),
+					title: p.name,
+					alt: `${p.name} 지도에서 선택`,
+					keyboard: true,
+				}).addTo(map)
+				marker.bindTooltip(escapeHtml(p.name), {
+					direction: 'top',
+					className: 'map-label',
+				})
+				marker.on('click', () => select(p.id))
+				return { id: p.id, marker, brand, lat: p.lat, lng: p.lng }
+			})
+		},
+		select(id, pan = false) {
+			markers.forEach(m => {
+				m.marker
+					.setIcon(icon(m.brand, m.id === id))
+					.setZIndexOffset(m.id === id ? 900 : 0)
+				if (m.id === id) {
+					m.marker.openTooltip()
+					if (pan) map.panTo([m.lat, m.lng], { animate: false })
+				} else m.marker.closeTooltip()
+			})
+		},
+		async search(brand, point, radius, requestSignal) {
+			const query = buildOverpassQuery(brand, point, radius)
+			const endpoint =
+				process.env.NEXT_PUBLIC_OVERPASS_URL ||
+				'https://overpass.kumi.systems/api/interpreter'
+			const response = await fetch(
+				`${endpoint}?${new URLSearchParams({ data: query })}`,
+				{ signal: requestSignal },
+			)
+			if (!response.ok)
+				throw new Error(
+					response.status === 429
+						? '검색 요청이 많아요. 잠시 후 다시 찾아주세요.'
+						: '매장 검색에 연결하지 못했어요. 잠시 후 다시 찾아주세요.',
+				)
+			const data = (await response.json()) as {
+				elements?: OsmElement[]
+				remark?: string
+			}
+			if (data.remark)
+				throw new Error(
+					'검색 서버의 응답이 늦어지고 있어요. 잠시 후 다시 찾아주세요.',
+				)
+			return normalizePlaces(data.elements || [], point)
+		},
+		destroy() {
+			observer.disconnect()
+			map.remove()
+		},
+	}
+}
+
+let sdkPromise: Promise<KakaoMaps> | undefined
+
+async function createKakaoMap(
+	container: HTMLElement,
+	center: Coordinate,
+	onMove: () => void,
+	signal: AbortSignal,
+	key: string,
+): Promise<MapController> {
+	sdkPromise ??= new Promise<KakaoMaps>((resolve, reject) => {
+		const script = document.createElement('script')
+		script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(key)}&libraries=services&autoload=false`
+		script.onload = () => {
+			const maps = window.kakao?.maps
+			if (!maps) {
+				sdkPromise = undefined
+				reject(new Error('카카오 지도 키와 등록된 도메인을 확인해주세요.'))
+				return
+			}
+			maps.load(() => resolve(maps))
+		}
+		script.onerror = () => {
+			sdkPromise = undefined
+			reject(new Error('카카오 지도를 불러오지 못했어요.'))
+		}
+		document.head.append(script)
+	})
+	const maps = await sdkPromise
+	signal.throwIfAborted()
+	const map = new maps.Map(container, {
+		center: new maps.LatLng(center.lat, center.lng),
+		level: 5,
+	})
+	const service = new maps.services.Places()
+	const observer = new ResizeObserver(() => map.relayout())
+	observer.observe(container)
+	maps.event.addListener(map, 'dragend', onMove)
+	let markers: {
+		id: string
+		overlay: KakaoOverlay
+		element: HTMLButtonElement
+		point: Coordinate
+	}[] = []
+	let origin: KakaoOverlay | undefined
+	return {
+		provider: 'kakao',
+		getCenter: () => ({
+			lat: map.getCenter().getLat(),
+			lng: map.getCenter().getLng(),
+		}),
+		setCenter: p => map.setCenter(new maps.LatLng(p.lat, p.lng)),
+		zoom: delta =>
+			map.setLevel(Math.max(1, Math.min(14, map.getLevel() - delta))),
+		setOrigin(p, gps) {
+			origin?.setMap(null)
+			const dot = document.createElement('div')
+			dot.className = `center-dot${gps ? '' : ' manual'}`
+			origin = new maps.CustomOverlay({
+				position: new maps.LatLng(p.lat, p.lng),
+				content: dot,
+				map,
+			})
+		},
+		showPlaces(places, brand, select) {
+			markers.forEach(m => m.overlay.setMap(null))
+			markers = places.map(p => {
+				const element = document.createElement('button')
+				element.className = 'store-pin-wrapper'
+				element.setAttribute('aria-label', p.name)
+				element.innerHTML = `<div class="store-pin" style="--brand-color:${brand.color}"><span>${escapeHtml(brand.mark)}</span></div>`
+				element.onclick = () => select(p.id)
+				const overlay = new maps.CustomOverlay({
+					position: new maps.LatLng(p.lat, p.lng),
+					content: element,
+					yAnchor: 1.2,
+					map,
+				})
+				return { id: p.id, overlay, element, point: p }
+			})
+		},
+		select(id, pan = false) {
+			markers.forEach(m => {
+				m.element.classList.toggle('active', m.id === id)
+				m.overlay.setZIndex(m.id === id ? 900 : 0)
+				if (m.id === id && pan)
+					map.panTo(new maps.LatLng(m.point.lat, m.point.lng))
+			})
+		},
+		search(brand, point, radius, requestSignal) {
+			return new Promise((resolve, reject) => {
+				requestSignal.throwIfAborted()
+				const abort = () => reject(new DOMException('Aborted', 'AbortError'))
+				requestSignal.addEventListener('abort', abort, { once: true })
+				service.keywordSearch(
+					brand.query,
+					(data, status) => {
+						requestSignal.removeEventListener('abort', abort)
+						if (requestSignal.aborted) return
+						if (status === maps.services.Status.ZERO_RESULT) {
+							resolve([])
+							return
+						}
+						if (status !== maps.services.Status.OK) {
+							reject(
+								new Error('매장을 찾지 못했어요. 잠시 후 다시 검색해주세요.'),
+							)
+							return
+						}
+						resolve(
+							data.map(p => ({
+								id: p.id,
+								name: p.place_name,
+								lat: Number(p.y),
+								lng: Number(p.x),
+								address: p.road_address_name || p.address_name,
+								phone: p.phone || '',
+								distance: Number(p.distance),
+								url: p.place_url,
+								source: 'kakao',
+							})),
+						)
+					},
+					{
+						location: new maps.LatLng(point.lat, point.lng),
+						radius,
+						sort: maps.services.SortBy.DISTANCE,
+						size: 15,
+					},
+				)
+			})
+		},
+		destroy() {
+			observer.disconnect()
+			markers.forEach(m => m.overlay.setMap(null))
+			origin?.setMap(null)
+			maps.event.removeListener(map, 'dragend', onMove)
+			container.replaceChildren()
+		},
+	}
+}

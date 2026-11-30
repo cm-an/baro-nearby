@@ -1,0 +1,449 @@
+'use client'
+
+import Image from 'next/image'
+import Link from 'next/link'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useForm } from 'react-hook-form'
+import Icon from '@components/Icon'
+import Modal from '@components/Modal'
+import { BRANDS, REGIONS } from './model/catalog'
+import { distanceMeters, findBrand } from './model/search'
+import type { Brand, Coordinate, MapController } from './model/types'
+import { useFavorites } from './hooks/useFavorites'
+import { useNearbyPlaces } from './hooks/useNearbyPlaces'
+import BrandDialog from './components/BrandDialog'
+import BrandMark from './components/BrandMark'
+import MapCanvas from './components/MapCanvas'
+import PlacesPanel from './components/PlacesPanel'
+
+export default function NearbyApp() {
+	const [brand, setBrand] = useState(BRANDS[0])
+	const [origin, setOrigin] = useState({
+		center: { lat: REGIONS[0].lat, lng: REGIONS[0].lng },
+		name: REGIONS[0].name,
+		gps: false,
+	})
+	const [radius, setRadius] = useState(3000)
+	const [selected, setSelected] = useState<string | null>(null)
+	const [map, setMap] = useState<MapController | null>(null)
+	const [mapError, setMapError] = useState('')
+	const [moved, setMoved] = useState(false)
+	const [expanded, setExpanded] = useState(false)
+	const [locating, setLocating] = useState(false)
+	const [modal, setModal] = useState<
+		'brands' | 'edit' | 'region' | 'info' | null
+	>(null)
+	const [live, setLive] = useState(false)
+	const [toast, setToast] = useState('')
+	const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+		undefined,
+	)
+	const mounted = useRef(true)
+	const notify = useCallback((message: string) => {
+		clearTimeout(toastTimer.current)
+		setToast(message)
+		toastTimer.current = setTimeout(() => setToast(''), 2600)
+	}, [])
+	const { favorites, toggle, move } = useFavorites(notify)
+	const { register, handleSubmit, reset, setFocus } = useForm<{
+		query: string
+	}>({ defaultValues: { query: '' } })
+	const preview = !process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY && !live
+	const result = useNearbyPlaces(map, brand, origin.center, radius, preview)
+	const selectedId = result.places.some(p => p.id === selected)
+		? selected
+		: result.places[0]?.id || null
+
+	useEffect(() => {
+		mounted.current = true
+		setLive(new URLSearchParams(window.location.search).get('live') === '1')
+		return () => {
+			mounted.current = false
+			clearTimeout(toastTimer.current)
+		}
+	}, [])
+
+	function choose(next: Brand) {
+		setBrand(next)
+		setSelected(null)
+		setModal(null)
+		reset()
+	}
+	function updateOrigin(center: Coordinate, name: string, gps = false) {
+		setOrigin({ center, name, gps })
+		setSelected(null)
+		setMoved(false)
+	}
+	function select(id: string) {
+		setSelected(id)
+		map?.select(id, true)
+	}
+	function locate() {
+		if (!navigator.geolocation) {
+			notify('위치를 사용할 수 없어요. 지역을 직접 선택해주세요.')
+			setModal('region')
+			return
+		}
+		setLocating(true)
+		notify('현재 위치를 확인하고 있어요')
+		navigator.geolocation.getCurrentPosition(
+			position => {
+				if (!mounted.current) return
+				setLocating(false)
+				setModal(null)
+				updateOrigin(
+					{ lat: position.coords.latitude, lng: position.coords.longitude },
+					'내 위치',
+					true,
+				)
+			},
+			error => {
+				if (!mounted.current) return
+				setLocating(false)
+				setModal('region')
+				notify(
+					error.code === 1
+						? '위치 권한이 꺼져 있어요. 지역을 직접 선택해주세요.'
+						: '위치를 확인하지 못했어요. 지역을 직접 선택해주세요.',
+				)
+			},
+			{ enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 },
+		)
+	}
+
+	return (
+		<>
+			<main className={`app ${expanded ? 'list-expanded' : ''}`}>
+				<aside className='sidebar' aria-label='주변 매장 찾기'>
+					<header className='app-header'>
+						<Link href='/' className='wordmark' aria-label='바로여기 홈'>
+							<span className='logo-pin'>
+								<Image src='/icon.svg' width={28} height={28} alt='' />
+							</span>
+							바로여기<span className='wordmark-dot'>.</span>
+						</Link>
+						<button
+							className='icon-button'
+							aria-label='서비스 이용 안내'
+							onClick={() => setModal('info')}
+						>
+							<Icon name='info' />
+						</button>
+					</header>
+					<section className='search-panel'>
+						<div className='location-line'>
+							<button
+								className='location-button'
+								onClick={() => setModal('region')}
+							>
+								<Icon name='pin' />
+								<span>{origin.name} 주변</span>
+								<Icon name='chevron' className='small down' />
+							</button>
+							<span className='location-caption'>
+								{origin.gps ? '내 위치 기준' : '검색 기준 위치'}
+							</span>
+						</div>
+						<form
+							className='search-box'
+							role='search'
+							onSubmit={handleSubmit(({ query }) => {
+								const text = query.trim()
+								if (!text) {
+									setFocus('query')
+									return
+								}
+								choose(
+									findBrand(text) || {
+										id: 'custom',
+										name: text,
+										query: text,
+										mark: text.slice(0, 1),
+										color: '#EF512E',
+										bg: '#FFF1EB',
+									},
+								)
+							})}
+						>
+							<Icon name='search' />
+							<input
+								type='search'
+								placeholder='어디를 찾고 있나요?'
+								aria-label='주변에서 찾을 브랜드나 장소'
+								maxLength={60}
+								autoComplete='off'
+								enterKeyHint='search'
+								{...register('query')}
+							/>
+							<button
+								type='submit'
+								className='search-submit'
+								aria-label='장소 검색'
+							>
+								검색
+							</button>
+						</form>
+						<div className='favorites-heading'>
+							<h1>내가 자주 찾는 곳</h1>
+							<button className='text-button' onClick={() => setModal('edit')}>
+								편집
+							</button>
+						</div>
+						<div className='favorites-strip' aria-label='즐겨찾는 브랜드'>
+							{favorites
+								.flatMap(id => BRANDS.filter(b => b.id === id))
+								.map(b => (
+									<button
+										key={b.id}
+										className='favorite'
+										aria-label={`주변 ${b.name} 검색`}
+										aria-pressed={brand.id === b.id}
+										onClick={() => choose(b)}
+									>
+										<BrandMark brand={b} />
+										<span className='favorite-name'>{b.name}</span>
+									</button>
+								))}
+							<button
+								className='favorite add'
+								aria-label='즐겨찾는 브랜드 추가'
+								onClick={() => setModal('brands')}
+							>
+								<span className='brand-mark'>
+									<Icon name='plus' />
+								</span>
+								<span className='favorite-name'>추가</span>
+							</button>
+						</div>
+						<div className='discovery-line'>
+							<span>다른 브랜드도 궁금하다면</span>
+							<button
+								className='browse-button'
+								onClick={() => setModal('brands')}
+							>
+								브랜드 둘러보기
+								<Icon name='chevron' className='small' />
+							</button>
+						</div>
+					</section>
+					{mapError && (
+						<p className='result-status' role='alert'>
+							{mapError}
+						</p>
+					)}
+					<PlacesPanel
+						{...result}
+						brand={brand}
+						preview={preview}
+						locationName={origin.name}
+						radius={radius}
+						selectedId={selectedId}
+						expanded={expanded}
+						onExpand={() => setExpanded(value => !value)}
+						onRadius={value => {
+							setRadius(value)
+							setSelected(null)
+						}}
+						onSelect={select}
+						onRegion={() => setModal('region')}
+						onRetry={result.retry}
+						notify={notify}
+					/>
+					<footer className='sidebar-footer'>
+						<span>익숙한 곳을, 더 가깝게.</span>
+						<button className='text-button' onClick={() => setModal('info')}>
+							지도 정보
+						</button>
+					</footer>
+				</aside>
+				<section className='map-panel' aria-label='주변 매장 지도'>
+					<MapCanvas
+						center={origin.center}
+						gps={origin.gps}
+						brand={brand}
+						places={result.places}
+						selectedId={selectedId}
+						onSelect={setSelected}
+						onReady={setMap}
+						onError={setMapError}
+						onMove={() => {
+							if (map)
+								setMoved(distanceMeters(origin.center, map.getCenter()) > 80)
+						}}
+					/>
+					<div className='map-topline'>
+						<span className='map-tag'>
+							<span className='map-tag-pin' />
+							{preview ? '예시 매장 미리보기' : '내 주변, 한 번에'}
+						</span>
+						<span className='map-help'>
+							브랜드를 누르면 가까운 매장이 보여요
+						</span>
+					</div>
+					<button
+						className='research-button'
+						hidden={!moved}
+						onClick={() => {
+							if (map) updateOrigin(map.getCenter(), '지도 중심')
+						}}
+					>
+						<Icon name='refresh' />이 지역에서 다시 찾기
+					</button>
+					<div className='map-controls'>
+						<button
+							className='map-control'
+							aria-label='내 위치에서 검색'
+							disabled={locating}
+							onClick={locate}
+						>
+							<Icon name='locate' />
+						</button>
+						<div className='zoom-controls'>
+							<button
+								className='map-control'
+								aria-label='지도 확대'
+								onClick={() => map?.zoom(1)}
+							>
+								<Icon name='plus' />
+							</button>
+							<button
+								className='map-control minus'
+								aria-label='지도 축소'
+								onClick={() => map?.zoom(-1)}
+							>
+								−
+							</button>
+						</div>
+					</div>
+					<div className='map-location-hint' hidden={origin.gps}>
+						<Icon name='locate' className='small' />내 위치를 켜면 더 가까운
+						곳을 찾을 수 있어요
+					</div>
+				</section>
+			</main>
+			{(modal === 'brands' || modal === 'edit') && (
+				<BrandDialog
+					editing={modal === 'edit'}
+					favorites={favorites}
+					onToggle={id => {
+						toggle(id)
+						notify(
+							`${BRANDS.find(b => b.id === id)?.name} ${favorites.includes(id) ? '즐겨찾기를 해제했어요' : '즐겨찾기에 추가했어요'}`,
+						)
+					}}
+					onMove={move}
+					onChoose={choose}
+					onClose={() => setModal(null)}
+				/>
+			)}
+			{modal === 'region' && (
+				<Modal
+					title='검색 지역 바꾸기'
+					kicker='어디에서 찾을까요?'
+					onClose={() => setModal(null)}
+					footer='위치 권한 없이도 지도를 움직여 사용할 수 있어요.'
+				>
+					<button
+						className='region-locate'
+						onClick={locate}
+						disabled={locating}
+					>
+						<Icon name='locate' />
+						현재 내 위치 사용
+					</button>
+					<p className='region-instruction'>
+						지역을 선택하거나 지도를 움직여 검색할 수 있어요.
+					</p>
+					<div className='region-grid'>
+						{REGIONS.map(region => (
+							<button
+								key={region.name}
+								className='region-item'
+								onClick={() => {
+									updateOrigin(
+										{ lat: region.lat, lng: region.lng },
+										region.name,
+									)
+									setModal(null)
+								}}
+							>
+								{region.name}
+								<span>{region.sub}</span>
+							</button>
+						))}
+					</div>
+				</Modal>
+			)}
+			{modal === 'info' && (
+				<Modal
+					title='바로여기 사용하기'
+					kicker='익숙한 곳을, 더 가깝게.'
+					onClose={() => setModal(null)}
+				>
+					<div className='info-content'>
+						<div className='info-row'>
+							<Icon name='star' />
+							<div>
+								<h3>브랜드를 저장하고, 한 번에 검색</h3>
+								<p>
+									별표로 즐겨찾기를 추가하세요. 편집에서 순서를 바꿀 수 있어요.
+								</p>
+							</div>
+						</div>
+						<div className='info-row'>
+							<Icon name='locate' />
+							<div>
+								<h3>내 주변에서도, 새로운 동네에서도</h3>
+								<p>
+									위치 버튼을 누르거나 지도를 움직여 원하는 지역에서 찾아보세요.
+									거리는 검색 중심에서의 직선거리예요.
+								</p>
+							</div>
+						</div>
+						<div className='info-row'>
+							<Icon name='plus' />
+							<div>
+								<h3>홈 화면에서 바로 열기</h3>
+								<p>
+									iPhone은 Safari 공유 메뉴에서 ‘홈 화면에 추가’, Android는
+									브라우저 메뉴에서 ‘홈 화면에 추가’를 선택하세요.
+								</p>
+							</div>
+						</div>
+						<div className='info-row'>
+							<Icon name='info' />
+							<div>
+								<h3>지도와 매장 정보</h3>
+								<p>
+									{preview
+										? '지금은 화면과 조작을 확인하는 버전이에요. 매장과 위치는 예시 데이터이며 실제 매장을 뜻하지 않아요. 길찾기는 실제 매장 검색을 연결한 후 사용할 수 있어요.'
+										: map?.provider === 'kakao'
+											? '카카오맵의 매장 정보를 사용해요. 방문 전 실제 영업 상태를 확인해주세요.'
+											: '공개 지도에 등록된 매장만 표시돼요. 정보가 누락되거나 실제와 다를 수 있어요.'}
+								</p>
+								<p>
+									즐겨찾기만 이 브라우저에 저장해요. 검색 위치는 지도·검색
+									제공업체에 전달되며 기기에 따로 저장하지 않아요.
+								</p>
+								<a
+									href='https://www.openstreetmap.org/copyright'
+									target='_blank'
+									rel='noopener noreferrer'
+								>
+									OpenStreetMap 데이터·라이선스
+								</a>
+							</div>
+						</div>
+					</div>
+				</Modal>
+			)}
+			<div
+				className={`toast ${toast ? 'visible' : ''}`}
+				role='status'
+				aria-live='polite'
+			>
+				{toast}
+			</div>
+		</>
+	)
+}

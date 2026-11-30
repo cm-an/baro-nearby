@@ -1,0 +1,55 @@
+export type Coordinate = { lat: number; lng: number }
+export type CategoryId =
+	'all' | 'life' | 'convenience' | 'coffee' | 'fuel' | 'food'
+export type Category = { id: CategoryId; name: string }
+export type Brand = {
+	id: string
+	name: string
+	query: string
+	pattern?: string
+	mark: string
+	color: string
+	bg: string
+	category?: CategoryId
+	description?: string
+	fuel?: boolean
+	food?: boolean
+}
+export type Region = Coordinate & { name: string; sub: string }
+export type Place = Coordinate & {
+	id: string
+	name: string
+	address: string
+	distance: number
+	source: 'preview' | 'osm' | 'kakao'
+	phone: string
+	url?: string
+}
+export type OsmElement = {
+	id: number
+	type: string
+	lat?: number
+	lon?: number
+	center?: { lat: number; lon: number }
+	tags?: Record<string, string>
+}
+export type MapController = {
+	provider: 'osm' | 'kakao'
+	getCenter: () => Coordinate
+	setCenter: (point: Coordinate) => void
+	setOrigin: (point: Coordinate, gps: boolean) => void
+	zoom: (delta: number) => void
+	showPlaces: (
+		places: Place[],
+		brand: Brand,
+		select: (id: string) => void,
+	) => void
+	select: (id: string | null, pan?: boolean) => void
+	search: (
+		brand: Brand,
+		point: Coordinate,
+		radius: number,
+		signal: AbortSignal,
+	) => Promise<Place[]>
+	destroy: () => void
+}

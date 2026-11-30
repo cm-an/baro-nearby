@@ -1,0 +1,27 @@
+export type IconName =
+	| 'search'
+	| 'pin'
+	| 'locate'
+	| 'plus'
+	| 'close'
+	| 'star'
+	| 'chevron'
+	| 'refresh'
+	| 'info'
+	| 'route'
+	| 'phone'
+	| 'grid'
+
+export default function Icon({
+	name,
+	className = '',
+}: {
+	name: IconName
+	className?: string
+}) {
+	return (
+		<svg className={`icon ${className}`} aria-hidden='true'>
+			<use href={`/icons.svg#i-${name}`} />
+		</svg>
+	)
+}

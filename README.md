@@ -1,0 +1,64 @@
+# 바로여기
+
+[GitHub 저장소](https://github.com/cm-an/baro-nearby) · 비공개 · 기본 브랜치 `main`
+
+자주 찾는 브랜드를 한 번 눌러 주변 지점을 찾는 모바일 웹. 현재는 API 키 발급 전 **예시 매장으로 화면·조작을 확인하는 단계**다.
+
+## 기술 구성
+
+`metlife-gap`의 현재 `package.json`을 기준으로 Next.js **16.4.5**, React/React DOM **19.3.1**, TypeScript **5.9.3**, Tailwind CSS **4**, pnpm **10**과 App Router를 사용한다. 검색 입력은 React Hook Form으로 관리한다. 기존 프로토타입을 React 컴포넌트·훅·타입으로 옮겼다.
+
+## 실행
+
+Node.js 22와 pnpm 10을 기준으로 한다.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+개발 주소: <http://localhost:3400>. `metlife-gap`의 3300 포트와 겹치지 않는다.
+
+현재 셸의 pnpm 버전이 10이 아니면 전역 설치를 바꾸지 않고 아래처럼 실행할 수 있다.
+
+```sh
+npx --yes pnpm@10.14.0 dev
+```
+
+```sh
+pnpm check:types
+pnpm test
+pnpm build
+pnpm start
+```
+
+## 구조
+
+- `src/app/`: App Router 진입점, 레이아웃, 웹 앱 manifest.
+- `src/features/nearby/`: 화면과 브랜드·지역·매장 컴포넌트, 즐겨찾기/검색 훅, 지도 어댑터, 도메인 타입.
+- `src/components/`: 아이콘, 공통 모달.
+- `src/styles/`: Tailwind v4 토큰과 기존 프로토타입의 전역 스타일.
+- `public/`: 아이콘과 SVG 심볼.
+- `docs/PRD.md`: 문제·범위·수용 기준.
+
+경로 별칭은 GAP과 같이 `@app/*`, `@components/*`, `@features/*`, `@styles/*`, `@app-types/*`를 사용한다.
+
+## API 키 없이 확인
+
+기본 모드에서는 실제 OpenStreetMap 바탕 지도 위에 **예시 매장**을 표시한다. 브랜드 선택, 즐겨찾기 추가·해제·정렬·새로고침 유지, 직접 검색, 반경 선택, 지역 변경과 지도 선택을 확인할 수 있다. 예시 매장에서 길찾기는 실제 외부 장소로 연결하지 않는다.
+
+`?live=1`은 공개 Overpass 실제 검색을 시도하는 선택 모드다. 공용 서버 응답 지연과 국내 매장 누락이 있어 출시용 데이터로 사용하지 않는다. 검색 실패 시 예시 데이터로 대체하지 않는다. 지도 출처 표시를 유지하고 오프라인 타일 다운로드·미리 받기는 제공하지 않는다.
+
+## 카카오 연결 — 키 발급 후
+
+카카오 지도+Places 검색 어댑터를 분리해 두었다. [공식 가이드](https://apis.map.kakao.com/web/guide/)에 따라 소유한 앱의 JavaScript 키, 지도 사용 설정과 `http://localhost:3400` 도메인 등록을 준비한다.
+
+로컬 `.env.local`에 `NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY`를 설정하고 개발 서버를 다시 시작한다. JavaScript 키는 브라우저용 식별자이며 도메인 제한을 적용한다. REST 키·Admin 키를 넣지 않는다. 환경 파일과 키는 Git에 커밋하지 않는다. 현재 실제 키를 사용한 통합 검증은 수행하지 않았다.
+
+카카오 검색은 첫 페이지 최대 15개, 공개 검색은 거리순 최대 30개를 표시한다. 주변 매장 전체 수를 의미하지 않는다. 공개 검색 엔드포인트는 필요하면 `NEXT_PUBLIC_OVERPASS_URL`로 변경할 수 있다.
+
+## 개인정보와 저장
+
+즐겨찾기 ID와 순서만 해당 브라우저의 localStorage에 저장한다. 위치 권한은 내 위치 버튼을 눌렀을 때만 요청한다. 위치와 검색어 이력은 영구 저장하지 않으며 검색·지도 제공자에 필요한 좌표와 검색어가 전달된다. 서버 DB·로그인·추적 도구는 없다.
+
+이 프로젝트는 로컬 개발용으로 구성했다. 기존 Sites 배포 프로젝트·Git 정보·MetLife 인증/업무 코드와 별개다.
