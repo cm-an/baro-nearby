@@ -47,7 +47,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'starbucks',
-		logoSrc: '/brands/starbucks.png',
+		logoSrc: '/brands/starbucks.jpg',
 		name: '스타벅스',
 		query: '스타벅스',
 		pattern: '스타벅스|starbucks',
@@ -95,7 +95,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'mega',
-		logoSrc: '/brands/mega.ico',
+		logoSrc: '/brands/mega.jpg',
 		name: '메가커피',
 		query: '메가MGC커피',
 		pattern: '메가.*커피|mega.*coffee|mega ?mgc',
@@ -119,7 +119,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'ediya',
-		logoSrc: '/brands/ediya.ico',
+		logoSrc: '/brands/ediya.png',
 		name: '이디야',
 		query: '이디야',
 		pattern: '이디야|ediya',
@@ -131,7 +131,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'sk',
-		logoSrc: '/brands/sk.ico',
+		logoSrc: '/brands/sk.svg',
 		name: 'SK 주유소',
 		query: 'SK주유소',
 		pattern: '^SK|에스케이',
@@ -182,7 +182,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'subway',
-		logoSrc: '/brands/subway.ico',
+		logoSrc: '/brands/subway.png',
 		name: '써브웨이',
 		query: '써브웨이',
 		pattern: '써브웨이|서브웨이|subway',

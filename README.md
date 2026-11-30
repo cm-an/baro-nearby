@@ -75,13 +75,13 @@ pnpm start
 
 | 브랜드     | 파일             | 출처                                                                                                             |
 | ---------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
-| 스타벅스   | `starbucks.png`  | [공식 사이트 원본](https://image.istarbucks.co.kr/common/img/common/logo.png)                                    |
-| 메가커피   | `mega.ico`       | [공식 사이트 원본](https://www.mega-mgccoffee.com/favicon.ico?ver=202609170830)                                  |
+| 스타벅스   | `starbucks.jpg`  | [공식 앱 아이콘 · 512px](https://apps.apple.com/kr/app/id466682252)                                              |
+| 메가커피   | `mega.jpg`       | [공식 앱 아이콘 · 512px](https://apps.apple.com/kr/app/id1473428031)                                             |
 | 컴포즈커피 | `compose.png`    | [공식 사이트 원본](https://composecoffee.com/files/attach/xeicon/mobicon.png?t=1701247079)                       |
-| 이디야     | `ediya.ico`      | [공식 사이트 원본](https://www.ediya.com/images/ico/favicon.ico)                                                 |
-| SK 주유소  | `sk.ico`         | [공식 사이트 원본](https://www.skenergy.com/resources/images/common/favicon.ico)                                 |
+| 이디야     | `ediya.png`      | [공식 ICO 안의 원본 PNG · 256px](https://www.ediya.com/images/ico/favicon.ico)                                   |
+| SK 주유소  | `sk.svg`         | [공식 사이트 헤더 · SVG](https://www.skenergy.com/resources/css/style.css)                                       |
 | GS칼텍스   | `gsfuel.png`     | [공식 사이트 원본](https://www.gscaltex.com/touch-icon.png)                                                      |
-| 써브웨이   | `subway.ico`     | [공식 사이트 원본](https://www.subway.co.kr/images/common/subway_favicon.ico?v=20250211-2)                       |
+| 써브웨이   | `subway.png`     | [공식 뉴스룸 · 1152×1486px](https://newsroom.subway.com/Logos)                                                   |
 | 다이소     | `daiso.png`      | [공식 사이트 원본](https://www.daiso.co.kr/common/download.jsp?md=site/logo&mid=1&name=696d672d73796d626f6c.png) |
 | S-OIL      | `soil.png`       | [공식 사이트 원본](https://www.s-oil.com/images/common/logo.png)                                                 |
 | 맥도날드   | `mcdonalds.svg`  | [공식 사이트 원본](https://www.mcdonalds.co.kr/_nuxt/entry.DDR1_IMr.css)                                         |
@@ -92,3 +92,5 @@ pnpm start
 | 이마트24   | `emart24.jpg`    | [공식 앱 아이콘](https://apps.apple.com/kr/app/%EC%9D%B4%EB%A7%88%ED%8A%B824/id1636816705)                       |
 
 GS25는 공식 브랜드 페이지의 스크립트(`index.87b4dae6.js`, 모듈 33936)에 포함된 PNG를, 맥도날드는 공식 사이트 스타일시트에 포함된 SVG를 원본 그대로 추출했다.
+
+이미지 품질 기준: SVG를 우선 사용하고, 래스터 이미지는 표시 크기의 3배 이상인 실제 원본을 우선한다. 파일의 표기 크기만 크고 그림 자체가 확대되어 있는 파비콘은 사용하지 않는다. 써브웨이는 공식 뉴스룸의 `Subway+Choicemark.png` 원본, SK는 공식 CSS의 `.logo.en a`에 포함된 SVG, 이디야는 ICO 내부의 256px PNG를 변형 없이 사용한다.
