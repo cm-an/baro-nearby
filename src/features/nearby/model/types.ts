@@ -8,6 +8,7 @@ export type Brand = {
 	query: string
 	pattern?: string
 	mark: string
+	logoSrc?: string
 	color: string
 	bg: string
 	category?: CategoryId

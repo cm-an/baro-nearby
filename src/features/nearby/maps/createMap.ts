@@ -49,7 +49,7 @@ export async function createMap(
 	const icon = (brand: Brand, active = false) =>
 		L.divIcon({
 			className: `store-pin-wrapper${active ? ' active' : ''}`,
-			html: `<div class="store-pin" style="--brand-color:${brand.color}"><span>${escapeHtml(brand.mark)}</span></div>`,
+			html: createBrandPin(brand),
 			iconSize: [39, 48],
 			iconAnchor: [19, 44],
 			tooltipAnchor: [0, -45],
@@ -136,6 +136,35 @@ export async function createMap(
 	}
 }
 
+function createBrandPin(brand: Brand): HTMLDivElement {
+	const pin = document.createElement('div')
+	pin.className = 'store-pin'
+	pin.style.setProperty('--brand-color', brand.color)
+	const mark = document.createElement('span')
+	mark.setAttribute('aria-hidden', 'true')
+	if (brand.logoSrc) {
+		pin.classList.add('has-brand-logo')
+		const logo = document.createElement('img')
+		logo.src = brand.logoSrc
+		logo.alt = ''
+		logo.width = 32
+		logo.height = 32
+		logo.addEventListener(
+			'error',
+			() => {
+				pin.classList.remove('has-brand-logo')
+				mark.textContent = brand.mark
+			},
+			{ once: true },
+		)
+		mark.append(logo)
+	} else {
+		mark.textContent = brand.mark
+	}
+	pin.append(mark)
+	return pin
+}
+
 let sdkPromise: Promise<KakaoMaps> | undefined
 
 async function createKakaoMap(
@@ -205,7 +234,7 @@ async function createKakaoMap(
 				const element = document.createElement('button')
 				element.className = 'store-pin-wrapper'
 				element.setAttribute('aria-label', p.name)
-				element.innerHTML = `<div class="store-pin" style="--brand-color:${brand.color}"><span>${escapeHtml(brand.mark)}</span></div>`
+				element.append(createBrandPin(brand))
 				element.onclick = () => select(p.id)
 				const overlay = new maps.CustomOverlay({
 					position: new maps.LatLng(p.lat, p.lng),

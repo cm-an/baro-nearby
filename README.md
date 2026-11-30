@@ -1,6 +1,6 @@
 # 바로여기
 
-[GitHub 저장소](https://github.com/cm-an/baro-nearby) · 비공개 · 기본 브랜치 `main`
+[GitHub 저장소](https://github.com/cm-an/baro-nearby) · 공개 · 기본 브랜치 `main`
 
 자주 찾는 브랜드를 한 번 눌러 주변 지점을 찾는 모바일 웹. 카카오 JavaScript 키가 설정되면 **카카오 지도와 실제 매장 검색**을 사용하고, 키가 없으면 예시 매장으로 화면·조작을 확인한다.
 
@@ -66,3 +66,29 @@ pnpm start
 즐겨찾기 ID와 순서만 해당 브라우저의 localStorage에 저장한다. 위치 권한은 내 위치 버튼을 눌렀을 때만 요청한다. 위치와 검색어 이력은 영구 저장하지 않으며 검색·지도 제공자에 필요한 좌표와 검색어가 전달된다. 서버 DB·로그인·추적 도구는 없다.
 
 이 프로젝트는 로컬 개발용으로 구성했다. 기존 Sites 배포 프로젝트·Git 정보·MetLife 인증/업무 코드와 별개다.
+
+## 브랜드 이미지
+
+즐겨찾기·브랜드 목록·지도 마커는 `public/brands/`의 실제 브랜드 이미지를 공유한다. 공식 사이트 또는 해당 브랜드가 배포한 App Store 앱의 원본 이미지를 로컬에 보관하며, 실행 중 외부 로고 서버를 요청하지 않는다. 비율을 유지하고, 이미지 로드 실패나 목록 밖의 직접 검색에는 기존 글자 표시를 사용한다. 상표와 이미지의 권리는 각 브랜드에 있다.
+
+2026-11-30 수집 원본:
+
+| 브랜드     | 파일             | 출처                                                                                                             |
+| ---------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| 스타벅스   | `starbucks.png`  | [공식 사이트 원본](https://image.istarbucks.co.kr/common/img/common/logo.png)                                    |
+| 메가커피   | `mega.ico`       | [공식 사이트 원본](https://www.mega-mgccoffee.com/favicon.ico?ver=202609170830)                                  |
+| 컴포즈커피 | `compose.png`    | [공식 사이트 원본](https://composecoffee.com/files/attach/xeicon/mobicon.png?t=1701247079)                       |
+| 이디야     | `ediya.ico`      | [공식 사이트 원본](https://www.ediya.com/images/ico/favicon.ico)                                                 |
+| SK 주유소  | `sk.ico`         | [공식 사이트 원본](https://www.skenergy.com/resources/images/common/favicon.ico)                                 |
+| GS칼텍스   | `gsfuel.png`     | [공식 사이트 원본](https://www.gscaltex.com/touch-icon.png)                                                      |
+| 써브웨이   | `subway.ico`     | [공식 사이트 원본](https://www.subway.co.kr/images/common/subway_favicon.ico?v=20250211-2)                       |
+| 다이소     | `daiso.png`      | [공식 사이트 원본](https://www.daiso.co.kr/common/download.jsp?md=site/logo&mid=1&name=696d672d73796d626f6c.png) |
+| S-OIL      | `soil.png`       | [공식 사이트 원본](https://www.s-oil.com/images/common/logo.png)                                                 |
+| 맥도날드   | `mcdonalds.svg`  | [공식 사이트 원본](https://www.mcdonalds.co.kr/_nuxt/entry.DDR1_IMr.css)                                         |
+| GS25       | `gs25.png`       | [공식 사이트 원본](https://www.gsretail.com/brand/gs25)                                                          |
+| CU         | `cu.jpg`         | [공식 앱 아이콘](https://apps.apple.com/kr/app/%ED%8F%AC%EC%BC%93cu/id573144133)                                 |
+| 올리브영   | `oliveyoung.jpg` | [공식 앱 아이콘](https://apps.apple.com/kr/app/%EC%98%AC%EB%A6%AC%EB%B8%8C%EC%98%81/id873779010)                 |
+| 세븐일레븐 | `seven.jpg`      | [공식 앱 아이콘](https://apps.apple.com/kr/app/%EC%84%B8%EB%B8%90%EC%9D%BC%EB%A0%88%EB%B8%90/id1253773772)       |
+| 이마트24   | `emart24.jpg`    | [공식 앱 아이콘](https://apps.apple.com/kr/app/%EC%9D%B4%EB%A7%88%ED%8A%B824/id1636816705)                       |
+
+GS25는 공식 브랜드 페이지의 스크립트(`index.87b4dae6.js`, 모듈 33936)에 포함된 PNG를, 맥도날드는 공식 사이트 스타일시트에 포함된 SVG를 원본 그대로 추출했다.

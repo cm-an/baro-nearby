@@ -11,6 +11,7 @@ export const CATEGORIES: Category[] = [
 export const BRANDS: Brand[] = [
 	{
 		id: 'daiso',
+		logoSrc: '/brands/daiso.png',
 		name: '다이소',
 		query: '다이소',
 		pattern: '다이소|daiso',
@@ -22,6 +23,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'cu',
+		logoSrc: '/brands/cu.jpg',
 		name: 'CU',
 		query: 'CU',
 		pattern: '^CU([^a-z]|$)|씨유',
@@ -33,6 +35,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'gs25',
+		logoSrc: '/brands/gs25.png',
 		name: 'GS25',
 		query: 'GS25',
 		pattern: 'GS ?25|지에스25',
@@ -44,6 +47,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'starbucks',
+		logoSrc: '/brands/starbucks.png',
 		name: '스타벅스',
 		query: '스타벅스',
 		pattern: '스타벅스|starbucks',
@@ -55,6 +59,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'oliveyoung',
+		logoSrc: '/brands/oliveyoung.jpg',
 		name: '올리브영',
 		query: '올리브영',
 		pattern: '올리브영|olive ?young',
@@ -66,6 +71,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'seven',
+		logoSrc: '/brands/seven.jpg',
 		name: '세븐일레븐',
 		query: '세븐일레븐',
 		pattern: '세븐일레븐|7.eleven|seven.eleven',
@@ -77,6 +83,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'emart24',
+		logoSrc: '/brands/emart24.jpg',
 		name: '이마트24',
 		query: '이마트24',
 		pattern: '이마트 ?24|emart ?24',
@@ -88,6 +95,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'mega',
+		logoSrc: '/brands/mega.ico',
 		name: '메가커피',
 		query: '메가MGC커피',
 		pattern: '메가.*커피|mega.*coffee|mega ?mgc',
@@ -99,6 +107,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'compose',
+		logoSrc: '/brands/compose.png',
 		name: '컴포즈커피',
 		query: '컴포즈커피',
 		pattern: '컴포즈|compose',
@@ -110,6 +119,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'ediya',
+		logoSrc: '/brands/ediya.ico',
 		name: '이디야',
 		query: '이디야',
 		pattern: '이디야|ediya',
@@ -121,6 +131,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'sk',
+		logoSrc: '/brands/sk.ico',
 		name: 'SK 주유소',
 		query: 'SK주유소',
 		pattern: '^SK|에스케이',
@@ -133,6 +144,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'gsfuel',
+		logoSrc: '/brands/gsfuel.png',
 		name: 'GS칼텍스',
 		query: 'GS칼텍스',
 		pattern: 'GS|칼텍스|caltex',
@@ -145,6 +157,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'soil',
+		logoSrc: '/brands/soil.png',
 		name: 'S-OIL',
 		query: 'S-OIL',
 		pattern: 'S.?OIL|에쓰오일|에스오일',
@@ -157,6 +170,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'mcdonalds',
+		logoSrc: '/brands/mcdonalds.svg',
 		name: '맥도날드',
 		query: '맥도날드',
 		pattern: '맥도날드|mcdonald',
@@ -168,6 +182,7 @@ export const BRANDS: Brand[] = [
 	},
 	{
 		id: 'subway',
+		logoSrc: '/brands/subway.ico',
 		name: '써브웨이',
 		query: '써브웨이',
 		pattern: '써브웨이|서브웨이|subway',
