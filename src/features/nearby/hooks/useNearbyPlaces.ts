@@ -80,7 +80,9 @@ export function useNearbyPlaces(
 			? stored
 			: { status: 'loading', places: [] }
 	return {
-		...result,
+		status: result.status,
+		places: result.places,
+		error: result.error,
 		retry: () => {
 			cache.delete(key)
 			setAttempt(value => value + 1)
