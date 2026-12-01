@@ -151,10 +151,21 @@ export default function PlaceDetailsDialog({
 				)}
 			</div>
 			<div className='place-details-actions'>
-				<button onClick={onShowMap}>
+				<button onClick={onShowMap} aria-label='지도에서 보기'>
 					<Icon name='pin' />
-					지도에서 보기
+					지도 보기
 				</button>
+				{!preview && (
+					<a
+						href={`https://map.kakao.com/link/to/${encodeURIComponent(place.name)},${place.lat},${place.lng}`}
+						target='_blank'
+						rel='noopener noreferrer'
+						aria-label='길찾기 (새 창)'
+					>
+						<Icon name='route' />
+						길찾기
+					</a>
+				)}
 				{phone && !preview && (
 					<a href={`tel:${phone}`}>
 						<Icon name='phone' />

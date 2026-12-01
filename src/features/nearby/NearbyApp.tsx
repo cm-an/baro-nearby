@@ -8,7 +8,11 @@ import Icon from '@components/Icon'
 import Modal from '@components/Modal'
 import { BRANDS, REGIONS } from './model/catalog'
 import { distanceMeters } from './model/search'
-import { createSearchFavorite, isPlaceFavorite } from './model/favorites'
+import {
+	createSearchFavorite,
+	isPlaceFavorite,
+	placeFavoriteId,
+} from './model/favorites'
 import type {
 	Brand,
 	Coordinate,
@@ -26,6 +30,9 @@ import PlacesPanel, { type SheetState } from './components/PlacesPanel'
 export default function NearbyApp() {
 	const [brand, setBrand] = useState(BRANDS[0])
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
+	const [favoriteSection, setFavoriteSection] = useState<'searches' | 'places'>(
+		'searches',
+	)
 	const [origin, setOrigin] = useState({
 		center: { lat: REGIONS[0].lat, lng: REGIONS[0].lng },
 		name: REGIONS[0].name,
@@ -37,6 +44,7 @@ export default function NearbyApp() {
 	const [mapError, setMapError] = useState('')
 	const [moved, setMoved] = useState(false)
 	const [sheet, setSheet] = useState<SheetState>('collapsed')
+	const [desktopListExpanded, setDesktopListExpanded] = useState(false)
 	const app = useRef<HTMLElement>(null)
 	const [locating, setLocating] = useState(false)
 	const [modal, setModal] = useState<
@@ -85,6 +93,11 @@ export default function NearbyApp() {
 	const savedPlaceIds = new Set(
 		favorites.filter(isPlaceFavorite).map(item => item.id),
 	)
+	const visibleFavorites = favorites.filter(item =>
+		favoriteSection === 'places'
+			? isPlaceFavorite(item)
+			: !isPlaceFavorite(item),
+	)
 	const selectedId = result.places.some(p => p.id === selected)
 		? selected
 		: result.places[0]?.id || null
@@ -103,10 +116,14 @@ export default function NearbyApp() {
 		const header = element.querySelector<HTMLElement>('.app-header')!
 		const search = element.querySelector<HTMLElement>('.search-panel')!
 		const resize = () => {
-			// Reserve map space using the actual toolbar height, including safe areas.
+			// Keep the middle stop above the map; the full list overlays the toolbar.
+			element.style.setProperty(
+				'--sheet-inline-max-height',
+				`${Math.max(90, element.clientHeight - header.offsetHeight - search.offsetHeight - 112)}px`,
+			)
 			element.style.setProperty(
 				'--sheet-max-height',
-				`${Math.max(90, element.clientHeight - header.offsetHeight - search.offsetHeight - 112)}px`,
+				`${element.clientHeight * 0.88}px`,
 			)
 		}
 		const observer = new ResizeObserver(resize)
@@ -115,7 +132,29 @@ export default function NearbyApp() {
 		return () => observer.disconnect()
 	}, [])
 
+	useEffect(() => {
+		const media = window.matchMedia('(max-width: 700px)')
+		const background = [
+			...app.current!.querySelectorAll<HTMLElement>(
+				'.app-header, .search-panel, .map-panel',
+			),
+		]
+		const update = () =>
+			background.forEach(element => {
+				element.inert = media.matches && sheet === 'expanded'
+			})
+		update()
+		media.addEventListener('change', update)
+		return () => {
+			media.removeEventListener('change', update)
+			background.forEach(element => {
+				element.inert = false
+			})
+		}
+	}, [sheet])
+
 	function choose(next: Brand) {
+		setFavoriteSection('searches')
 		setFocusedPlace(null)
 		setBrand(next)
 		setSelected(null)
@@ -136,6 +175,7 @@ export default function NearbyApp() {
 			return
 		}
 		setFocusedPlace({ ...favorite })
+		setFavoriteSection('places')
 		setBrand(favorite.brand)
 		setSelected(favorite.place.id)
 		setModal(null)
@@ -187,7 +227,12 @@ export default function NearbyApp() {
 
 	return (
 		<>
-			<main ref={app} className='app' data-sheet={sheet}>
+			<main
+				ref={app}
+				className='app'
+				data-sheet={sheet}
+				data-desktop-list={desktopListExpanded ? 'expanded' : 'default'}
+			>
 				<aside className='sidebar' aria-label='주변 매장 찾기'>
 					<header className='app-header'>
 						<Link href='/' className='wordmark' aria-label='바로여기 홈'>
@@ -260,12 +305,61 @@ export default function NearbyApp() {
 						</form>
 						<div className='favorites-heading'>
 							<h1>내가 자주 찾는 곳</h1>
+							<div
+								className='favorite-tabs'
+								role='tablist'
+								aria-label='즐겨찾기 종류'
+								onKeyDown={event => {
+									const next =
+										event.key === 'Home'
+											? 'searches'
+											: event.key === 'End'
+												? 'places'
+												: event.key === 'ArrowRight' ||
+													  event.key === 'ArrowLeft'
+													? favoriteSection === 'searches'
+														? 'places'
+														: 'searches'
+													: null
+									if (!next) return
+									event.preventDefault()
+									setFavoriteSection(next)
+									event.currentTarget
+										.querySelector<HTMLButtonElement>(`#favorite-tab-${next}`)
+										?.focus()
+								}}
+							>
+								{(
+									[
+										{ id: 'searches', label: '브랜드·검색' },
+										{ id: 'places', label: '개별 매장' },
+									] as const
+								).map(section => (
+									<button
+										key={section.id}
+										id={`favorite-tab-${section.id}`}
+										role='tab'
+										aria-selected={favoriteSection === section.id}
+										aria-controls='favorite-panel'
+										tabIndex={favoriteSection === section.id ? 0 : -1}
+										onClick={() => setFavoriteSection(section.id)}
+									>
+										{section.label}
+									</button>
+								))}
+							</div>
 							<button className='text-button' onClick={() => setModal('edit')}>
 								편집
 							</button>
 						</div>
-						<div className='favorites-strip' aria-label='즐겨찾는 검색과 매장'>
-							{favorites.map(b => (
+						<div
+							className='favorites-strip'
+							id='favorite-panel'
+							role='tabpanel'
+							aria-labelledby={`favorite-tab-${favoriteSection}`}
+							tabIndex={0}
+						>
+							{visibleFavorites.map(b => (
 								<button
 									key={b.id}
 									className='favorite'
@@ -297,16 +391,27 @@ export default function NearbyApp() {
 									<span className='favorite-name'>{b.name}</span>
 								</button>
 							))}
-							<button
-								className='favorite add'
-								aria-label='즐겨찾는 검색어 추가'
-								onClick={() => setModal('brands')}
-							>
-								<span className='brand-mark'>
-									<Icon name='plus' />
-								</span>
-								<span className='favorite-name'>추가</span>
-							</button>
+							{favoriteSection === 'searches' && (
+								<button
+									className='favorite add'
+									aria-label='즐겨찾는 검색어 추가'
+									onClick={() => setModal('brands')}
+								>
+									<span className='brand-mark'>
+										<Icon name='plus' />
+									</span>
+									<span className='favorite-name'>추가</span>
+								</button>
+							)}
+							{favoriteSection === 'places' && !visibleFavorites.length && (
+								<div className='favorites-empty'>
+									<Icon name='pin' />
+									<p>
+										<strong>아직 저장한 매장이 없어요</strong>
+										<span>검색 결과의 별표로 개별 매장을 저장하세요.</span>
+									</p>
+								</div>
+							)}
 						</div>
 						<div className='discovery-line'>
 							<span>다른 브랜드도 궁금하다면</span>
@@ -333,11 +438,20 @@ export default function NearbyApp() {
 						selectedId={selectedId}
 						sheet={sheet}
 						onSheetChange={setSheet}
+						desktopListExpanded={desktopListExpanded}
+						onDesktopListToggle={() => setDesktopListExpanded(value => !value)}
 						isFavorite={favorites.some(item => item.id === brand.id)}
-						onToggleFavorite={() => toggle(brand)}
+						onToggleFavorite={() => {
+							toggle(brand)
+							setFavoriteSection('searches')
+						}}
 						savedPlace={focusedPlace}
 						savedPlaceIds={savedPlaceIds}
-						onTogglePlace={place => togglePlace(place, brand)}
+						onTogglePlace={place => {
+							const adding = !savedPlaceIds.has(placeFavoriteId(place))
+							togglePlace(place, brand)
+							if (adding) setFavoriteSection('places')
+						}}
 						onBackToSearch={() => choose(brand)}
 						onRadius={value => {
 							setRadius(value)
@@ -346,7 +460,6 @@ export default function NearbyApp() {
 						onSelect={select}
 						onRegion={() => setModal('region')}
 						onRetry={result.retry}
-						notify={notify}
 					/>
 					<footer className='sidebar-footer'>
 						<span>익숙한 곳을, 더 가깝게.</span>

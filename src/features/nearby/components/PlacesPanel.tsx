@@ -18,6 +18,8 @@ export type PlacesPanelProps = SearchResult & {
 	selectedId: string | null
 	sheet: SheetState
 	onSheetChange: (state: SheetState) => void
+	desktopListExpanded: boolean
+	onDesktopListToggle: () => void
 	isFavorite: boolean
 	onToggleFavorite: () => void
 	savedPlace: PlaceFavorite | null
@@ -28,7 +30,6 @@ export type PlacesPanelProps = SearchResult & {
 	onSelect: (id: string) => void
 	onRegion: () => void
 	onRetry: () => void
-	notify: (message: string) => void
 }
 
 export default function PlacesPanel(props: PlacesPanelProps) {
@@ -44,6 +45,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 		height: number
 		min: number
 		max: number
+		peek: number
 		lastY: number
 		lastTime: number
 		velocity: number
@@ -51,8 +53,17 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 	} | null>(null)
 	const suppressClick = useRef(false)
 	const open = props.sheet !== 'collapsed'
+	function closeSheet() {
+		props.onSheetChange('collapsed')
+		requestAnimationFrame(() =>
+			panel.current
+				?.querySelector<HTMLButtonElement>('.sheet-toggle')
+				?.focus({ preventScroll: true }),
+		)
+	}
 	function toggle() {
-		props.onSheetChange(open ? 'collapsed' : 'peek')
+		if (open) closeSheet()
+		else props.onSheetChange('peek')
 	}
 	function startDrag(event: PointerEvent<HTMLButtonElement>) {
 		if (!event.isPrimary || event.button !== 0) return
@@ -64,12 +75,18 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 				getComputedStyle(element).getPropertyValue('--sheet-max-height'),
 			),
 		)
+		const viewportHeight = element.closest<HTMLElement>('.app')!.clientHeight
+		const inlineMax =
+			parseFloat(
+				getComputedStyle(element).getPropertyValue('--sheet-inline-max-height'),
+			) || max
 		drag.current = {
 			id: event.pointerId,
 			y: event.clientY,
 			height: element.getBoundingClientRect().height,
 			min,
 			max,
+			peek: Math.max(min, Math.min(max, inlineMax, viewportHeight * 0.42)),
 			lastY: event.clientY,
 			lastTime: event.timeStamp,
 			velocity: 0,
@@ -106,11 +123,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 		delete panel.current!.dataset.dragging
 		if (!cancelled && gesture.moved) {
 			const states: SheetState[] = ['collapsed', 'peek', 'expanded']
-			const heights = [
-				gesture.min,
-				Math.max(gesture.min, Math.min(gesture.max, window.innerHeight * 0.42)),
-				Math.max(gesture.min, Math.min(gesture.max, window.innerHeight * 0.72)),
-			]
+			const heights = [gesture.min, gesture.peek, gesture.max]
 			const delta = gesture.y - event.clientY
 			const velocity =
 				event.timeStamp - gesture.lastTime < 100 ? gesture.velocity : 0
@@ -150,11 +163,25 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 
 	return (
 		<>
+			{props.sheet === 'expanded' && (
+				<button
+					className='sheet-backdrop'
+					tabIndex={-1}
+					aria-label='목록 닫고 지도 보기'
+					onClick={closeSheet}
+				/>
+			)}
 			<section
 				ref={panel}
 				className='results-panel'
 				aria-label='검색 결과'
 				data-state={props.sheet}
+				onKeyDown={event => {
+					if (event.key === 'Escape' && open) {
+						event.preventDefault()
+						closeSheet()
+					}
+				}}
 			>
 				<button
 					className='sheet-handle'
@@ -184,6 +211,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 						}
 						if (next[event.key]) {
 							event.preventDefault()
+							event.stopPropagation()
 							props.onSheetChange(next[event.key])
 						}
 					}}
@@ -245,14 +273,51 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 						</label>
 					)}
 					<button
-						className='sheet-toggle'
-						aria-expanded={open}
+						className='desktop-list-toggle'
+						aria-label={
+							props.desktopListExpanded
+								? '즐겨찾기 다시 보기'
+								: '데스크톱 매장 목록 크게 보기'
+						}
+						aria-expanded={props.desktopListExpanded}
 						aria-controls='places-content'
-						onClick={toggle}
+						onClick={props.onDesktopListToggle}
 					>
-						{open ? '지도 크게 보기' : '목록 보기'}
-						<Icon name='chevron' className={`small ${open ? 'down' : 'up'}`} />
+						{props.desktopListExpanded ? '즐겨찾기 보기' : '목록 크게'}
 					</button>
+					<div className='sheet-actions'>
+						{open && (
+							<button
+								className='sheet-expand'
+								aria-label={
+									props.sheet === 'expanded'
+										? '매장 목록 줄이기'
+										: '매장 목록 크게 보기'
+								}
+								aria-expanded={props.sheet === 'expanded'}
+								aria-controls='places-content'
+								onClick={() =>
+									props.onSheetChange(
+										props.sheet === 'expanded' ? 'peek' : 'expanded',
+									)
+								}
+							>
+								{props.sheet === 'expanded' ? '목록 줄이기' : '목록 크게'}
+							</button>
+						)}
+						<button
+							className='sheet-toggle'
+							aria-expanded={open}
+							aria-controls='places-content'
+							onClick={toggle}
+						>
+							{open ? '지도 보기' : '목록 보기'}
+							<Icon
+								name={open ? 'pin' : 'chevron'}
+								className={`small ${open ? '' : 'up'}`}
+							/>
+						</button>
+					</div>
 				</div>
 				<div id='places-content' className='results-body'>
 					{props.savedPlace && (
@@ -309,11 +374,12 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								place={place}
 								index={i}
 								selected={props.selectedId === place.id}
-								onSelect={() => props.onSelect(place.id)}
-								onDetails={() => setDetails(place)}
+								onDetails={() => {
+									props.onSelect(place.id)
+									setDetails(place)
+								}}
 								saved={props.savedPlaceIds.has(placeFavoriteId(place))}
 								onToggleSaved={() => props.onTogglePlace(place)}
-								notify={props.notify}
 							/>
 						))}
 					</div>
@@ -338,7 +404,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 					onClose={() => setDetails(null)}
 					onShowMap={() => {
 						props.onSelect(details.id)
-						props.onSheetChange('collapsed')
+						closeSheet()
 						setDetails(null)
 					}}
 				/>
@@ -351,22 +417,17 @@ function PlaceCard({
 	place,
 	index,
 	selected,
-	onSelect,
 	onDetails,
 	saved,
 	onToggleSaved,
-	notify,
 }: {
 	place: Place
 	index: number
 	selected: boolean
-	onSelect: () => void
 	onDetails: () => void
 	saved: boolean
 	onToggleSaved: () => void
-	notify: (message: string) => void
 }) {
-	const phone = place.phone.replace(/[^\d+]/g, '')
 	return (
 		<article
 			className={`place-card ${selected ? 'selected' : ''}`}
@@ -375,12 +436,14 @@ function PlaceCard({
 			<div className='place-card-heading'>
 				<button
 					className='place-select'
-					aria-label={`${place.name}, ${formatDistance(place.distance)}, 지도에서 보기`}
-					aria-pressed={selected}
-					onClick={onSelect}
+					aria-label={`${place.name}, ${formatDistance(place.distance)}, 매장 정보 보기`}
+					aria-haspopup='dialog'
+					onClick={onDetails}
 				>
 					<span className='place-number'>{index + 1}</span>
-					<span className='place-name'>{place.name}</span>
+					<span className='place-name' title={place.name}>
+						{place.name}
+					</span>
 					<span className='place-distance'>
 						{formatDistance(place.distance)}
 					</span>
@@ -397,54 +460,9 @@ function PlaceCard({
 					</button>
 				)}
 			</div>
-			<p className='place-address'>
+			<p className='place-address' title={place.address}>
 				{place.address || '주소 정보 미등록 · 지도에서 위치 확인'}
 			</p>
-			{selected && (
-				<div className='place-actions'>
-					{place.source === 'preview' ? (
-						<>
-							<button
-								className='place-link primary'
-								onClick={() =>
-									notify('실제 매장 검색을 연결한 후 사용할 수 있어요.')
-								}
-							>
-								<Icon name='route' />
-								길찾기
-							</button>
-							<span className='preview-place-note'>
-								실제 장소가 아닌 예시예요
-							</span>
-						</>
-					) : (
-						<>
-							<a
-								className='place-link primary'
-								href={`https://map.kakao.com/link/to/${encodeURIComponent(place.name)},${place.lat},${place.lng}`}
-								target='_blank'
-								rel='noopener noreferrer'
-							>
-								<Icon name='route' />
-								길찾기
-							</a>
-							{phone && (
-								<a className='place-link' href={`tel:${phone}`}>
-									<Icon name='phone' />
-									전화
-								</a>
-							)}
-						</>
-					)}
-					<button
-						className='place-link'
-						aria-haspopup='dialog'
-						onClick={onDetails}
-					>
-						매장 정보
-					</button>
-				</div>
-			)}
 		</article>
 	)
 }
