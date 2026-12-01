@@ -16,8 +16,6 @@ export type PlacesPanelProps = SearchResult & {
 	locationName: string
 	radius: number
 	selectedId: string | null
-	desktop: boolean
-	onDetails: (place: Place) => void
 	sheet: SheetState
 	onSheetChange: (state: SheetState) => void
 	desktopListExpanded: boolean
@@ -370,11 +368,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								place={place}
 								index={i}
 								selected={props.selectedId === place.id}
-								desktop={props.desktop}
-								onActivate={() => {
-									props.onSelect(place.id)
-									if (!props.desktop) props.onDetails(place)
-								}}
+								onActivate={() => props.onSelect(place.id)}
 								saved={props.savedPlaceIds.has(placeFavoriteId(place))}
 								onToggleSaved={() => props.onTogglePlace(place)}
 							/>
@@ -398,7 +392,6 @@ function PlaceCard({
 	place,
 	index,
 	selected,
-	desktop,
 	onActivate,
 	saved,
 	onToggleSaved,
@@ -406,7 +399,6 @@ function PlaceCard({
 	place: Place
 	index: number
 	selected: boolean
-	desktop: boolean
 	onActivate: () => void
 	saved: boolean
 	onToggleSaved: () => void
@@ -419,9 +411,9 @@ function PlaceCard({
 			<div className='place-card-heading'>
 				<button
 					className='place-select'
-					aria-label={`${place.name}, ${formatDistance(place.distance)}, ${desktop ? '지도에서 선택' : '매장 정보 보기'}`}
-					aria-haspopup={desktop ? undefined : 'dialog'}
-					aria-pressed={desktop ? selected : undefined}
+					aria-label={`${place.name}, ${formatDistance(place.distance)}, 지도에서 선택`}
+					aria-pressed={selected}
+					aria-controls='map'
 					onClick={onActivate}
 				>
 					<span className='place-number'>{index + 1}</span>

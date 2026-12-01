@@ -44,6 +44,7 @@ export default function NearbyApp() {
 	const [selected, setSelected] = useState<string | null>(null)
 	const [details, setDetails] = useState<Place | null>(null)
 	const [desktop, setDesktop] = useState(false)
+	const selectionFrame = useRef<number | undefined>(undefined)
 	const [map, setMap] = useState<MapController | null>(null)
 	const [mapError, setMapError] = useState('')
 	const [moved, setMoved] = useState(false)
@@ -123,6 +124,7 @@ export default function NearbyApp() {
 		return () => {
 			mounted.current = false
 			clearTimeout(toastTimer.current)
+			cancelSelectionPan()
 		}
 	}, [])
 
@@ -173,7 +175,7 @@ export default function NearbyApp() {
 		setFavoriteSection('searches')
 		setFocusedPlace(null)
 		setBrand(next)
-		setSelected(null)
+		clearSelection()
 		setModal(null)
 		setSheet('collapsed')
 		reset()
@@ -183,6 +185,7 @@ export default function NearbyApp() {
 			choose(favorite)
 			return
 		}
+		cancelSelectionPan()
 		const provider =
 			map?.provider ||
 			(process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY ? 'kakao' : 'osm')
@@ -202,12 +205,36 @@ export default function NearbyApp() {
 		setDetails(null)
 		setFocusedPlace(null)
 		setOrigin({ center, name, gps })
-		setSelected(null)
+		clearSelection()
 		setMoved(false)
 	}
+	function cancelSelectionPan() {
+		if (selectionFrame.current !== undefined)
+			cancelAnimationFrame(selectionFrame.current)
+		selectionFrame.current = undefined
+	}
+	function clearSelection() {
+		cancelSelectionPan()
+		setSelected(null)
+	}
 	function select(id: string) {
+		cancelSelectionPan()
 		setSelected(id)
-		map?.select(id, true)
+		if (desktop) {
+			map?.select(id, true)
+			return
+		}
+		setSheet('collapsed')
+		// Let the sheet layout and map resize observer settle before fitting the card.
+		selectionFrame.current = requestAnimationFrame(() => {
+			selectionFrame.current = requestAnimationFrame(() => {
+				selectionFrame.current = undefined
+				map?.select(id, true)
+				app.current
+					?.querySelector<HTMLButtonElement>('.map-summary-details')
+					?.focus({ preventScroll: true })
+			})
+		})
 	}
 	function locate() {
 		if (!navigator.geolocation) {
@@ -453,8 +480,6 @@ export default function NearbyApp() {
 						locationName={origin.name}
 						radius={radius}
 						selectedId={selectedId}
-						desktop={desktop}
-						onDetails={setDetails}
 						sheet={sheet}
 						onSheetChange={setSheet}
 						desktopListExpanded={desktopListExpanded}
@@ -474,7 +499,7 @@ export default function NearbyApp() {
 						onBackToSearch={() => choose(brand)}
 						onRadius={value => {
 							setRadius(value)
-							setSelected(null)
+							clearSelection()
 						}}
 						onSelect={select}
 						onRegion={() => setModal('region')}
@@ -495,13 +520,10 @@ export default function NearbyApp() {
 						brand={brand}
 						places={result.places}
 						selectedId={selectedId}
-						desktop={desktop}
-						onSelect={id => {
-							select(id)
-							if (!desktop) setSheet('peek')
-						}}
+						summaryVisible={desktop || sheet === 'collapsed'}
+						onSelect={select}
 						onDetails={setDetails}
-						onClear={() => setSelected(null)}
+						onClear={clearSelection}
 						onReady={setMap}
 						onError={setMapError}
 						onMove={() => {
@@ -571,17 +593,14 @@ export default function NearbyApp() {
 						if (adding) setFavoriteSection('places')
 					}}
 					snapshot={!!focusedPlace}
-					onClose={() => setDetails(null)}
+					onClose={() => {
+						setDetails(null)
+						if (!desktop) select(details.id)
+					}}
 					onShowMap={() => {
 						select(details.id)
 						setSheet('collapsed')
 						setDetails(null)
-						if (!desktop)
-							requestAnimationFrame(() =>
-								app.current
-									?.querySelector<HTMLButtonElement>('.sheet-toggle')
-									?.focus({ preventScroll: true }),
-							)
 					}}
 				/>
 			)}

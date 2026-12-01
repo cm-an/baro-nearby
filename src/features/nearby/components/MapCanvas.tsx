@@ -13,7 +13,7 @@ export type MapCanvasProps = {
 	brand: Brand
 	places: Place[]
 	selectedId: string | null
-	desktop: boolean
+	summaryVisible: boolean
 	onSelect: (id: string) => void
 	onDetails: (place: Place) => void
 	onClear: () => void
@@ -87,11 +87,11 @@ export default function MapCanvas(props: MapCanvasProps) {
 	}, [map, props.selectedId, props.places, props.brand])
 	useEffect(() => {
 		map?.setSummary(
-			props.desktop && selectedPlace && summaryHost
+			props.summaryVisible && selectedPlace && summaryHost
 				? { point: selectedPlace, content: summaryHost }
 				: null,
 		)
-	}, [map, selectedPlace, summaryHost, props.desktop])
+	}, [map, selectedPlace, summaryHost, props.summaryVisible])
 
 	function clearSummary() {
 		props.onClear()
@@ -108,7 +108,7 @@ export default function MapCanvas(props: MapCanvasProps) {
 					if (event.key === 'Escape') props.onClear()
 				}}
 			/>
-			{props.desktop &&
+			{props.summaryVisible &&
 				selectedPlace &&
 				summaryHost &&
 				createPortal(

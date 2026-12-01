@@ -695,6 +695,8 @@ input::placeholder {
 }
 #map {
 	height: 100%;
+	/* Focus restoration must not scroll the map's drawing surface. */
+	overflow: clip !important;
 	width: 100%;
 	background: #eaf0ee;
 	z-index: 0;
@@ -1829,6 +1831,50 @@ input::placeholder {
 		min-height: 0;
 		width: 100%;
 		z-index: 1;
+	}
+	.map-place-summary {
+		display: flex;
+		flex-direction: column;
+		bottom: 52px;
+		width: min(300px, calc(100vw - 32px));
+		max-height: max(144px, calc(var(--map-height, 320px) - 76px));
+		padding: 12px;
+		border-radius: 16px;
+	}
+	.map-summary-heading {
+		gap: 8px;
+		flex: none;
+	}
+	.map-summary-heading .brand-mark {
+		width: 32px;
+		height: 32px;
+		border-radius: 10px;
+	}
+	.map-summary-name h3 {
+		font-size: 15px;
+	}
+	.map-summary-close {
+		width: 44px;
+		height: 44px;
+	}
+	.map-summary-body {
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior-y: contain;
+	}
+	.map-summary-distance {
+		margin-top: 8px;
+	}
+	.map-summary-address {
+		margin: 6px 0 8px;
+	}
+	.map-summary-details {
+		min-height: 44px;
+		flex: none;
+	}
+	.map-panel:has(.map-place-summary) .map-topline,
+	.map-panel:has(.map-place-summary) .research-button {
+		display: none;
 	}
 	.map-topline {
 		top: 12px;

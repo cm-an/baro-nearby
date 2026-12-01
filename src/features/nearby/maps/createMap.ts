@@ -31,10 +31,6 @@ export async function createMap(
 		keepBuffer: 1,
 	}).addTo(map)
 	map.attributionControl.setPrefix(false)
-	const observer = new ResizeObserver(() =>
-		map.invalidateSize({ animate: false, pan: false }),
-	)
-	observer.observe(container)
 	map.on('dragend', onMove)
 	map.on('click', onClear)
 	let markers: {
@@ -45,6 +41,7 @@ export async function createMap(
 	}[] = []
 	let origin: Marker | undefined
 	let summaryMarker: Marker | undefined
+	let activePoint: Coordinate | null = null
 	const icon = (brand: Brand) =>
 		L.divIcon({
 			className: 'store-pin-wrapper',
@@ -52,6 +49,25 @@ export async function createMap(
 			iconSize: [39, 48],
 			iconAnchor: [19, 44],
 		})
+	const fitSelection = (point: Coordinate) => {
+		const pixel = map.latLngToContainerPoint([point.lat, point.lng])
+		const target = map.containerPointToLatLng(
+			pixel.subtract([0, selectionOffset(container)]),
+		)
+		map.panTo(target, { animate: false })
+	}
+	const observer = new ResizeObserver(() => {
+		container.style.setProperty('--map-height', `${container.clientHeight}px`)
+		map.invalidateSize({ animate: false, pan: false })
+		if (
+			activePoint &&
+			summaryMarker &&
+			window.matchMedia('(max-width: 700px)').matches &&
+			container.querySelector('.map-place-summary')
+		)
+			fitSelection(activePoint)
+	})
+	observer.observe(container)
 	return {
 		provider: 'osm',
 		getCenter: () => ({ lat: map.getCenter().lat, lng: map.getCenter().lng }),
@@ -89,18 +105,14 @@ export async function createMap(
 			})
 		},
 		select(id, pan = false) {
+			const active = markers.find(m => m.id === id)
+			activePoint = active ? { lat: active.lat, lng: active.lng } : null
 			markers.forEach(m => {
 				const element = m.marker.getElement()
 				element?.classList.toggle('active', m.id === id)
 				element?.setAttribute('aria-pressed', String(m.id === id))
 				m.marker.setZIndexOffset(m.id === id ? 900 : 0)
-				if (m.id === id && pan) {
-					const pixel = map.latLngToContainerPoint([m.lat, m.lng])
-					const target = map.containerPointToLatLng(
-						pixel.subtract([0, selectionOffset(container)]),
-					)
-					map.panTo(target, { animate: false })
-				}
+				if (m.id === id && pan) fitSelection(m)
 			})
 		},
 		setSummary(summary) {
@@ -154,9 +166,16 @@ export async function createMap(
 }
 
 function selectionOffset(container: HTMLElement) {
-	return window.matchMedia('(min-width: 701px)').matches
-		? Math.min(110, container.clientHeight * 0.18)
-		: 0
+	const height = container.clientHeight
+	if (window.matchMedia('(min-width: 701px)').matches)
+		return Math.min(110, height * 0.18)
+	const summary = container.querySelector<HTMLElement>('.map-place-summary')
+	const cardHeight = summary?.offsetHeight || 200
+	const markerY = Math.min(
+		height - 12,
+		Math.max(height * 0.62, cardHeight + 64),
+	)
+	return Math.max(0, markerY - height / 2)
 }
 
 function createBrandPin(brand: Brand): HTMLDivElement {
@@ -231,9 +250,30 @@ async function createKakaoMap(
 		rememberCenter()
 		onMove()
 	}
+	let summaryOverlay: KakaoOverlay | undefined
+	let activePoint: Coordinate | null = null
+	const fitSelection = (point: Coordinate, animate = true) => {
+		const projection = map.getProjection()
+		const pixel = projection.containerPointFromCoords(
+			new maps.LatLng(point.lat, point.lng),
+		)
+		viewCenter = projection.coordsFromContainerPoint(
+			new maps.Point(pixel.x, pixel.y - selectionOffset(container)),
+		)
+		if (animate) map.panTo(viewCenter)
+		else map.setCenter(viewCenter)
+	}
 	const observer = new ResizeObserver(() => {
+		container.style.setProperty('--map-height', `${container.clientHeight}px`)
 		map.relayout()
 		map.setCenter(viewCenter)
+		if (
+			activePoint &&
+			summaryOverlay &&
+			window.matchMedia('(max-width: 700px)').matches &&
+			container.querySelector('.map-place-summary')
+		)
+			fitSelection(activePoint, false)
 	})
 	observer.observe(container)
 	maps.event.addListener(map, 'dragend', handleMove)
@@ -246,7 +286,6 @@ async function createKakaoMap(
 		point: Coordinate
 	}[] = []
 	let origin: KakaoOverlay | undefined
-	let summaryOverlay: KakaoOverlay | undefined
 	return {
 		provider: 'kakao',
 		getCenter: () => ({
@@ -289,20 +328,12 @@ async function createKakaoMap(
 			})
 		},
 		select(id, pan = false) {
+			activePoint = markers.find(m => m.id === id)?.point || null
 			markers.forEach(m => {
 				m.element.classList.toggle('active', m.id === id)
 				m.element.setAttribute('aria-pressed', String(m.id === id))
 				m.overlay.setZIndex(m.id === id ? 900 : 0)
-				if (m.id === id && pan) {
-					const projection = map.getProjection()
-					const pixel = projection.containerPointFromCoords(
-						new maps.LatLng(m.point.lat, m.point.lng),
-					)
-					viewCenter = projection.coordsFromContainerPoint(
-						new maps.Point(pixel.x, pixel.y - selectionOffset(container)),
-					)
-					map.panTo(viewCenter)
-				}
+				if (m.id === id && pan) fitSelection(m.point)
 			})
 		},
 		setSummary(summary) {

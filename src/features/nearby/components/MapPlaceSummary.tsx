@@ -45,17 +45,19 @@ export default function MapPlaceSummary({
 					<Icon name='close' />
 				</button>
 			</div>
-			<p className='map-summary-distance'>
-				<Icon name='locate' className='small' />
-				검색 위치에서 <strong>{formatDistance(place.distance)}</strong>
-				<span>직선거리</span>
-			</p>
-			<p
-				className='map-summary-address'
-				title={place.roadAddress || place.address}
-			>
-				{place.roadAddress || place.address || '주소 정보가 없어요'}
-			</p>
+			<div className='map-summary-body'>
+				<p className='map-summary-distance'>
+					<Icon name='locate' className='small' />
+					검색 위치에서 <strong>{formatDistance(place.distance)}</strong>
+					<span>직선거리</span>
+				</p>
+				<p
+					className='map-summary-address'
+					title={place.roadAddress || place.address}
+				>
+					{place.roadAddress || place.address || '주소 정보가 없어요'}
+				</p>
+			</div>
 			<button
 				type='button'
 				className='map-summary-details'
