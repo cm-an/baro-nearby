@@ -14,7 +14,7 @@ import { useNearbyPlaces } from './hooks/useNearbyPlaces'
 import BrandDialog from './components/BrandDialog'
 import BrandMark from './components/BrandMark'
 import MapCanvas from './components/MapCanvas'
-import PlacesPanel from './components/PlacesPanel'
+import PlacesPanel, { type SheetState } from './components/PlacesPanel'
 
 export default function NearbyApp() {
 	const [brand, setBrand] = useState(BRANDS[0])
@@ -28,7 +28,8 @@ export default function NearbyApp() {
 	const [map, setMap] = useState<MapController | null>(null)
 	const [mapError, setMapError] = useState('')
 	const [moved, setMoved] = useState(false)
-	const [expanded, setExpanded] = useState(false)
+	const [sheet, setSheet] = useState<SheetState>('collapsed')
+	const app = useRef<HTMLElement>(null)
 	const [locating, setLocating] = useState(false)
 	const [modal, setModal] = useState<
 		'brands' | 'edit' | 'region' | 'info' | null
@@ -63,10 +64,28 @@ export default function NearbyApp() {
 		}
 	}, [])
 
+	useEffect(() => {
+		const element = app.current!
+		const header = element.querySelector<HTMLElement>('.app-header')!
+		const search = element.querySelector<HTMLElement>('.search-panel')!
+		const resize = () => {
+			// Reserve map space using the actual toolbar height, including safe areas.
+			element.style.setProperty(
+				'--sheet-max-height',
+				`${Math.max(90, element.clientHeight - header.offsetHeight - search.offsetHeight - 112)}px`,
+			)
+		}
+		const observer = new ResizeObserver(resize)
+		;[element, header, search].forEach(target => observer.observe(target))
+		resize()
+		return () => observer.disconnect()
+	}, [])
+
 	function choose(next: Brand) {
 		setBrand(next)
 		setSelected(null)
 		setModal(null)
+		setSheet('collapsed')
 		reset()
 	}
 	function updateOrigin(center: Coordinate, name: string, gps = false) {
@@ -113,7 +132,7 @@ export default function NearbyApp() {
 
 	return (
 		<>
-			<main className={`app ${expanded ? 'list-expanded' : ''}`}>
+			<main ref={app} className='app' data-sheet={sheet}>
 				<aside className='sidebar' aria-label='주변 매장 찾기'>
 					<header className='app-header'>
 						<Link href='/' className='wordmark' aria-label='바로여기 홈'>
@@ -122,6 +141,14 @@ export default function NearbyApp() {
 							</span>
 							바로여기<span className='wordmark-dot'>.</span>
 						</Link>
+						<button
+							className='header-location location-button'
+							onClick={() => setModal('region')}
+						>
+							<Icon name='pin' />
+							<span>{origin.name} 주변</span>
+							<Icon name='chevron' className='small down' />
+						</button>
 						<button
 							className='icon-button'
 							aria-label='서비스 이용 안내'
@@ -238,8 +265,8 @@ export default function NearbyApp() {
 						locationName={origin.name}
 						radius={radius}
 						selectedId={selectedId}
-						expanded={expanded}
-						onExpand={() => setExpanded(value => !value)}
+						sheet={sheet}
+						onSheetChange={setSheet}
 						onRadius={value => {
 							setRadius(value)
 							setSelected(null)
@@ -263,7 +290,10 @@ export default function NearbyApp() {
 						brand={brand}
 						places={result.places}
 						selectedId={selectedId}
-						onSelect={setSelected}
+						onSelect={id => {
+							setSelected(id)
+							setSheet('peek')
+						}}
 						onReady={setMap}
 						onError={setMapError}
 						onMove={() => {

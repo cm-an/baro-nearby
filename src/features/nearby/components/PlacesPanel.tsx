@@ -1,10 +1,12 @@
 'use client'
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type PointerEvent } from 'react'
 import Icon from '@components/Icon'
 import { formatDistance } from '../model/search'
 import type { Brand, Place } from '../model/types'
 import type { SearchResult } from '../hooks/useNearbyPlaces'
+
+export type SheetState = 'collapsed' | 'peek' | 'expanded'
 
 export type PlacesPanelProps = SearchResult & {
 	brand: Brand
@@ -12,8 +14,8 @@ export type PlacesPanelProps = SearchResult & {
 	locationName: string
 	radius: number
 	selectedId: string | null
-	expanded: boolean
-	onExpand: () => void
+	sheet: SheetState
+	onSheetChange: (state: SheetState) => void
 	onRadius: (radius: number) => void
 	onSelect: (id: string) => void
 	onRegion: () => void
@@ -22,7 +24,103 @@ export type PlacesPanelProps = SearchResult & {
 }
 
 export default function PlacesPanel(props: PlacesPanelProps) {
+	const panel = useRef<HTMLElement>(null)
 	const list = useRef<HTMLDivElement>(null)
+	const drag = useRef<{
+		id: number
+		y: number
+		height: number
+		min: number
+		max: number
+		lastY: number
+		lastTime: number
+		velocity: number
+		moved: boolean
+	} | null>(null)
+	const suppressClick = useRef(false)
+	const open = props.sheet !== 'collapsed'
+	function toggle() {
+		props.onSheetChange(open ? 'collapsed' : 'peek')
+	}
+	function startDrag(event: PointerEvent<HTMLButtonElement>) {
+		if (!event.isPrimary || event.button !== 0) return
+		const element = panel.current!
+		const min = 90 + parseFloat(getComputedStyle(element).paddingBottom)
+		const max = Math.max(
+			min,
+			parseFloat(
+				getComputedStyle(element).getPropertyValue('--sheet-max-height'),
+			),
+		)
+		drag.current = {
+			id: event.pointerId,
+			y: event.clientY,
+			height: element.getBoundingClientRect().height,
+			min,
+			max,
+			lastY: event.clientY,
+			lastTime: event.timeStamp,
+			velocity: 0,
+			moved: false,
+		}
+		suppressClick.current = false
+		event.currentTarget.setPointerCapture(event.pointerId)
+	}
+	function moveDrag(event: PointerEvent<HTMLButtonElement>) {
+		const gesture = drag.current
+		if (!gesture || gesture.id !== event.pointerId) return
+		if (Math.abs(event.clientY - gesture.y) < 6 && !gesture.moved) return
+		gesture.moved = true
+		const elapsed = event.timeStamp - gesture.lastTime
+		if (elapsed > 0)
+			gesture.velocity = (gesture.lastY - event.clientY) / elapsed
+		gesture.lastY = event.clientY
+		gesture.lastTime = event.timeStamp
+		panel.current!.dataset.dragging = 'true'
+		panel.current!.style.setProperty(
+			'--sheet-drag-height',
+			`${Math.max(gesture.min, Math.min(gesture.max, gesture.height + gesture.y - event.clientY))}px`,
+		)
+	}
+	function finishDrag(
+		event: PointerEvent<HTMLButtonElement>,
+		cancelled = false,
+	) {
+		const gesture = drag.current
+		if (!gesture || gesture.id !== event.pointerId) return
+		drag.current = null
+		suppressClick.current = gesture.moved
+		panel.current!.style.removeProperty('--sheet-drag-height')
+		delete panel.current!.dataset.dragging
+		if (!cancelled && gesture.moved) {
+			const states: SheetState[] = ['collapsed', 'peek', 'expanded']
+			const heights = [
+				gesture.min,
+				Math.max(gesture.min, Math.min(gesture.max, window.innerHeight * 0.42)),
+				Math.max(gesture.min, Math.min(gesture.max, window.innerHeight * 0.72)),
+			]
+			const delta = gesture.y - event.clientY
+			const velocity =
+				event.timeStamp - gesture.lastTime < 100 ? gesture.velocity : 0
+			const projected = Math.max(
+				gesture.min,
+				Math.min(gesture.max, gesture.height + delta + velocity * 140),
+			)
+			let index = heights.reduce(
+				(best, height, i) =>
+					Math.abs(height - projected) < Math.abs(heights[best] - projected)
+						? i
+						: best,
+				0,
+			)
+			const previous = states.indexOf(props.sheet)
+			if (index === previous && Math.abs(delta) > 40)
+				index = Math.max(0, Math.min(2, previous + (delta > 0 ? 1 : -1)))
+			props.onSheetChange(states[index])
+		}
+		if (event.currentTarget.hasPointerCapture(event.pointerId))
+			event.currentTarget.releasePointerCapture(event.pointerId)
+	}
 	useEffect(() => {
 		const card = [
 			...(list.current?.querySelectorAll<HTMLElement>('[data-place]') || []),
@@ -36,15 +134,46 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 			)
 				list.current.scrollTop = Math.max(0, top - 8)
 		}
-	}, [props.selectedId])
+	}, [props.selectedId, props.sheet])
 
 	return (
-		<section className='results-panel' aria-label='검색 결과'>
+		<section
+			ref={panel}
+			className='results-panel'
+			aria-label='검색 결과'
+			data-state={props.sheet}
+		>
 			<button
 				className='sheet-handle'
-				aria-label={props.expanded ? '매장 목록 줄이기' : '매장 목록 넓게 보기'}
-				aria-expanded={props.expanded}
-				onClick={props.onExpand}
+				aria-label={open ? '매장 목록 접기' : '매장 목록 펼치기'}
+				aria-expanded={open}
+				aria-controls='places-content'
+				onPointerDown={startDrag}
+				onPointerMove={moveDrag}
+				onPointerUp={event => finishDrag(event)}
+				onPointerCancel={event => finishDrag(event, true)}
+				onLostPointerCapture={event => finishDrag(event, true)}
+				onClick={() => {
+					if (suppressClick.current) {
+						suppressClick.current = false
+						return
+					}
+					toggle()
+				}}
+				onKeyDown={event => {
+					suppressClick.current = false
+					const next: Record<string, SheetState> = {
+						ArrowUp: open ? 'expanded' : 'peek',
+						ArrowDown: props.sheet === 'expanded' ? 'peek' : 'collapsed',
+						Home: 'collapsed',
+						End: 'expanded',
+						Escape: 'collapsed',
+					}
+					if (next[event.key]) {
+						event.preventDefault()
+						props.onSheetChange(next[event.key])
+					}
+				}}
 			>
 				<span />
 			</button>
@@ -57,8 +186,12 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 					</div>
 					<h2>
 						{props.brand.name}
-						<span className='result-count'>
-							{props.status === 'ready' ? props.places.length : ''}
+						<span className='result-count' aria-live='polite'>
+							{props.status === 'ready'
+								? props.places.length
+								: props.status === 'loading'
+									? '검색 중'
+									: '연결 확인'}
 						</span>
 					</h2>
 				</div>
@@ -74,64 +207,75 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 					</select>
 					<Icon name='chevron' className='small down' />
 				</label>
+				<button
+					className='sheet-toggle'
+					aria-expanded={open}
+					aria-controls='places-content'
+					onClick={toggle}
+				>
+					{open ? '지도 크게 보기' : '목록 보기'}
+					<Icon name='chevron' className={`small ${open ? 'down' : 'up'}`} />
+				</button>
 			</div>
-			<div
-				ref={list}
-				className='place-list'
-				aria-busy={props.status === 'loading'}
-			>
-				{props.status === 'loading' && (
-					<div className='loading-state' role='status'>
-						<p className='loading-caption'>
-							가까운 {props.brand.name} 매장을 찾고 있어요
-						</p>
-						<div className='skeleton' />
-						<div className='skeleton' />
-						<div className='skeleton' />
-					</div>
-				)}
-				{props.status === 'error' && (
-					<div className='empty-state' role='status'>
-						<div className='empty-symbol'>
-							<Icon name='refresh' />
+			<div id='places-content' className='results-body'>
+				<div
+					ref={list}
+					className='place-list'
+					aria-busy={props.status === 'loading'}
+				>
+					{props.status === 'loading' && (
+						<div className='loading-state' role='status'>
+							<p className='loading-caption'>
+								가까운 {props.brand.name} 매장을 찾고 있어요
+							</p>
+							<div className='skeleton' />
+							<div className='skeleton' />
+							<div className='skeleton' />
 						</div>
-						<h3>잠시 연결이 어려워요</h3>
-						<p>{props.error}</p>
-						<button className='retry-button' onClick={props.onRetry}>
-							다시 찾기
-						</button>
-					</div>
-				)}
-				{props.status === 'ready' && !props.places.length && (
-					<div className='empty-state' role='status'>
-						<div className='empty-symbol'>
-							<Icon name='pin' />
+					)}
+					{props.status === 'error' && (
+						<div className='empty-state' role='status'>
+							<div className='empty-symbol'>
+								<Icon name='refresh' />
+							</div>
+							<h3>잠시 연결이 어려워요</h3>
+							<p>{props.error}</p>
+							<button className='retry-button' onClick={props.onRetry}>
+								다시 찾기
+							</button>
 						</div>
-						<h3>주변에 등록된 매장이 없어요</h3>
-						<p>검색 반경을 넓히거나 다른 지역에서 찾아보세요.</p>
-						<button className='retry-button' onClick={props.onRegion}>
-							다른 지역 찾기
-						</button>
-					</div>
-				)}
-				{props.places.map((place, i) => (
-					<PlaceCard
-						key={place.id}
-						place={place}
-						index={i}
-						selected={props.selectedId === place.id}
-						onSelect={() => props.onSelect(place.id)}
-						notify={props.notify}
-					/>
-				))}
-			</div>
-			<div className='data-note'>
-				<Icon name='info' className='small' />
-				<span>
-					{props.preview
-						? '화면 미리보기 · 매장과 위치는 예시 데이터예요'
-						: '검색 중심과의 직선거리 · 제공된 매장만 표시돼요'}
-				</span>
+					)}
+					{props.status === 'ready' && !props.places.length && (
+						<div className='empty-state' role='status'>
+							<div className='empty-symbol'>
+								<Icon name='pin' />
+							</div>
+							<h3>주변에 등록된 매장이 없어요</h3>
+							<p>검색 반경을 넓히거나 다른 지역에서 찾아보세요.</p>
+							<button className='retry-button' onClick={props.onRegion}>
+								다른 지역 찾기
+							</button>
+						</div>
+					)}
+					{props.places.map((place, i) => (
+						<PlaceCard
+							key={place.id}
+							place={place}
+							index={i}
+							selected={props.selectedId === place.id}
+							onSelect={() => props.onSelect(place.id)}
+							notify={props.notify}
+						/>
+					))}
+				</div>
+				<div className='data-note'>
+					<Icon name='info' className='small' />
+					<span>
+						{props.preview
+							? '화면 미리보기 · 매장과 위치는 예시 데이터예요'
+							: '검색 중심과의 직선거리 · 제공된 매장만 표시돼요'}
+					</span>
+				</div>
 			</div>
 		</section>
 	)

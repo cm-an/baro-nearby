@@ -199,9 +199,21 @@ async function createKakaoMap(
 		level: 5,
 	})
 	const service = new maps.services.Places()
-	const observer = new ResizeObserver(() => map.relayout())
+	let viewCenter = map.getCenter()
+	const rememberCenter = () => {
+		viewCenter = map.getCenter()
+	}
+	const handleMove = () => {
+		rememberCenter()
+		onMove()
+	}
+	const observer = new ResizeObserver(() => {
+		map.relayout()
+		map.setCenter(viewCenter)
+	})
 	observer.observe(container)
-	maps.event.addListener(map, 'dragend', onMove)
+	maps.event.addListener(map, 'dragend', handleMove)
+	maps.event.addListener(map, 'zoom_changed', rememberCenter)
 	let markers: {
 		id: string
 		overlay: KakaoOverlay
@@ -215,7 +227,10 @@ async function createKakaoMap(
 			lat: map.getCenter().getLat(),
 			lng: map.getCenter().getLng(),
 		}),
-		setCenter: p => map.setCenter(new maps.LatLng(p.lat, p.lng)),
+		setCenter: p => {
+			viewCenter = new maps.LatLng(p.lat, p.lng)
+			map.setCenter(viewCenter)
+		},
 		zoom: delta =>
 			map.setLevel(Math.max(1, Math.min(14, map.getLevel() - delta))),
 		setOrigin(p, gps) {
@@ -249,8 +264,10 @@ async function createKakaoMap(
 			markers.forEach(m => {
 				m.element.classList.toggle('active', m.id === id)
 				m.overlay.setZIndex(m.id === id ? 900 : 0)
-				if (m.id === id && pan)
-					map.panTo(new maps.LatLng(m.point.lat, m.point.lng))
+				if (m.id === id && pan) {
+					viewCenter = new maps.LatLng(m.point.lat, m.point.lng)
+					map.panTo(viewCenter)
+				}
 			})
 		},
 		search(brand, point, radius, requestSignal) {
@@ -300,7 +317,8 @@ async function createKakaoMap(
 			observer.disconnect()
 			markers.forEach(m => m.overlay.setMap(null))
 			origin?.setMap(null)
-			maps.event.removeListener(map, 'dragend', onMove)
+			maps.event.removeListener(map, 'dragend', handleMove)
+			maps.event.removeListener(map, 'zoom_changed', rememberCenter)
 			container.replaceChildren()
 		},
 	}
