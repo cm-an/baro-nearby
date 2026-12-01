@@ -32,6 +32,14 @@ pnpm build
 pnpm start
 ```
 
+개인 Sites용 정적 빌드:
+
+```sh
+pnpm build:sites
+```
+
+`out/`에 배포 파일을 생성한다. 이 명령에만 정적 export를 적용하고, 일반 개발 및 빌드는 기존 Next.js 설정을 사용한다. 카카오를 사용하려면 빌드 환경에 `NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY`를 설정한다. 키는 브라우저용 배포 파일에 반영되므로 `out/`과 환경 파일을 Git에 추가하지 않는다.
+
 ## 구조
 
 - `src/app/`: App Router 진입점, 레이아웃, 웹 앱 manifest.
@@ -59,13 +67,17 @@ pnpm start
 
 `401 domain mismatched`가 발생하면 `.env.local`에 넣은 키와 같은 앱의 **앱 → 플랫폼 키 → JavaScript 키 → JavaScript SDK 도메인**에서 접속 주소를 확인한다. `http://localhost:3400`을 등록하고 저장한다. 앱 생성 시 입력하는 대표 도메인 및 제품 링크 관리의 웹 도메인은 SDK 도메인과 별도다.
 
+개인 Sites 주소는 <https://baro-nearby.c-morris.chatgpt.site/>이며, 개인 계정 `c__morris` 소유의 비공개 사이트다. 카카오 JavaScript SDK 도메인에는 `http://localhost:3400`과 `https://baro-nearby.c-morris.chatgpt.site`를 등록한다. 회사 워크스페이스의 초기 Sites 프로젝트는 삭제됐다. 개인 Sites의 배포와 접근 설정은 개인 계정에서 관리한다.
+
+2026-12-01 개인 Sites 배포 주소에서 다이소·CU·올리브영 실제 매장 검색, 브랜드 마커, 주소·거리와 모바일 화면을 확인했다. 링크 접근 권한은 ‘나만’으로 유지한다.
+
 카카오 검색은 첫 페이지 최대 15개, 공개 검색은 거리순 최대 30개를 표시한다. 주변 매장 전체 수를 의미하지 않는다. 공개 검색 엔드포인트는 필요하면 `NEXT_PUBLIC_OVERPASS_URL`로 변경할 수 있다.
 
 ## 개인정보와 저장
 
 즐겨찾기 ID와 순서만 해당 브라우저의 localStorage에 저장한다. 위치 권한은 내 위치 버튼을 눌렀을 때만 요청한다. 위치와 검색어 이력은 영구 저장하지 않으며 검색·지도 제공자에 필요한 좌표와 검색어가 전달된다. 서버 DB·로그인·추적 도구는 없다.
 
-이 프로젝트는 로컬 개발용으로 구성했다. 기존 Sites 배포 프로젝트·Git 정보·MetLife 인증/업무 코드와 별개다.
+GitHub의 Next.js 소스를 기준으로 로컬 개발과 개인 Sites 배포를 관리한다. MetLife 인증·업무 API는 사용하지 않는다. Sites의 소유자 로그인은 플랫폼의 비공개 접근 제어다.
 
 ## 브랜드 이미지
 

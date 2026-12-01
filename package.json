@@ -12,6 +12,7 @@
 		"dev": "next dev -p 3400",
 		"dev:webpack": "next dev --webpack -p 3400",
 		"build": "next build",
+		"build:sites": "SITES_STATIC_EXPORT=1 next build --webpack",
 		"start": "next start -p 3400",
 		"check:types": "next typegen && tsc --noEmit",
 		"test": "node --experimental-strip-types --test tests/*.test.ts",
