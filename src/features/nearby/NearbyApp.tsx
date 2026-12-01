@@ -2,13 +2,20 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
 import { BRANDS, REGIONS } from './model/catalog'
-import { distanceMeters, findBrand } from './model/search'
-import type { Brand, Coordinate, MapController } from './model/types'
+import { distanceMeters } from './model/search'
+import { createSearchFavorite, isPlaceFavorite } from './model/favorites'
+import type {
+	Brand,
+	Coordinate,
+	Favorite,
+	MapController,
+	PlaceFavorite,
+} from './model/types'
 import { useFavorites } from './hooks/useFavorites'
 import { useNearbyPlaces } from './hooks/useNearbyPlaces'
 import BrandDialog from './components/BrandDialog'
@@ -18,6 +25,7 @@ import PlacesPanel, { type SheetState } from './components/PlacesPanel'
 
 export default function NearbyApp() {
 	const [brand, setBrand] = useState(BRANDS[0])
+	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
 	const [origin, setOrigin] = useState({
 		center: { lat: REGIONS[0].lat, lng: REGIONS[0].lng },
 		name: REGIONS[0].name,
@@ -45,12 +53,38 @@ export default function NearbyApp() {
 		setToast(message)
 		toastTimer.current = setTimeout(() => setToast(''), 2600)
 	}, [])
-	const { favorites, toggle, move } = useFavorites(notify)
+	const { favorites, toggle, togglePlace, move, saveQuery, storageAvailable } =
+		useFavorites(notify)
 	const { register, handleSubmit, reset, setFocus } = useForm<{
 		query: string
 	}>({ defaultValues: { query: '' } })
 	const preview = !process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY && !live
-	const result = useNearbyPlaces(map, brand, origin.center, radius, preview)
+	const nearby = useNearbyPlaces(
+		map,
+		brand,
+		origin.center,
+		radius,
+		preview,
+		!focusedPlace,
+	)
+	const fixedPlaces = useMemo(
+		() =>
+			focusedPlace
+				? [
+						{
+							...focusedPlace.place,
+							distance: distanceMeters(origin.center, focusedPlace.place),
+						},
+					]
+				: [],
+		[focusedPlace, origin.center],
+	)
+	const result = focusedPlace
+		? { status: 'ready' as const, places: fixedPlaces, retry: nearby.retry }
+		: nearby
+	const savedPlaceIds = new Set(
+		favorites.filter(isPlaceFavorite).map(item => item.id),
+	)
 	const selectedId = result.places.some(p => p.id === selected)
 		? selected
 		: result.places[0]?.id || null
@@ -82,13 +116,34 @@ export default function NearbyApp() {
 	}, [])
 
 	function choose(next: Brand) {
+		setFocusedPlace(null)
 		setBrand(next)
 		setSelected(null)
 		setModal(null)
 		setSheet('collapsed')
 		reset()
 	}
+	function chooseFavorite(favorite: Favorite) {
+		if (!isPlaceFavorite(favorite)) {
+			choose(favorite)
+			return
+		}
+		const provider =
+			map?.provider ||
+			(process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY ? 'kakao' : 'osm')
+		if (preview || provider !== favorite.place.source) {
+			notify('저장한 매장과 같은 지도 제공자를 연결한 후 열 수 있어요.')
+			return
+		}
+		setFocusedPlace({ ...favorite })
+		setBrand(favorite.brand)
+		setSelected(favorite.place.id)
+		setModal(null)
+		setSheet('peek')
+		reset()
+	}
 	function updateOrigin(center: Coordinate, name: string, gps = false) {
+		setFocusedPlace(null)
 		setOrigin({ center, name, gps })
 		setSelected(null)
 		setMoved(false)
@@ -180,16 +235,9 @@ export default function NearbyApp() {
 									setFocus('query')
 									return
 								}
-								choose(
-									findBrand(text) || {
-										id: 'custom',
-										name: text,
-										query: text,
-										mark: text.slice(0, 1),
-										color: '#EF512E',
-										bg: '#FFF1EB',
-									},
-								)
+								const search = createSearchFavorite(text)
+								if (search) choose(search)
+								else notify('1~60글자의 가게 이름이나 검색어를 입력해 주세요.')
 							})}
 						>
 							<Icon name='search' />
@@ -216,24 +264,42 @@ export default function NearbyApp() {
 								편집
 							</button>
 						</div>
-						<div className='favorites-strip' aria-label='즐겨찾는 브랜드'>
-							{favorites
-								.flatMap(id => BRANDS.filter(b => b.id === id))
-								.map(b => (
-									<button
-										key={b.id}
-										className='favorite'
-										aria-label={`주변 ${b.name} 검색`}
-										aria-pressed={brand.id === b.id}
-										onClick={() => choose(b)}
-									>
-										<BrandMark brand={b} />
-										<span className='favorite-name'>{b.name}</span>
-									</button>
-								))}
+						<div className='favorites-strip' aria-label='즐겨찾는 검색과 매장'>
+							{favorites.map(b => (
+								<button
+									key={b.id}
+									className='favorite'
+									aria-label={
+										isPlaceFavorite(b)
+											? `저장한 매장 ${b.name} 열기`
+											: `주변 ${b.name} 검색`
+									}
+									title={
+										isPlaceFavorite(b)
+											? `${b.name} · 저장한 매장`
+											: `${b.name} · 주변 검색`
+									}
+									aria-pressed={
+										isPlaceFavorite(b)
+											? focusedPlace?.id === b.id
+											: !focusedPlace && brand.id === b.id
+									}
+									onClick={() => chooseFavorite(b)}
+								>
+									<span className='favorite-visual'>
+										<BrandMark brand={isPlaceFavorite(b) ? b.brand : b} />
+										{isPlaceFavorite(b) && (
+											<span className='favorite-place-badge' aria-hidden='true'>
+												<Icon name='pin' />
+											</span>
+										)}
+									</span>
+									<span className='favorite-name'>{b.name}</span>
+								</button>
+							))}
 							<button
 								className='favorite add'
-								aria-label='즐겨찾는 브랜드 추가'
+								aria-label='즐겨찾는 검색어 추가'
 								onClick={() => setModal('brands')}
 							>
 								<span className='brand-mark'>
@@ -267,6 +333,12 @@ export default function NearbyApp() {
 						selectedId={selectedId}
 						sheet={sheet}
 						onSheetChange={setSheet}
+						isFavorite={favorites.some(item => item.id === brand.id)}
+						onToggleFavorite={() => toggle(brand)}
+						savedPlace={focusedPlace}
+						savedPlaceIds={savedPlaceIds}
+						onTogglePlace={place => togglePlace(place, brand)}
+						onBackToSearch={() => choose(brand)}
 						onRadius={value => {
 							setRadius(value)
 							setSelected(null)
@@ -286,6 +358,7 @@ export default function NearbyApp() {
 				<section className='map-panel' aria-label='주변 매장 지도'>
 					<MapCanvas
 						center={origin.center}
+						focus={focusedPlace?.place}
 						gps={origin.gps}
 						brand={brand}
 						places={result.places}
@@ -307,7 +380,7 @@ export default function NearbyApp() {
 							{preview ? '예시 매장 미리보기' : '내 주변, 한 번에'}
 						</span>
 						<span className='map-help'>
-							브랜드를 누르면 가까운 매장이 보여요
+							저장한 검색어를 누르면 주변 매장이 보여요
 						</span>
 					</div>
 					<button
@@ -355,14 +428,11 @@ export default function NearbyApp() {
 				<BrandDialog
 					editing={modal === 'edit'}
 					favorites={favorites}
-					onToggle={id => {
-						toggle(id)
-						notify(
-							`${BRANDS.find(b => b.id === id)?.name} ${favorites.includes(id) ? '즐겨찾기를 해제했어요' : '즐겨찾기에 추가했어요'}`,
-						)
-					}}
+					storageAvailable={storageAvailable}
+					onToggle={toggle}
+					onSaveQuery={saveQuery}
 					onMove={move}
-					onChoose={choose}
+					onChoose={chooseFavorite}
 					onClose={() => setModal(null)}
 				/>
 			)}
@@ -414,9 +484,10 @@ export default function NearbyApp() {
 						<div className='info-row'>
 							<Icon name='star' />
 							<div>
-								<h3>브랜드를 저장하고, 한 번에 검색</h3>
+								<h3>자주 찾는 검색을 저장하고, 한 번에 검색</h3>
 								<p>
-									별표로 즐겨찾기를 추가하세요. 편집에서 순서를 바꿀 수 있어요.
+									결과 제목 옆 별표는 주변 검색을, 각 매장 옆 별표는 그 매장만
+									저장해요. 위치 표시가 있는 즐겨찾기는 저장한 지점을 열어요.
 								</p>
 							</div>
 						</div>

@@ -1,41 +1,95 @@
 'use client'
 
-import { useEffect, useState } from 'react'
-import { DEFAULT_FAVORITES } from '../model/catalog'
-import { restoreFavorites } from '../model/search'
+import { useEffect, useRef, useState } from 'react'
+import {
+	createSearchFavorite,
+	createPlaceFavorite,
+	restoreFavoritesList,
+	serializeFavoritesList,
+} from '../model/favorites'
+import type { Brand, Favorite, Place } from '../model/types'
 
-const STORAGE_KEY = 'baro.favorites.v1'
+const STORAGE_KEY = 'baro.favorites.v3'
+const PREVIOUS_KEY = 'baro.favorites.v2'
+const LEGACY_KEY = 'baro.favorites.v1'
 
 export function useFavorites(notify: (message: string) => void) {
-	const [favorites, setFavorites] = useState(DEFAULT_FAVORITES)
+	const [favorites, setFavorites] = useState(() => restoreFavoritesList(null))
+	const [storageAvailable, setStorageAvailable] = useState(true)
+	const current = useRef(favorites)
 	useEffect(() => {
 		try {
-			setFavorites(restoreFavorites(localStorage.getItem(STORAGE_KEY)))
+			const raw = localStorage.getItem(STORAGE_KEY)
+			const next = restoreFavoritesList(
+				raw,
+				localStorage.getItem(PREVIOUS_KEY),
+				localStorage.getItem(LEGACY_KEY),
+			)
+			current.current = next
+			setFavorites(next)
+			if (raw === null)
+				localStorage.setItem(STORAGE_KEY, serializeFavoritesList(next))
 		} catch {
+			setStorageAvailable(false)
 			notify('기기 저장 공간을 사용할 수 없어 이번 방문에서만 유지돼요.')
 		}
 	}, [notify])
 
-	function save(next: string[]) {
+	function save(next: Favorite[]) {
+		current.current = next
 		setFavorites(next)
 		try {
-			localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+			localStorage.setItem(STORAGE_KEY, serializeFavoritesList(next))
+			setStorageAvailable(true)
+			return true
 		} catch {
+			setStorageAvailable(false)
 			notify('기기 저장 공간을 사용할 수 없어 이번 방문에서만 유지돼요.')
+			return false
 		}
+	}
+	function toggle(favorite: Favorite) {
+		const exists = current.current.some(item => item.id === favorite.id)
+		if (
+			save(
+				exists
+					? current.current.filter(item => item.id !== favorite.id)
+					: [...current.current, favorite],
+			)
+		)
+			notify(
+				`${favorite.name} ${exists ? '즐겨찾기를 해제했어요' : '즐겨찾기에 추가했어요'}`,
+			)
 	}
 	return {
 		favorites,
-		toggle(id: string) {
-			save(
-				favorites.includes(id)
-					? favorites.filter(f => f !== id)
-					: [...favorites, id],
+		storageAvailable,
+		toggle,
+		togglePlace(place: Place, brand: Brand) {
+			const favorite = createPlaceFavorite(place, brand)
+			if (favorite) toggle(favorite)
+			else notify('실제 검색 결과의 매장만 저장할 수 있어요.')
+		},
+		saveQuery(query: string) {
+			const favorite = createSearchFavorite(query)
+			if (!favorite) {
+				notify('1~60글자의 가게 이름이나 검색어를 입력해 주세요.')
+				return null
+			}
+			const existing = current.current.find(
+				(item): item is Brand => !('kind' in item) && item.id === favorite.id,
 			)
+			if (existing) {
+				notify('이미 저장한 검색어예요.')
+				return existing
+			}
+			if (save([...current.current, favorite]))
+				notify(`${favorite.name} 검색을 저장했어요`)
+			return favorite
 		},
 		move(id: string, delta: number) {
-			const next = [...favorites],
-				index = next.indexOf(id),
+			const next = [...current.current],
+				index = next.findIndex(item => item.id === id),
 				target = index + delta
 			if (index < 0 || target < 0 || target >= next.length) return
 			;[next[index], next[target]] = [next[target], next[index]]

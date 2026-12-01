@@ -15,17 +15,32 @@ export type Brand = {
 	description?: string
 	fuel?: boolean
 	food?: boolean
+	custom?: boolean
 }
 export type Region = Coordinate & { name: string; sub: string }
 export type Place = Coordinate & {
 	id: string
 	name: string
 	address: string
+	roadAddress?: string
+	lotAddress?: string
+	categoryName?: string
 	distance: number
 	source: 'preview' | 'osm' | 'kakao'
 	phone: string
 	url?: string
 }
+export type SavedPlace = Omit<Place, 'distance' | 'url' | 'source'> & {
+	source: 'osm' | 'kakao'
+}
+export type PlaceFavorite = {
+	kind: 'place'
+	id: string
+	name: string
+	place: SavedPlace
+	brand: Brand
+}
+export type Favorite = Brand | PlaceFavorite
 export type OsmElement = {
 	id: number
 	type: string

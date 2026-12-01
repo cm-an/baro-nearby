@@ -5,63 +5,133 @@ import { useForm, useWatch } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
 import { BRANDS, CATEGORIES } from '../model/catalog'
-import type { Brand, CategoryId } from '../model/types'
+import { createSearchFavorite, isPlaceFavorite } from '../model/favorites'
+import type { Brand, CategoryId, Favorite } from '../model/types'
 import BrandMark from './BrandMark'
 
 export type BrandDialogProps = {
 	editing: boolean
-	favorites: string[]
-	onToggle: (id: string) => void
+	favorites: Favorite[]
+	storageAvailable: boolean
+	onToggle: (favorite: Favorite) => void
+	onSaveQuery: (query: string) => Brand | null
 	onMove: (id: string, delta: number) => void
-	onChoose: (brand: Brand) => void
+	onChoose: (favorite: Favorite) => void
 	onClose: () => void
 }
 
 export default function BrandDialog({
 	editing,
 	favorites,
+	storageAvailable,
 	onToggle,
+	onSaveQuery,
 	onMove,
 	onChoose,
 	onClose,
 }: BrandDialogProps) {
 	const [category, setCategory] = useState<CategoryId>('all')
 	const [editMode, setEditMode] = useState(editing)
-	const { register, control } = useForm<{ query: string }>({
+	const {
+		register,
+		control,
+		handleSubmit,
+		formState: { errors },
+	} = useForm<{ query: string }>({
 		defaultValues: { query: '' },
 	})
-	const query = useWatch({ control, name: 'query' }).trim().toLowerCase()
-	const available = editMode
-		? favorites.flatMap(id => BRANDS.filter(b => b.id === id))
-		: BRANDS
-	const brands = available.filter(
-		b =>
-			(category === 'all' || b.category === category) &&
-			[b.name, b.id, b.query].some(v => v.toLowerCase().includes(query)),
-	)
+	const query = useWatch({ control, name: 'query' })
+		.normalize('NFC')
+		.trim()
+		.replace(/\s+/g, ' ')
+		.toLowerCase()
+	const available: Favorite[] = editMode
+		? favorites
+		: [
+				...BRANDS,
+				...favorites.filter(
+					(item): item is Brand => !isPlaceFavorite(item) && !!item.custom,
+				),
+			]
+	const saved = new Set(favorites.map(brand => brand.id))
+	const brands = available.filter(b => {
+		const search = isPlaceFavorite(b) ? b.brand : b
+		return (
+			(category === 'all' || search.category === category) &&
+			[
+				b.name,
+				b.id,
+				search.query,
+				isPlaceFavorite(b) ? b.place.address : '',
+			].some(v => v.toLowerCase().includes(query))
+		)
+	})
 
 	return (
 		<Modal
-			title={editMode ? '즐겨찾기 편집' : '브랜드 둘러보기'}
+			title={editMode ? '즐겨찾기 편집' : '자주 찾는 곳 추가'}
 			kicker='나만의 빠른 검색'
 			onClose={onClose}
-			footer='즐겨찾기는 이 기기에 저장돼요. 로그인은 필요 없어요.'
+			footer={
+				storageAvailable
+					? '검색은 현재 지역에서 다시 찾고, 매장은 저장한 위치로 열어요. 이 브라우저에만 저장돼요.'
+					: '저장 공간을 사용할 수 없어 이번 방문에서만 유지돼요.'
+			}
 		>
 			<p className='dialog-intro'>
 				{editMode
 					? '순서를 바꾸거나 별표를 눌러 즐겨찾기를 정리하세요.'
-					: '자주 찾는 브랜드는 별표를 눌러 저장하세요.'}
+					: '브랜드도 동네 가게도, 이름을 입력하고 저장하세요.'}
 			</p>
-			<div className='brand-filter'>
+			{!storageAvailable && (
+				<p className='favorite-form-error' role='status'>
+					기기에 저장하지 못했어요. 이번 방문에서만 사용할 수 있어요.
+				</p>
+			)}
+			<form
+				className={editMode ? 'brand-filter' : 'brand-filter with-save'}
+				onSubmit={
+					editMode
+						? event => event.preventDefault()
+						: handleSubmit(({ query }) => {
+								const favorite = onSaveQuery(query)
+								if (favorite) onChoose(favorite)
+							})
+				}
+			>
 				<Icon name='search' />
 				<input
 					type='search'
-					placeholder='브랜드 이름 찾기'
-					aria-label='브랜드 목록에서 찾기'
+					placeholder={
+						editMode ? '저장한 검색·매장 찾기' : '브랜드·가게 이름 입력'
+					}
+					aria-label={editMode ? '즐겨찾기에서 찾기' : '추가할 검색어'}
+					maxLength={60}
+					aria-invalid={!!errors.query}
+					aria-describedby={errors.query ? 'favorite-query-error' : undefined}
 					autoComplete='off'
-					{...register('query')}
+					{...register('query', {
+						validate: value =>
+							editMode ||
+							!!createSearchFavorite(value) ||
+							'1~60글자의 가게 이름이나 검색어를 입력해 주세요.',
+					})}
 				/>
-			</div>
+				{!editMode && (
+					<button className='save-query-button' type='submit' disabled={!query}>
+						저장하고 검색
+					</button>
+				)}
+			</form>
+			{errors.query && (
+				<p
+					className='favorite-form-error'
+					id='favorite-query-error'
+					role='alert'
+				>
+					{errors.query.message}
+				</p>
+			)}
 			{!editMode && (
 				<div className='category-tabs' aria-label='브랜드 카테고리'>
 					{CATEGORIES.map(c => (
@@ -81,13 +151,21 @@ export default function BrandDialog({
 					<div key={b.id} className='brand-row'>
 						<button
 							className='brand-row-main'
-							aria-label={`주변 ${b.name} 검색`}
+							aria-label={
+								isPlaceFavorite(b)
+									? `저장한 매장 ${b.name} 열기`
+									: `주변 ${b.name} 검색`
+							}
 							onClick={() => onChoose(b)}
 						>
-							<BrandMark brand={b} />
+							<BrandMark brand={isPlaceFavorite(b) ? b.brand : b} />
 							<span className='brand-row-copy'>
 								<span className='brand-row-name'>{b.name}</span>
-								<span className='brand-row-desc'>{b.description}</span>
+								<span className='brand-row-desc'>
+									{isPlaceFavorite(b)
+										? `저장한 매장 · ${b.place.address || '위치 저장됨'}`
+										: `주변 검색 · ${b.description || b.query}`}
+								</span>
 							</span>
 						</button>
 						{editMode && (
@@ -95,7 +173,7 @@ export default function BrandDialog({
 								<button
 									className='move-button up'
 									aria-label={`${b.name} 앞으로 이동`}
-									disabled={favorites[0] === b.id}
+									disabled={favorites[0]?.id === b.id}
 									onClick={() => onMove(b.id, -1)}
 								>
 									<Icon name='chevron' />
@@ -103,7 +181,7 @@ export default function BrandDialog({
 								<button
 									className='move-button down'
 									aria-label={`${b.name} 뒤로 이동`}
-									disabled={favorites.at(-1) === b.id}
+									disabled={favorites.at(-1)?.id === b.id}
 									onClick={() => onMove(b.id, 1)}
 								>
 									<Icon name='chevron' />
@@ -112,9 +190,9 @@ export default function BrandDialog({
 						)}
 						<button
 							className='star-toggle'
-							aria-label={`${b.name} 즐겨찾기 ${favorites.includes(b.id) ? '해제' : '추가'}`}
-							aria-pressed={favorites.includes(b.id)}
-							onClick={() => onToggle(b.id)}
+							aria-label={`${b.name} 즐겨찾기 ${saved.has(b.id) ? '해제' : '추가'}`}
+							aria-pressed={saved.has(b.id)}
+							onClick={() => onToggle(b)}
 						>
 							<Icon name='star' />
 						</button>
@@ -124,20 +202,20 @@ export default function BrandDialog({
 					<div className='empty-state'>
 						<h3>
 							{editMode && !favorites.length
-								? '아직 즐겨찾는 브랜드가 없어요'
-								: '일치하는 브랜드가 없어요'}
+								? '아직 저장한 검색이나 매장이 없어요'
+								: '목록에 일치하는 이름이 없어요'}
 						</h3>
 						<p>
 							{editMode
-								? '브랜드 둘러보기에서 자주 찾는 곳을 추가하세요.'
-								: '목록에 없는 장소는 홈 검색창에서 직접 찾아보세요.'}
+								? '자주 찾는 곳 추가에서 가게 이름을 저장하세요.'
+								: '일반 가게도 위에서 이름을 입력해 저장할 수 있어요.'}
 						</p>
 						{editMode && (
 							<button
 								className='retry-button'
 								onClick={() => setEditMode(false)}
 							>
-								브랜드 둘러보기
+								자주 찾는 곳 추가
 							</button>
 						)}
 					</div>

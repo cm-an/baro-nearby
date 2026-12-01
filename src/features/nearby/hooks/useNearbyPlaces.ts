@@ -17,6 +17,7 @@ export function useNearbyPlaces(
 	center: Coordinate,
 	radius: number,
 	preview: boolean,
+	enabled = true,
 ) {
 	const [attempt, setAttempt] = useState(0)
 	const key = `${map?.provider}:${brand.query}:${center.lat.toFixed(4)}:${center.lng.toFixed(4)}:${radius}`
@@ -31,7 +32,7 @@ export function useNearbyPlaces(
 	)
 
 	useEffect(() => {
-		if (preview || !map) return
+		if (!enabled || preview || !map) return
 		const controller = new AbortController()
 		// Community Overpass can stop responding; bound this prototype request so the user can retry.
 		const timeout = setTimeout(() => controller.abort('timeout'), 23000)
@@ -72,7 +73,7 @@ export function useNearbyPlaces(
 			clearTimeout(timeout)
 			controller.abort()
 		}
-	}, [map, brand, center, radius, preview, key, attempt])
+	}, [map, brand, center, radius, preview, key, attempt, enabled])
 
 	const result: SearchResult = preview
 		? { status: 'ready', places: examples }

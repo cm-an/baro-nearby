@@ -18,6 +18,7 @@ type KakaoPlace = {
 	x: string
 	road_address_name: string
 	address_name: string
+	category_name: string
 	phone: string
 	distance: string
 	place_url: string

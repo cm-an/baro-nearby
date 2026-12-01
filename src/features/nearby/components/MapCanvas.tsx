@@ -6,6 +6,7 @@ import type { Brand, Coordinate, MapController, Place } from '../model/types'
 
 export type MapCanvasProps = {
 	center: Coordinate
+	focus?: Coordinate
 	gps: boolean
 	brand: Brand
 	places: Place[]
@@ -56,7 +57,9 @@ export default function MapCanvas(props: MapCanvasProps) {
 	}, [])
 
 	useEffect(() => {
-		map?.setCenter(props.center)
+		map?.setCenter(props.focus || props.center)
+	}, [map, props.center, props.focus])
+	useEffect(() => {
 		map?.setOrigin(props.center, props.gps)
 	}, [map, props.center, props.gps])
 	useEffect(() => {
