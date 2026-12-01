@@ -18,6 +18,7 @@ import type {
 	Coordinate,
 	Favorite,
 	MapController,
+	Place,
 	PlaceFavorite,
 } from './model/types'
 import { useFavorites } from './hooks/useFavorites'
@@ -26,6 +27,7 @@ import BrandDialog from './components/BrandDialog'
 import BrandMark from './components/BrandMark'
 import MapCanvas from './components/MapCanvas'
 import PlacesPanel, { type SheetState } from './components/PlacesPanel'
+import PlaceDetailsDialog from './components/PlaceDetailsDialog'
 
 export default function NearbyApp() {
 	const [brand, setBrand] = useState(BRANDS[0])
@@ -40,6 +42,8 @@ export default function NearbyApp() {
 	})
 	const [radius, setRadius] = useState(3000)
 	const [selected, setSelected] = useState<string | null>(null)
+	const [details, setDetails] = useState<Place | null>(null)
+	const [desktop, setDesktop] = useState(false)
 	const [map, setMap] = useState<MapController | null>(null)
 	const [mapError, setMapError] = useState('')
 	const [moved, setMoved] = useState(false)
@@ -100,7 +104,18 @@ export default function NearbyApp() {
 	)
 	const selectedId = result.places.some(p => p.id === selected)
 		? selected
-		: result.places[0]?.id || null
+		: null
+
+	useEffect(() => {
+		const media = window.matchMedia('(min-width: 701px)')
+		const update = () => setDesktop(media.matches)
+		update()
+		media.addEventListener('change', update)
+		return () => media.removeEventListener('change', update)
+	}, [])
+	useEffect(() => {
+		if (focusedPlace) setDetails(fixedPlaces[0] || null)
+	}, [focusedPlace, fixedPlaces])
 
 	useEffect(() => {
 		mounted.current = true
@@ -154,6 +169,7 @@ export default function NearbyApp() {
 	}, [sheet])
 
 	function choose(next: Brand) {
+		setDetails(null)
 		setFavoriteSection('searches')
 		setFocusedPlace(null)
 		setBrand(next)
@@ -183,6 +199,7 @@ export default function NearbyApp() {
 		reset()
 	}
 	function updateOrigin(center: Coordinate, name: string, gps = false) {
+		setDetails(null)
 		setFocusedPlace(null)
 		setOrigin({ center, name, gps })
 		setSelected(null)
@@ -436,6 +453,8 @@ export default function NearbyApp() {
 						locationName={origin.name}
 						radius={radius}
 						selectedId={selectedId}
+						desktop={desktop}
+						onDetails={setDetails}
 						sheet={sheet}
 						onSheetChange={setSheet}
 						desktopListExpanded={desktopListExpanded}
@@ -476,10 +495,13 @@ export default function NearbyApp() {
 						brand={brand}
 						places={result.places}
 						selectedId={selectedId}
+						desktop={desktop}
 						onSelect={id => {
-							setSelected(id)
-							setSheet('peek')
+							select(id)
+							if (!desktop) setSheet('peek')
 						}}
+						onDetails={setDetails}
+						onClear={() => setSelected(null)}
 						onReady={setMap}
 						onError={setMapError}
 						onMove={() => {
@@ -537,6 +559,32 @@ export default function NearbyApp() {
 					</div>
 				</section>
 			</main>
+			{details && (
+				<PlaceDetailsDialog
+					place={details}
+					brand={brand}
+					locationName={origin.name}
+					saved={savedPlaceIds.has(placeFavoriteId(details))}
+					onToggleSaved={() => {
+						const adding = !savedPlaceIds.has(placeFavoriteId(details))
+						togglePlace(details, brand)
+						if (adding) setFavoriteSection('places')
+					}}
+					snapshot={!!focusedPlace}
+					onClose={() => setDetails(null)}
+					onShowMap={() => {
+						select(details.id)
+						setSheet('collapsed')
+						setDetails(null)
+						if (!desktop)
+							requestAnimationFrame(() =>
+								app.current
+									?.querySelector<HTMLButtonElement>('.sheet-toggle')
+									?.focus({ preventScroll: true }),
+							)
+					}}
+				/>
+			)}
 			{(modal === 'brands' || modal === 'edit') && (
 				<BrandDialog
 					editing={modal === 'edit'}

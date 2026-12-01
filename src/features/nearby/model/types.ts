@@ -61,6 +61,9 @@ export type MapController = {
 		select: (id: string) => void,
 	) => void
 	select: (id: string | null, pan?: boolean) => void
+	setSummary: (
+		summary: { point: Coordinate; content: HTMLElement } | null,
+	) => void
 	search: (
 		brand: Brand,
 		point: Coordinate,

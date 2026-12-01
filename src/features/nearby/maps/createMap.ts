@@ -1,9 +1,5 @@
 import type { Marker } from 'leaflet'
-import {
-	buildOverpassQuery,
-	escapeHtml,
-	normalizePlaces,
-} from '../model/search'
+import { buildOverpassQuery, normalizePlaces } from '../model/search'
 import type {
 	Brand,
 	Coordinate,
@@ -15,10 +11,12 @@ export async function createMap(
 	container: HTMLElement,
 	center: Coordinate,
 	onMove: () => void,
+	onClear: () => void,
 	signal: AbortSignal,
 ): Promise<MapController> {
 	const key = process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY
-	if (key) return createKakaoMap(container, center, onMove, signal, key)
+	if (key)
+		return createKakaoMap(container, center, onMove, onClear, signal, key)
 	const L = await import('leaflet')
 	signal.throwIfAborted()
 	const map = L.map(container, {
@@ -38,21 +36,21 @@ export async function createMap(
 	)
 	observer.observe(container)
 	map.on('dragend', onMove)
+	map.on('click', onClear)
 	let markers: {
 		id: string
 		marker: Marker
-		brand: Brand
 		lat: number
 		lng: number
 	}[] = []
 	let origin: Marker | undefined
-	const icon = (brand: Brand, active = false) =>
+	let summaryMarker: Marker | undefined
+	const icon = (brand: Brand) =>
 		L.divIcon({
-			className: `store-pin-wrapper${active ? ' active' : ''}`,
+			className: 'store-pin-wrapper',
 			html: createBrandPin(brand),
 			iconSize: [39, 48],
 			iconAnchor: [19, 44],
-			tooltipAnchor: [0, -45],
 		})
 	return {
 		provider: 'osm',
@@ -84,25 +82,44 @@ export async function createMap(
 					title: p.name,
 					alt: `${p.name} 지도에서 선택`,
 					keyboard: true,
+					bubblingMouseEvents: false,
 				}).addTo(map)
-				marker.bindTooltip(escapeHtml(p.name), {
-					direction: 'top',
-					className: 'map-label',
-				})
 				marker.on('click', () => select(p.id))
-				return { id: p.id, marker, brand, lat: p.lat, lng: p.lng }
+				return { id: p.id, marker, lat: p.lat, lng: p.lng }
 			})
 		},
 		select(id, pan = false) {
 			markers.forEach(m => {
-				m.marker
-					.setIcon(icon(m.brand, m.id === id))
-					.setZIndexOffset(m.id === id ? 900 : 0)
-				if (m.id === id) {
-					m.marker.openTooltip()
-					if (pan) map.panTo([m.lat, m.lng], { animate: false })
-				} else m.marker.closeTooltip()
+				const element = m.marker.getElement()
+				element?.classList.toggle('active', m.id === id)
+				element?.setAttribute('aria-pressed', String(m.id === id))
+				m.marker.setZIndexOffset(m.id === id ? 900 : 0)
+				if (m.id === id && pan) {
+					const pixel = map.latLngToContainerPoint([m.lat, m.lng])
+					const target = map.containerPointToLatLng(
+						pixel.subtract([0, selectionOffset(container)]),
+					)
+					map.panTo(target, { animate: false })
+				}
 			})
+		},
+		setSummary(summary) {
+			summaryMarker?.remove()
+			summaryMarker = undefined
+			if (!summary) return
+			L.DomEvent.disableClickPropagation(summary.content)
+			L.DomEvent.disableScrollPropagation(summary.content)
+			summaryMarker = L.marker([summary.point.lat, summary.point.lng], {
+				icon: L.divIcon({
+					className: 'map-summary-overlay',
+					html: summary.content,
+					iconSize: [0, 0],
+					iconAnchor: [0, 0],
+				}),
+				keyboard: false,
+				bubblingMouseEvents: false,
+				zIndexOffset: 1500,
+			}).addTo(map)
 		},
 		async search(brand, point, radius, requestSignal) {
 			const query = buildOverpassQuery(brand, point, radius)
@@ -134,6 +151,12 @@ export async function createMap(
 			map.remove()
 		},
 	}
+}
+
+function selectionOffset(container: HTMLElement) {
+	return window.matchMedia('(min-width: 701px)').matches
+		? Math.min(110, container.clientHeight * 0.18)
+		: 0
 }
 
 function createBrandPin(brand: Brand): HTMLDivElement {
@@ -171,6 +194,7 @@ async function createKakaoMap(
 	container: HTMLElement,
 	center: Coordinate,
 	onMove: () => void,
+	onClear: () => void,
 	signal: AbortSignal,
 	key: string,
 ): Promise<MapController> {
@@ -214,6 +238,7 @@ async function createKakaoMap(
 	observer.observe(container)
 	maps.event.addListener(map, 'dragend', handleMove)
 	maps.event.addListener(map, 'zoom_changed', rememberCenter)
+	maps.event.addListener(map, 'click', onClear)
 	let markers: {
 		id: string
 		overlay: KakaoOverlay
@@ -221,6 +246,7 @@ async function createKakaoMap(
 		point: Coordinate
 	}[] = []
 	let origin: KakaoOverlay | undefined
+	let summaryOverlay: KakaoOverlay | undefined
 	return {
 		provider: 'kakao',
 		getCenter: () => ({
@@ -248,6 +274,7 @@ async function createKakaoMap(
 			markers = places.map(p => {
 				const element = document.createElement('button')
 				element.className = 'store-pin-wrapper'
+				element.type = 'button'
 				element.setAttribute('aria-label', p.name)
 				element.append(createBrandPin(brand))
 				element.onclick = () => select(p.id)
@@ -255,6 +282,7 @@ async function createKakaoMap(
 					position: new maps.LatLng(p.lat, p.lng),
 					content: element,
 					yAnchor: 1.2,
+					clickable: true,
 					map,
 				})
 				return { id: p.id, overlay, element, point: p }
@@ -263,12 +291,33 @@ async function createKakaoMap(
 		select(id, pan = false) {
 			markers.forEach(m => {
 				m.element.classList.toggle('active', m.id === id)
+				m.element.setAttribute('aria-pressed', String(m.id === id))
 				m.overlay.setZIndex(m.id === id ? 900 : 0)
 				if (m.id === id && pan) {
-					viewCenter = new maps.LatLng(m.point.lat, m.point.lng)
+					const projection = map.getProjection()
+					const pixel = projection.containerPointFromCoords(
+						new maps.LatLng(m.point.lat, m.point.lng),
+					)
+					viewCenter = projection.coordsFromContainerPoint(
+						new maps.Point(pixel.x, pixel.y - selectionOffset(container)),
+					)
 					map.panTo(viewCenter)
 				}
 			})
+		},
+		setSummary(summary) {
+			summaryOverlay?.setMap(null)
+			summaryOverlay = summary
+				? new maps.CustomOverlay({
+						position: new maps.LatLng(summary.point.lat, summary.point.lng),
+						content: summary.content,
+						map,
+						xAnchor: 0,
+						yAnchor: 0,
+						zIndex: 1200,
+						clickable: true,
+					})
+				: undefined
 		},
 		search(brand, point, radius, requestSignal) {
 			return new Promise((resolve, reject) => {
@@ -320,8 +369,10 @@ async function createKakaoMap(
 			observer.disconnect()
 			markers.forEach(m => m.overlay.setMap(null))
 			origin?.setMap(null)
+			summaryOverlay?.setMap(null)
 			maps.event.removeListener(map, 'dragend', handleMove)
 			maps.event.removeListener(map, 'zoom_changed', rememberCenter)
+			maps.event.removeListener(map, 'click', onClear)
 			container.replaceChildren()
 		},
 	}

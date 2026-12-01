@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import Icon from '@components/Icon'
+import SaveButton from '@components/SaveButton'
 import Modal from '@components/Modal'
 import { formatDistance } from '../model/search'
 import type { Brand, Place } from '../model/types'
@@ -75,14 +76,13 @@ export default function PlaceDetailsDialog({
 					</div>
 				</div>
 				{!preview && onToggleSaved && (
-					<button
+					<SaveButton
 						className='place-detail-save'
 						aria-pressed={saved}
 						onClick={onToggleSaved}
 					>
-						<Icon name='star' />
 						{saved ? '이 매장 저장 해제' : '이 매장만 저장'}
-					</button>
+					</SaveButton>
 				)}
 				{preview && (
 					<p className='place-details-preview'>

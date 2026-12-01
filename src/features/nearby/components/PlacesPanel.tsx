@@ -1,12 +1,12 @@
 'use client'
 
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, type PointerEvent } from 'react'
 import Icon from '@components/Icon'
+import SaveButton from '@components/SaveButton'
 import { formatDistance } from '../model/search'
 import type { Brand, Place, PlaceFavorite } from '../model/types'
 import { placeFavoriteId } from '../model/favorites'
 import type { SearchResult } from '../hooks/useNearbyPlaces'
-import PlaceDetailsDialog from './PlaceDetailsDialog'
 
 export type SheetState = 'collapsed' | 'peek' | 'expanded'
 
@@ -16,6 +16,8 @@ export type PlacesPanelProps = SearchResult & {
 	locationName: string
 	radius: number
 	selectedId: string | null
+	desktop: boolean
+	onDetails: (place: Place) => void
 	sheet: SheetState
 	onSheetChange: (state: SheetState) => void
 	desktopListExpanded: boolean
@@ -35,10 +37,6 @@ export type PlacesPanelProps = SearchResult & {
 export default function PlacesPanel(props: PlacesPanelProps) {
 	const panel = useRef<HTMLElement>(null)
 	const list = useRef<HTMLDivElement>(null)
-	const [details, setDetails] = useState<Place | null>(null)
-	useEffect(() => {
-		if (props.savedPlace) setDetails(props.places[0] || null)
-	}, [props.savedPlace, props.places])
 	const drag = useRef<{
 		id: number
 		y: number
@@ -244,7 +242,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								</span>
 							</h2>
 							{!props.savedPlace && (
-								<button
+								<SaveButton
 									className='result-save'
 									aria-pressed={props.isFavorite}
 									aria-label={`${props.brand.name} 검색어 ${props.isFavorite ? '저장 해제' : '저장'}`}
@@ -252,9 +250,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 										props.isFavorite ? '즐겨찾기에서 해제' : '즐겨찾기에 저장'
 									}
 									onClick={props.onToggleFavorite}
-								>
-									<Icon name='star' />
-								</button>
+								/>
 							)}
 						</div>
 					</div>
@@ -374,9 +370,10 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								place={place}
 								index={i}
 								selected={props.selectedId === place.id}
-								onDetails={() => {
+								desktop={props.desktop}
+								onActivate={() => {
 									props.onSelect(place.id)
-									setDetails(place)
+									if (!props.desktop) props.onDetails(place)
 								}}
 								saved={props.savedPlaceIds.has(placeFavoriteId(place))}
 								onToggleSaved={() => props.onTogglePlace(place)}
@@ -393,22 +390,6 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 					</div>
 				</div>
 			</section>
-			{details && (
-				<PlaceDetailsDialog
-					place={details}
-					brand={props.brand}
-					locationName={props.locationName}
-					saved={props.savedPlaceIds.has(placeFavoriteId(details))}
-					onToggleSaved={() => props.onTogglePlace(details)}
-					snapshot={!!props.savedPlace}
-					onClose={() => setDetails(null)}
-					onShowMap={() => {
-						props.onSelect(details.id)
-						closeSheet()
-						setDetails(null)
-					}}
-				/>
-			)}
 		</>
 	)
 }
@@ -417,14 +398,16 @@ function PlaceCard({
 	place,
 	index,
 	selected,
-	onDetails,
+	desktop,
+	onActivate,
 	saved,
 	onToggleSaved,
 }: {
 	place: Place
 	index: number
 	selected: boolean
-	onDetails: () => void
+	desktop: boolean
+	onActivate: () => void
 	saved: boolean
 	onToggleSaved: () => void
 }) {
@@ -436,9 +419,10 @@ function PlaceCard({
 			<div className='place-card-heading'>
 				<button
 					className='place-select'
-					aria-label={`${place.name}, ${formatDistance(place.distance)}, 매장 정보 보기`}
-					aria-haspopup='dialog'
-					onClick={onDetails}
+					aria-label={`${place.name}, ${formatDistance(place.distance)}, ${desktop ? '지도에서 선택' : '매장 정보 보기'}`}
+					aria-haspopup={desktop ? undefined : 'dialog'}
+					aria-pressed={desktop ? selected : undefined}
+					onClick={onActivate}
 				>
 					<span className='place-number'>{index + 1}</span>
 					<span className='place-name' title={place.name}>
@@ -449,15 +433,13 @@ function PlaceCard({
 					</span>
 				</button>
 				{place.source !== 'preview' && (
-					<button
+					<SaveButton
 						className='place-save'
 						aria-pressed={saved}
 						aria-label={`${place.name} 매장 ${saved ? '저장 해제' : '저장'}`}
 						onClick={onToggleSaved}
 						title={saved ? '이 매장 저장 해제' : '이 매장만 저장'}
-					>
-						<Icon name='star' />
-					</button>
+					/>
 				)}
 			</div>
 			<p className='place-address' title={place.address}>

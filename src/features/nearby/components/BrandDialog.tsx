@@ -71,6 +71,7 @@ export default function BrandDialog({
 		<Modal
 			title={editMode ? '즐겨찾기 편집' : '자주 찾는 곳 추가'}
 			kicker='나만의 빠른 검색'
+			className={editing ? 'favorites-edit-dialog' : ''}
 			onClose={onClose}
 			footer={
 				storageAvailable

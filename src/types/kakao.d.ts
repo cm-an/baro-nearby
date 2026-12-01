@@ -1,4 +1,5 @@
 type KakaoPoint = { getLat(): number; getLng(): number }
+type KakaoPixelPoint = { x: number; y: number }
 type KakaoMap = {
 	getCenter(): KakaoPoint
 	setCenter(point: KakaoPoint): void
@@ -6,6 +7,10 @@ type KakaoMap = {
 	getLevel(): number
 	setLevel(level: number): void
 	relayout(): void
+	getProjection(): {
+		containerPointFromCoords(point: KakaoPoint): KakaoPixelPoint
+		coordsFromContainerPoint(point: KakaoPixelPoint): KakaoPoint
+	}
 }
 type KakaoOverlay = {
 	setMap(map: KakaoMap | null): void
@@ -26,6 +31,7 @@ type KakaoPlace = {
 type KakaoMaps = {
 	load(callback: () => void): void
 	LatLng: new (lat: number, lng: number) => KakaoPoint
+	Point: new (x: number, y: number) => KakaoPixelPoint
 	Map: new (
 		container: HTMLElement,
 		options: { center: KakaoPoint; level: number },
@@ -35,6 +41,9 @@ type KakaoMaps = {
 		content: HTMLElement
 		map: KakaoMap
 		yAnchor?: number
+		xAnchor?: number
+		zIndex?: number
+		clickable?: boolean
 	}) => KakaoOverlay
 	event: {
 		addListener(map: KakaoMap, event: string, callback: () => void): void

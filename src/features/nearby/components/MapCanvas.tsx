@@ -1,8 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { createMap } from '../maps/createMap'
 import type { Brand, Coordinate, MapController, Place } from '../model/types'
+import MapPlaceSummary from './MapPlaceSummary'
 
 export type MapCanvasProps = {
 	center: Coordinate
@@ -11,7 +13,10 @@ export type MapCanvasProps = {
 	brand: Brand
 	places: Place[]
 	selectedId: string | null
+	desktop: boolean
 	onSelect: (id: string) => void
+	onDetails: (place: Place) => void
+	onClear: () => void
 	onReady: (map: MapController | null) => void
 	onMove: () => void
 	onError: (message: string) => void
@@ -21,7 +26,16 @@ export default function MapCanvas(props: MapCanvasProps) {
 	const container = useRef<HTMLDivElement>(null)
 	const events = useRef(props)
 	const [map, setMap] = useState<MapController | null>(null)
+	const [summaryHost, setSummaryHost] = useState<HTMLDivElement | null>(null)
+	const selectedPlace = props.places.find(
+		place => place.id === props.selectedId,
+	)
 	events.current = props
+	useEffect(() => {
+		const element = document.createElement('div')
+		element.className = 'map-summary-anchor'
+		setSummaryHost(element)
+	}, [])
 
 	useEffect(() => {
 		const cancellation = new AbortController()
@@ -30,6 +44,7 @@ export default function MapCanvas(props: MapCanvasProps) {
 			container.current!,
 			events.current.center,
 			() => events.current.onMove(),
+			() => events.current.onClear(),
 			cancellation.signal,
 		)
 			.then(instance => {
@@ -70,6 +85,41 @@ export default function MapCanvas(props: MapCanvasProps) {
 	useEffect(() => {
 		map?.select(props.selectedId)
 	}, [map, props.selectedId, props.places, props.brand])
+	useEffect(() => {
+		map?.setSummary(
+			props.desktop && selectedPlace && summaryHost
+				? { point: selectedPlace, content: summaryHost }
+				: null,
+		)
+	}, [map, selectedPlace, summaryHost, props.desktop])
 
-	return <div ref={container} id='map' aria-label='주변 매장 지도' />
+	function clearSummary() {
+		props.onClear()
+		container.current?.focus({ preventScroll: true })
+	}
+	return (
+		<>
+			<div
+				ref={container}
+				id='map'
+				aria-label='주변 매장 지도'
+				tabIndex={0}
+				onKeyDown={event => {
+					if (event.key === 'Escape') props.onClear()
+				}}
+			/>
+			{props.desktop &&
+				selectedPlace &&
+				summaryHost &&
+				createPortal(
+					<MapPlaceSummary
+						place={selectedPlace}
+						brand={props.brand}
+						onDetails={() => props.onDetails(selectedPlace)}
+						onClear={clearSummary}
+					/>,
+					summaryHost,
+				)}
+		</>
+	)
 }
