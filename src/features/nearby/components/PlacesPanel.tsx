@@ -6,12 +6,14 @@ import SaveButton from '@components/SaveButton'
 import { formatDistance } from '../model/search'
 import type { Brand, Place, PlaceFavorite } from '../model/types'
 import { placeFavoriteId } from '../model/favorites'
+import BrandMark from './BrandMark'
 import type { SearchResult } from '../hooks/useNearbyPlaces'
 
 export type SheetState = 'collapsed' | 'peek' | 'expanded'
 
 export type PlacesPanelProps = SearchResult & {
 	brand: Brand
+	categoryBrandCount?: number
 	preview: boolean
 	locationName: string
 	radius: number
@@ -221,7 +223,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								? '저장한 매장 · 저장 당시 정보'
 								: props.preview
 									? '화면 미리보기 · 매장과 위치는 예시예요'
-									: `${props.locationName} 기준 · 직선거리순`}
+									: `${props.locationName} 기준 · ${props.categoryBrandCount !== undefined ? `${props.categoryBrandCount}개 브랜드 함께 검색` : '직선거리순'}`}
 						</div>
 						<div className='result-title-line'>
 							<h2>
@@ -239,7 +241,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 											: '연결 확인'}
 								</span>
 							</h2>
-							{!props.savedPlace && (
+							{!props.savedPlace && props.categoryBrandCount === undefined && (
 								<SaveButton
 									className='result-save'
 									aria-pressed={props.isFavorite}
@@ -314,6 +316,15 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 					</div>
 				</div>
 				<div id='places-content' className='results-body'>
+					{!!props.failedBrandCount && (
+						<p className='category-search-warning' role='status'>
+							{props.failedBrandCount}개 브랜드의 검색을 완료하지 못했어요.
+							확인된 결과를 표시해요.
+							<button className='text-button' onClick={props.onRetry}>
+								다시 찾기
+							</button>
+						</p>
+					)}
 					{props.savedPlace && (
 						<button
 							className='saved-search-return'
@@ -355,7 +366,11 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								<div className='empty-symbol'>
 									<Icon name='pin' />
 								</div>
-								<h3>주변에 등록된 매장이 없어요</h3>
+								<h3>
+									{props.failedBrandCount
+										? '검색을 완료한 브랜드에는 매장이 없어요'
+										: '주변에 등록된 매장이 없어요'}
+								</h3>
 								<p>검색 반경을 넓히거나 다른 지역에서 찾아보세요.</p>
 								<button className='retry-button' onClick={props.onRegion}>
 									다른 지역 찾기
@@ -366,6 +381,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 							<PlaceCard
 								key={place.id}
 								place={place}
+								showBrand={props.categoryBrandCount !== undefined}
 								index={i}
 								selected={props.selectedId === place.id}
 								onActivate={() => props.onSelect(place.id)}
@@ -390,6 +406,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 
 function PlaceCard({
 	place,
+	showBrand,
 	index,
 	selected,
 	onActivate,
@@ -397,6 +414,7 @@ function PlaceCard({
 	onToggleSaved,
 }: {
 	place: Place
+	showBrand: boolean
 	index: number
 	selected: boolean
 	onActivate: () => void
@@ -416,7 +434,11 @@ function PlaceCard({
 					aria-controls='map'
 					onClick={onActivate}
 				>
-					<span className='place-number'>{index + 1}</span>
+					{showBrand && place.brand ? (
+						<BrandMark brand={place.brand} />
+					) : (
+						<span className='place-number'>{index + 1}</span>
+					)}
 					<span className='place-name' title={place.name}>
 						{place.name}
 					</span>

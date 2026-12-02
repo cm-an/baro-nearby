@@ -20,6 +20,7 @@ export type BrandDialogProps = {
 	onSaveQuery: (query: string) => Brand | null
 	onMove: (id: string, delta: number) => void
 	onChoose: (favorite: Favorite) => void
+	onChooseCategory: (category: Category) => void
 	onClose: () => void
 }
 
@@ -35,6 +36,7 @@ export default function BrandDialog({
 	onSaveQuery,
 	onMove,
 	onChoose,
+	onChooseCategory,
 	onClose,
 }: BrandDialogProps) {
 	const [category, setCategory] = useState<CategoryId>('all')
@@ -162,6 +164,21 @@ export default function BrandDialog({
 							</button>
 						))}
 					</div>
+					{category !== 'all' && categories.some(c => c.id === category) && (
+						<button
+							className='category-search-all'
+							onClick={() =>
+								onChooseCategory(categories.find(c => c.id === category)!)
+							}
+						>
+							<Icon name='search' />
+							{categories.find(c => c.id === category)!.name} 매장 한 번에 찾기
+							<span>
+								{catalogBrands.filter(b => b.category === category).length}개
+								브랜드
+							</span>
+						</button>
+					)}
 				</>
 			)}
 			<div className='brand-list'>

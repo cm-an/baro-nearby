@@ -1345,6 +1345,71 @@ input::placeholder {
 	font-size: 14px;
 	color: #b33c24;
 }
+.category-searches {
+	display: flex;
+	gap: 6px;
+	overflow-x: auto;
+	scrollbar-width: none;
+	margin: 6px -4px 0;
+	padding: 2px 4px;
+}
+.category-searches::-webkit-scrollbar {
+	display: none;
+}
+.category-search-button {
+	flex: none;
+	min-height: 44px;
+	padding: 0 13px;
+	border: 1px solid var(--line);
+	border-radius: 24px;
+	background: white;
+	font-size: 14px;
+	font-weight: 600;
+	white-space: nowrap;
+}
+.category-search-button[aria-pressed='true'] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: #c73c20;
+}
+.category-search-all {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 48px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: var(--accent-soft);
+	color: #c73c20;
+	font-size: 14px;
+	font-weight: 700;
+}
+.category-search-all .icon {
+	flex: none;
+}
+.category-search-all span {
+	margin-left: auto;
+	font-size: 12px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+.category-search-warning {
+	margin: 0;
+	padding: 10px 16px;
+	background: var(--accent-soft);
+	font-size: 14px;
+}
+.category-search-warning .text-button {
+	margin-left: 8px;
+	min-height: 44px;
+}
+.place-select > .brand-mark {
+	width: 28px;
+	height: 28px;
+	border-radius: 8px;
+	font-size: 12px;
+	flex: none;
+}
 .category-tabs {
 	display: flex;
 	gap: 7px;

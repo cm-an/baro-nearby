@@ -61,10 +61,11 @@ export function readBrand(value: unknown, baseUrl?: string): Brand | null {
 			return null
 		}
 	}
-	if (value.pattern !== undefined) {
-		if (!text(value.pattern, 200)) return null
+	for (const pattern of [value.pattern, value.categoryPattern]) {
+		if (pattern === undefined) continue
+		if (!text(pattern, 200)) return null
 		try {
-			new RegExp(value.pattern)
+			new RegExp(pattern)
 		} catch {
 			return null
 		}
@@ -79,6 +80,9 @@ export function readBrand(value: unknown, baseUrl?: string): Brand | null {
 		...(logoSrc ? { logoSrc } : {}),
 		...(typeof value.category === 'string' ? { category: value.category } : {}),
 		...(typeof value.pattern === 'string' ? { pattern: value.pattern } : {}),
+		...(typeof value.categoryPattern === 'string'
+			? { categoryPattern: value.categoryPattern }
+			: {}),
 		...(text(value.description, 160) ? { description: value.description } : {}),
 		...(value.fuel === true ? { fuel: true } : {}),
 		...(value.food === true ? { food: true } : {}),

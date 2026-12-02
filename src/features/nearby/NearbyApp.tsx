@@ -7,7 +7,7 @@ import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
 import { BRANDS, REGIONS } from './model/catalog'
-import { distanceMeters } from './model/search'
+import { brandsInCategory, distanceMeters } from './model/search'
 import {
 	createSearchFavorite,
 	isPlaceFavorite,
@@ -15,6 +15,7 @@ import {
 } from './model/favorites'
 import type {
 	Brand,
+	Category,
 	Coordinate,
 	Favorite,
 	MapController,
@@ -48,6 +49,27 @@ function NearbyContent({
 }) {
 	const brands = catalog.catalog.brands
 	const [brand, setBrand] = useState(BRANDS[0])
+	const [categoryId, setCategoryId] = useState<string | null>(null)
+	const categoryNav = useRef<HTMLElement>(null)
+	const category = catalog.catalog.categories.find(c => c.id === categoryId)
+	const searchBrands = useMemo(
+		() => (category ? brandsInCategory(category.id, brands) : [brand]),
+		[category, brands, brand],
+	)
+	const displayBrand = useMemo<Brand>(
+		() =>
+			category
+				? {
+						id: `category-${category.id}`,
+						name: category.name,
+						query: category.name,
+						mark: category.name.slice(0, 2),
+						color: '#EF512E',
+						bg: '#FFF1EB',
+					}
+				: brand,
+		[category, brand],
+	)
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
 	const [favoriteSection, setFavoriteSection] = useState<'searches' | 'places'>(
 		'searches',
@@ -98,7 +120,7 @@ function NearbyContent({
 	const preview = !process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY && !live
 	const nearby = useNearbyPlaces(
 		map,
-		brand,
+		searchBrands,
 		origin.center,
 		radius,
 		preview,
@@ -130,6 +152,16 @@ function NearbyContent({
 	const selectedId = result.places.some(p => p.id === selected)
 		? selected
 		: null
+
+	useEffect(() => {
+		const nav = categoryNav.current
+		const active = nav?.querySelector<HTMLElement>('[aria-pressed="true"]')
+		if (!nav || !active) return
+		const bounds = nav.getBoundingClientRect()
+		const button = active.getBoundingClientRect()
+		if (button.left < bounds.left || button.right > bounds.right)
+			nav.scrollLeft += button.left - bounds.left - 4
+	}, [categoryId])
 
 	useEffect(() => {
 		const media = window.matchMedia('(min-width: 701px)')
@@ -195,10 +227,20 @@ function NearbyContent({
 	}, [sheet])
 
 	function choose(next: Brand) {
+		setCategoryId(null)
 		setDetails(null)
 		setFavoriteSection('searches')
 		setFocusedPlace(null)
 		setBrand(next)
+		clearSelection()
+		setModal(null)
+		setSheet('collapsed')
+		reset()
+	}
+	function chooseCategory(next: Category) {
+		setDetails(null)
+		setFocusedPlace(null)
+		setCategoryId(next.id)
 		clearSelection()
 		setModal(null)
 		setSheet('collapsed')
@@ -218,6 +260,7 @@ function NearbyContent({
 			return
 		}
 		setFocusedPlace({ ...favorite })
+		setCategoryId(null)
 		setFavoriteSection('places')
 		setBrand(favorite.brand)
 		setSelected(favorite.place.id)
@@ -262,7 +305,7 @@ function NearbyContent({
 	}
 	function toggleSavedPlace(place: Place) {
 		const adding = !savedPlaceIds.has(placeFavoriteId(place))
-		togglePlace(place, brand)
+		togglePlace(place, place.brand || brand)
 		if (adding) setFavoriteSection('places')
 	}
 	function locate() {
@@ -376,6 +419,27 @@ function NearbyContent({
 								검색
 							</button>
 						</form>
+						<nav
+							ref={categoryNav}
+							className='category-searches'
+							aria-label='카테고리별 매장 검색'
+						>
+							{catalog.catalog.categories
+								.filter(
+									c => c.id !== 'all' && brands.some(b => b.category === c.id),
+								)
+								.map(c => (
+									<button
+										key={c.id}
+										className='category-search-button'
+										aria-label={`주변 ${c.name} 브랜드 함께 검색`}
+										aria-pressed={!focusedPlace && categoryId === c.id}
+										onClick={() => chooseCategory(c)}
+									>
+										{c.name}
+									</button>
+								))}
+						</nav>
 						<div className='favorites-heading'>
 							<h1>내가 자주 찾는 곳</h1>
 							<div
@@ -449,7 +513,7 @@ function NearbyContent({
 									aria-pressed={
 										isPlaceFavorite(b)
 											? focusedPlace?.id === b.id
-											: !focusedPlace && brand.id === b.id
+											: !focusedPlace && !categoryId && brand.id === b.id
 									}
 									onClick={() => chooseFavorite(b)}
 								>
@@ -513,7 +577,8 @@ function NearbyContent({
 					)}
 					<PlacesPanel
 						{...result}
-						brand={brand}
+						brand={displayBrand}
+						categoryBrandCount={category ? searchBrands.length : undefined}
 						preview={preview}
 						locationName={origin.name}
 						radius={radius}
@@ -551,7 +616,7 @@ function NearbyContent({
 						center={origin.center}
 						focus={focusedPlace?.place}
 						gps={origin.gps}
-						brand={brand}
+						brand={displayBrand}
 						places={result.places}
 						selectedId={selectedId}
 						summaryVisible={desktop || sheet === 'collapsed'}
@@ -620,7 +685,7 @@ function NearbyContent({
 			{details && (
 				<PlaceDetailsDialog
 					place={details}
-					brand={brand}
+					brand={details.brand || brand}
 					locationName={origin.name}
 					saved={savedPlaceIds.has(placeFavoriteId(details))}
 					onToggleSaved={() => toggleSavedPlace(details)}
@@ -649,6 +714,7 @@ function NearbyContent({
 					onSaveQuery={saveQuery}
 					onMove={move}
 					onChoose={chooseFavorite}
+					onChooseCategory={chooseCategory}
 					onClose={() => setModal(null)}
 				/>
 			)}

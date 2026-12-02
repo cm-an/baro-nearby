@@ -1,6 +1,93 @@
 import { BRANDS, DEFAULT_FAVORITES } from './catalog.ts'
 import type { Brand, Coordinate, OsmElement, Place } from './types.ts'
 
+export function brandsInCategory(category: string, brands: Brand[]) {
+	return category === 'all'
+		? []
+		: brands.filter(brand => brand.category === category)
+}
+
+export function kakaoCategoryCode(brand: Brand) {
+	const codes: Record<string, string> = {
+		convenience: 'CS2',
+		coffee: 'CE7',
+		fuel: 'OL7',
+		food: 'FD6',
+		cinema: 'CT1',
+		hotel: 'AD5',
+	}
+	return codes[brand.category || '']
+}
+
+export function brandSearchKey(brand: Brand) {
+	return JSON.stringify([
+		brand.id,
+		brand.query,
+		brand.pattern || '',
+		brand.categoryPattern || '',
+		kakaoCategoryCode(brand) || '',
+		!!brand.fuel,
+		!!brand.food,
+	])
+}
+
+export function mergeBrandPlaces(groups: { brand: Brand; places: Place[] }[]) {
+	const unique = new Map<string, Place>()
+	for (const { brand, places } of groups)
+		for (const place of places) {
+			const id = `${place.source}:${place.id}`
+			if (!unique.has(id)) unique.set(id, { ...place, brand })
+		}
+	return [...unique.values()].sort((a, b) => a.distance - b.distance)
+}
+
+export async function searchBrandPlaces(
+	brands: Brand[],
+	search: (brand: Brand) => Promise<Place[]>,
+	signal: AbortSignal,
+) {
+	const groups: { brand: Brand; places: Place[] }[] = new Array(brands.length)
+	let cursor = 0,
+		failedBrandCount = 0
+	let firstError: unknown
+	async function worker() {
+		while (cursor < brands.length) {
+			signal.throwIfAborted()
+			const index = cursor++,
+				brand = brands[index]
+			try {
+				const places = await search(brand)
+				signal.throwIfAborted()
+				groups[index] = { brand, places }
+			} catch (error) {
+				signal.throwIfAborted()
+				firstError ??= error
+				failedBrandCount++
+			}
+		}
+	}
+	await Promise.all(Array.from({ length: Math.min(3, brands.length) }, worker))
+	signal.throwIfAborted()
+	if (brands.length && failedBrandCount === brands.length)
+		throw firstError instanceof Error
+			? firstError
+			: new Error('매장 검색에 연결하지 못했어요.')
+	return { places: mergeBrandPlaces(groups.filter(Boolean)), failedBrandCount }
+}
+
+export function matchesPlaceCategory(brand: Brand, categoryName: string) {
+	return (
+		!brand.categoryPattern ||
+		new RegExp(brand.categoryPattern, 'i').test(categoryName)
+	)
+}
+
+export function matchesPlaceName(brand: Brand, name: string) {
+	if (!brand.pattern) return true
+	const pattern = new RegExp(brand.pattern, 'i')
+	return pattern.test(name) || pattern.test(name.replace(/\s+/g, ''))
+}
+
 export function escapeHtml(value: string = '') {
 	return value.replace(
 		/[&<>"']/g,

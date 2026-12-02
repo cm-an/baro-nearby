@@ -6,6 +6,7 @@ export type Brand = {
 	name: string
 	query: string
 	pattern?: string
+	categoryPattern?: string
 	mark: string
 	logoSrc?: string
 	color: string
@@ -18,6 +19,7 @@ export type Brand = {
 }
 export type Region = Coordinate & { name: string; sub: string }
 export type Place = Coordinate & {
+	brand?: Brand
 	id: string
 	name: string
 	address: string
@@ -29,7 +31,10 @@ export type Place = Coordinate & {
 	phone: string
 	url?: string
 }
-export type SavedPlace = Omit<Place, 'distance' | 'url' | 'source'> & {
+export type SavedPlace = Omit<
+	Place,
+	'distance' | 'url' | 'source' | 'brand'
+> & {
 	source: 'osm' | 'kakao'
 }
 export type PlaceFavorite = {

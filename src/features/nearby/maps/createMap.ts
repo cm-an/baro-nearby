@@ -1,5 +1,11 @@
 import type { Marker } from 'leaflet'
-import { buildOverpassQuery, normalizePlaces } from '../model/search'
+import {
+	buildOverpassQuery,
+	normalizePlaces,
+	matchesPlaceCategory,
+	matchesPlaceName,
+	kakaoCategoryCode,
+} from '../model/search'
 import type {
 	Brand,
 	Coordinate,
@@ -94,7 +100,7 @@ export async function createMap(
 			markers.forEach(m => m.marker.remove())
 			markers = places.map(p => {
 				const marker = L.marker([p.lat, p.lng], {
-					icon: icon(brand),
+					icon: icon(p.brand || brand),
 					title: p.name,
 					alt: `${p.name} 지도에서 선택`,
 					keyboard: true,
@@ -315,7 +321,7 @@ async function createKakaoMap(
 				element.className = 'store-pin-wrapper'
 				element.type = 'button'
 				element.setAttribute('aria-label', p.name)
-				element.append(createBrandPin(brand))
+				element.append(createBrandPin(p.brand || brand))
 				element.onclick = () => select(p.id)
 				const overlay = new maps.CustomOverlay({
 					position: new maps.LatLng(p.lat, p.lng),
@@ -371,25 +377,31 @@ async function createKakaoMap(
 							return
 						}
 						resolve(
-							data.map(p => ({
-								id: p.id,
-								name: p.place_name,
-								lat: Number(p.y),
-								lng: Number(p.x),
-								address: p.road_address_name || p.address_name,
-								roadAddress: p.road_address_name,
-								lotAddress: p.address_name,
-								categoryName: p.category_name,
-								phone: p.phone || '',
-								distance: Number(p.distance),
-								url: p.place_url,
-								source: 'kakao',
-							})),
+							data
+								.filter(
+									p =>
+										matchesPlaceCategory(brand, p.category_name) &&
+										matchesPlaceName(brand, p.place_name),
+								)
+								.map(p => ({
+									id: p.id,
+									name: p.place_name,
+									lat: Number(p.y),
+									lng: Number(p.x),
+									address: p.road_address_name || p.address_name,
+									roadAddress: p.road_address_name,
+									lotAddress: p.address_name,
+									categoryName: p.category_name,
+									phone: p.phone || '',
+									distance: Number(p.distance),
+									url: p.place_url,
+									source: 'kakao',
+								})),
 						)
 					},
 					{
-						...(brand.category === 'cinema'
-							? { category_group_code: 'CT1' }
+						...(kakaoCategoryCode(brand)
+							? { category_group_code: kakaoCategoryCode(brand) }
 							: {}),
 						location: new maps.LatLng(point.lat, point.lng),
 						radius,

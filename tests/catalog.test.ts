@@ -33,6 +33,7 @@ const externalBrand = {
 	color: '#352461',
 	bg: '#F1EDFA',
 	category: 'cinema',
+	categoryPattern: '영화관',
 	logoSrc: 'logos/new.png',
 }
 const sample = { ...fixture, brands: [externalBrand] }
@@ -80,6 +81,8 @@ test('새 카테고리는 앱 코드 수정 없이 불러오고 잘못된 목록
 			brands: [{ ...externalBrand, logoSrc: 'javascript:alert(1)' }],
 		},
 		{ ...sample, brands: [{ ...externalBrand, query: '' }] },
+		{ ...sample, brands: [{ ...externalBrand, categoryPattern: '[' }] },
+		{ ...sample, brands: [{ ...externalBrand, categoryPattern: false }] },
 	])
 		assert.throws(() => parseBrandCatalog(bad))
 })

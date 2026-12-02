@@ -117,7 +117,7 @@ export default function MapCanvas(props: MapCanvasProps) {
 				createPortal(
 					<MapPlaceSummary
 						place={selectedPlace}
-						brand={props.brand}
+						brand={selectedPlace.brand || props.brand}
 						saved={props.savedPlaceIds.has(placeFavoriteId(selectedPlace))}
 						onToggleSaved={() => props.onTogglePlace(selectedPlace)}
 						onDetails={() => props.onDetails(selectedPlace)}
