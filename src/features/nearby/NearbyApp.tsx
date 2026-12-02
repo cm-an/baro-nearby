@@ -236,6 +236,11 @@ export default function NearbyApp() {
 			})
 		})
 	}
+	function toggleSavedPlace(place: Place) {
+		const adding = !savedPlaceIds.has(placeFavoriteId(place))
+		togglePlace(place, brand)
+		if (adding) setFavoriteSection('places')
+	}
 	function locate() {
 		if (!navigator.geolocation) {
 			notify('위치를 사용할 수 없어요. 지역을 직접 선택해주세요.')
@@ -491,11 +496,7 @@ export default function NearbyApp() {
 						}}
 						savedPlace={focusedPlace}
 						savedPlaceIds={savedPlaceIds}
-						onTogglePlace={place => {
-							const adding = !savedPlaceIds.has(placeFavoriteId(place))
-							togglePlace(place, brand)
-							if (adding) setFavoriteSection('places')
-						}}
+						onTogglePlace={toggleSavedPlace}
 						onBackToSearch={() => choose(brand)}
 						onRadius={value => {
 							setRadius(value)
@@ -521,6 +522,8 @@ export default function NearbyApp() {
 						places={result.places}
 						selectedId={selectedId}
 						summaryVisible={desktop || sheet === 'collapsed'}
+						savedPlaceIds={savedPlaceIds}
+						onTogglePlace={toggleSavedPlace}
 						onSelect={select}
 						onDetails={setDetails}
 						onClear={clearSelection}
@@ -587,11 +590,7 @@ export default function NearbyApp() {
 					brand={brand}
 					locationName={origin.name}
 					saved={savedPlaceIds.has(placeFavoriteId(details))}
-					onToggleSaved={() => {
-						const adding = !savedPlaceIds.has(placeFavoriteId(details))
-						togglePlace(details, brand)
-						if (adding) setFavoriteSection('places')
-					}}
+					onToggleSaved={() => toggleSavedPlace(details)}
 					snapshot={!!focusedPlace}
 					onClose={() => {
 						setDetails(null)

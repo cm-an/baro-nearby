@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createMap } from '../maps/createMap'
+import { placeFavoriteId } from '../model/favorites'
 import type { Brand, Coordinate, MapController, Place } from '../model/types'
 import MapPlaceSummary from './MapPlaceSummary'
 
@@ -14,6 +15,8 @@ export type MapCanvasProps = {
 	places: Place[]
 	selectedId: string | null
 	summaryVisible: boolean
+	savedPlaceIds: Set<string>
+	onTogglePlace: (place: Place) => void
 	onSelect: (id: string) => void
 	onDetails: (place: Place) => void
 	onClear: () => void
@@ -115,6 +118,8 @@ export default function MapCanvas(props: MapCanvasProps) {
 					<MapPlaceSummary
 						place={selectedPlace}
 						brand={props.brand}
+						saved={props.savedPlaceIds.has(placeFavoriteId(selectedPlace))}
+						onToggleSaved={() => props.onTogglePlace(selectedPlace)}
 						onDetails={() => props.onDetails(selectedPlace)}
 						onClear={clearSummary}
 					/>,

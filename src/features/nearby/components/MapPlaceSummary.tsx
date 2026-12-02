@@ -1,4 +1,5 @@
 import Icon from '@components/Icon'
+import SaveButton from '@components/SaveButton'
 import { formatDistance } from '../model/search'
 import type { Brand, Place } from '../model/types'
 import BrandMark from './BrandMark'
@@ -6,11 +7,15 @@ import BrandMark from './BrandMark'
 export default function MapPlaceSummary({
 	place,
 	brand,
+	saved,
+	onToggleSaved,
 	onDetails,
 	onClear,
 }: {
 	place: Place
 	brand: Brand
+	saved: boolean
+	onToggleSaved: () => void
 	onDetails: () => void
 	onClear: () => void
 }) {
@@ -58,15 +63,26 @@ export default function MapPlaceSummary({
 					{place.roadAddress || place.address || '주소 정보가 없어요'}
 				</p>
 			</div>
-			<button
-				type='button'
-				className='map-summary-details'
-				aria-haspopup='dialog'
-				aria-label={`${place.name} 자세히 보기`}
-				onClick={onDetails}
-			>
-				자세히 보기
-			</button>
+			<div className='map-summary-actions'>
+				<button
+					type='button'
+					className='map-summary-details'
+					aria-haspopup='dialog'
+					aria-label={`${place.name} 자세히 보기`}
+					onClick={onDetails}
+				>
+					자세히 보기
+				</button>
+				{place.source !== 'preview' && (
+					<SaveButton
+						className='map-summary-save'
+						aria-pressed={saved}
+						aria-label={`${place.name} 매장 ${saved ? '저장 해제' : '저장'}`}
+						title={saved ? '이 매장 저장 해제' : '이 매장만 저장'}
+						onClick={onToggleSaved}
+					/>
+				)}
+			</div>
 		</section>
 	)
 }
