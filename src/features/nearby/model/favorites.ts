@@ -1,4 +1,5 @@
 import { BRANDS } from './catalog.ts'
+import { readBrand } from './brandCatalog.ts'
 import { findBrand, restoreFavorites } from './search.ts'
 import type {
 	Brand,
@@ -59,11 +60,15 @@ function readSavedPlace(value: unknown): SavedPlace | null {
 export function createPlaceFavorite(
 	place: Place,
 	brand: Brand,
+	brands = BRANDS,
 ): PlaceFavorite | null {
 	const savedPlace = readSavedPlace(place)
 	const search =
-		BRANDS.find(item => item.id === brand.id) ||
-		createSearchFavorite(brand.query)
+		(brand.custom
+			? createSearchFavorite(brand.query, [])
+			: brands.find(item => item.id === brand.id)) ||
+		(!brand.custom ? readBrand(brand) : null) ||
+		createSearchFavorite(brand.query, brands)
 	if (!savedPlace || !search) return null
 	return {
 		kind: 'place',
@@ -74,12 +79,15 @@ export function createPlaceFavorite(
 	}
 }
 
-export function createSearchFavorite(value: string): Brand | null {
+export function createSearchFavorite(
+	value: string,
+	brands = BRANDS,
+): Brand | null {
 	const query = value.normalize('NFC').trim().replace(/\s+/g, ' ')
 	if (!query || query.length > 60 || /[\u0000-\u001f\u007f]/.test(query))
 		return null
 	return (
-		findBrand(query) || {
+		findBrand(query, brands) || {
 			id: `query:${query.toLowerCase()}`,
 			name: query,
 			query,
@@ -95,6 +103,7 @@ export function createSearchFavorite(value: string): Brand | null {
 export function restoreSavedSearches(
 	raw: string | null,
 	legacy: string | null = null,
+	brands = BRANDS,
 ): Brand[] {
 	try {
 		const data: unknown = JSON.parse(raw || 'null')
@@ -112,17 +121,17 @@ export function restoreSavedSearches(
 			if (!item || typeof item !== 'object') continue
 			const favorite =
 				item.type === 'brand' && typeof item.id === 'string'
-					? BRANDS.find(brand => brand.id === item.id)
+					? brands.find(brand => brand.id === item.id)
 					: item.type === 'query' && typeof item.query === 'string'
-						? createSearchFavorite(item.query)
+						? createSearchFavorite(item.query, brands)
 						: null
 			if (favorite && !favorites.has(favorite.id))
 				favorites.set(favorite.id, favorite)
 		}
 		return [...favorites.values()]
 	} catch {
-		return restoreFavorites(legacy).flatMap(id =>
-			BRANDS.filter(brand => brand.id === id),
+		return restoreFavorites(legacy, brands).flatMap(id =>
+			brands.filter(brand => brand.id === id),
 		)
 	}
 }
@@ -141,21 +150,30 @@ export function serializeSavedSearches(favorites: Brand[]) {
 function encodeSearch(brand: Brand) {
 	return brand.custom
 		? { type: 'query', query: brand.query }
-		: { type: 'brand', id: brand.id }
+		: { type: 'brand', id: brand.id, snapshot: brand }
 }
 
-function decodeSearch(value: unknown): Brand | null {
+function decodeSearch(
+	value: unknown,
+	brands: Brand[],
+	preserveQuery = false,
+): Brand | null {
 	if (!isRecord(value)) return null
-	if (value.type === 'brand' && typeof value.id === 'string')
-		return BRANDS.find(brand => brand.id === value.id) || null
+	if (value.type === 'brand' && typeof value.id === 'string') {
+		const snapshot = readBrand(value.snapshot)
+		return (
+			brands.find(brand => brand.id === value.id) ||
+			(snapshot?.id === value.id ? snapshot : null)
+		)
+	}
 	return value.type === 'query' && typeof value.query === 'string'
-		? createSearchFavorite(value.query)
+		? createSearchFavorite(value.query, preserveQuery ? [] : brands)
 		: null
 }
 
 export function serializeFavoritesList(favorites: Favorite[]) {
 	return JSON.stringify({
-		version: 3,
+		version: 4,
 		items: favorites.map(item =>
 			isPlaceFavorite(item)
 				? { type: 'place', place: item.place, search: encodeSearch(item.brand) }
@@ -168,25 +186,98 @@ export function restoreFavoritesList(
 	raw: string | null,
 	previous: string | null = null,
 	legacy: string | null = null,
+	brands = BRANDS,
 ): Favorite[] {
 	try {
 		const data: unknown = JSON.parse(raw || 'null')
-		if (!isRecord(data) || data.version !== 3 || !Array.isArray(data.items))
+		if (
+			!isRecord(data) ||
+			(data.version !== 3 && data.version !== 4) ||
+			!Array.isArray(data.items)
+		)
 			throw new Error('Invalid favorites format')
 		const favorites = new Map<string, Favorite>()
 		for (const item of data.items) {
-			let favorite: Favorite | null = decodeSearch(item)
+			let favorite: Favorite | null = decodeSearch(
+				item,
+				brands,
+				data.version === 4,
+			)
 			if (isRecord(item) && item.type === 'place') {
 				const place = readSavedPlace(item.place),
-					brand = decodeSearch(item.search)
+					brand = decodeSearch(item.search, brands, data.version === 4)
 				if (place && brand)
-					favorite = createPlaceFavorite({ ...place, distance: 0 }, brand)
+					favorite = createPlaceFavorite(
+						{ ...place, distance: 0 },
+						brand,
+						brands,
+					)
 			}
 			if (favorite && !favorites.has(favorite.id))
 				favorites.set(favorite.id, favorite)
 		}
 		return [...favorites.values()]
 	} catch {
-		return restoreSavedSearches(previous, legacy)
+		return restoreSavedSearches(previous, legacy, brands)
 	}
+}
+
+// 모르는 브랜드 ID가 있으면 이전을 보류해 원본을 남기고 다시 불러온다.
+export function hasUnresolvedLegacyBrands(
+	raw: string | null,
+	previous: string | null,
+	legacy: string | null,
+	brands: Brand[],
+) {
+	let data: unknown
+	try {
+		data = JSON.parse(raw || 'null')
+	} catch {}
+	if (!isRecord(data) || data.version !== 3 || !Array.isArray(data.items)) {
+		try {
+			data = JSON.parse(previous || 'null')
+		} catch {
+			data = null
+		}
+	}
+	let searches: unknown[]
+	if (
+		isRecord(data) &&
+		Array.isArray(data.items) &&
+		(data.version === 2 || data.version === 3)
+	) {
+		searches = data.items.map(item =>
+			isRecord(item) && item.type === 'place' ? item.search : item,
+		)
+	} else {
+		try {
+			const ids: unknown = JSON.parse(legacy || 'null')
+			searches = Array.isArray(ids)
+				? ids.map(id => ({ type: 'brand', id }))
+				: []
+		} catch {
+			searches = []
+		}
+	}
+	return searches.some(
+		item =>
+			isRecord(item) &&
+			item.type === 'brand' &&
+			typeof item.id === 'string' &&
+			!brands.some(brand => brand.id === item.id),
+	)
+}
+
+export function refreshFavorites(
+	favorites: Favorite[],
+	brands: Brand[],
+): Favorite[] {
+	return favorites.map(item => {
+		if (isPlaceFavorite(item))
+			return {
+				...item,
+				brand: brands.find(b => b.id === item.brand.id) || item.brand,
+			}
+		return brands.find(b => b.id === item.id) || item
+	})
 }

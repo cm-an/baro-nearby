@@ -1,6 +1,5 @@
 export type Coordinate = { lat: number; lng: number }
-export type CategoryId =
-	'all' | 'life' | 'convenience' | 'coffee' | 'fuel' | 'food'
+export type CategoryId = string
 export type Category = { id: CategoryId; name: string }
 export type Brand = {
 	id: string

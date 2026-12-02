@@ -55,6 +55,7 @@ type KakaoMaps = {
 				query: string,
 				callback: (places: KakaoPlace[], status: string) => void,
 				options: {
+					category_group_code?: string
 					location: KakaoPoint
 					radius: number
 					sort: string

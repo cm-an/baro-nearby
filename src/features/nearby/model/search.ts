@@ -28,11 +28,14 @@ export function buildOverpassQuery(
 		.replace(/\\/g, '\\\\')
 		.replace(/"/g, '\\"')
 		.replace(/[\n\r]/g, ' ')
-	const filter = brand.fuel
-		? '["amenity"="fuel"]'
-		: brand.food
-			? '["amenity"~"restaurant|fast_food|cafe"]'
-			: ''
+	const filter =
+		brand.category === 'cinema'
+			? '["amenity"="cinema"]'
+			: brand.fuel
+				? '["amenity"="fuel"]'
+				: brand.food
+					? '["amenity"~"restaurant|fast_food|cafe"]'
+					: ''
 	return `[out:json][timeout:18];nwr(around:${Math.min(10000, Math.max(300, radius))},${center.lat},${center.lng})${filter}[~"^(name|name:ko|name:en|brand|operator)$"~"${pattern}",i];out center tags 100;`
 }
 
@@ -102,7 +105,10 @@ export function normalizePlaces(
 		.slice(0, 30)
 }
 
-export function restoreFavorites(raw: string | null): string[] {
+export function restoreFavorites(
+	raw: string | null,
+	brands = BRANDS,
+): string[] {
 	try {
 		const ids: unknown = JSON.parse(raw || 'null')
 		if (!Array.isArray(ids)) return [...DEFAULT_FAVORITES]
@@ -110,7 +116,7 @@ export function restoreFavorites(raw: string | null): string[] {
 			...new Set(
 				ids.filter(
 					(id): id is string =>
-						typeof id === 'string' && BRANDS.some(b => b.id === id),
+						typeof id === 'string' && brands.some(b => b.id === id),
 				),
 			),
 		]
@@ -119,9 +125,9 @@ export function restoreFavorites(raw: string | null): string[] {
 	}
 }
 
-export function findBrand(query: string) {
+export function findBrand(query: string, brands = BRANDS) {
 	const q = query.trim().toLowerCase().replace(/\s+/g, '')
-	return BRANDS.find(b =>
+	return brands.find(b =>
 		[b.name, b.query, b.id].some(
 			v => v.toLowerCase().replace(/\s+/g, '') === q,
 		),

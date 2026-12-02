@@ -1,5 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { parseBrandCatalog } from '../src/features/nearby/model/brandCatalog.ts'
 import {
 	BRANDS,
 	DEFAULT_FAVORITES,
@@ -14,6 +16,30 @@ import {
 	serializeFavoritesList,
 } from '../src/features/nearby/model/favorites.ts'
 import type { Place } from '../src/features/nearby/model/types.ts'
+
+test('영화관 검색은 기존 브랜드로 저장하고 새로고침 후 같은 로고와 카테고리로 복구한다', () => {
+	const allBrands = parseBrandCatalog(
+		JSON.parse(
+			readFileSync(
+				new URL('../public/catalog/brands.json', import.meta.url),
+				'utf8',
+			),
+		),
+	).brands
+	const cinemas = [' cgv ', '롯데시네마', '메가박스'].map(name =>
+		createSearchFavorite(name, allBrands)!,
+	)
+	assert.ok(
+		cinemas.every(
+			brand => brand.category === 'cinema' && !brand.custom && brand.logoSrc,
+		),
+	)
+	const favorites = [BRANDS[0], ...cinemas]
+	assert.deepEqual(
+		restoreFavoritesList(serializeFavoritesList(favorites)),
+		favorites,
+	)
+})
 
 test('기존 브랜드 순서와 빈 즐겨찾기를 유지하며 새 저장 형식으로 옮긴다', () => {
 	assert.deepEqual(

@@ -388,6 +388,9 @@ async function createKakaoMap(
 						)
 					},
 					{
+						...(brand.category === 'cinema'
+							? { category_group_code: 'CT1' }
+							: {}),
 						location: new maps.LatLng(point.lat, point.lng),
 						radius,
 						sort: maps.services.SortBy.DISTANCE,

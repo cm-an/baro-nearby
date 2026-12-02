@@ -4,12 +4,15 @@ import { useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
-import { BRANDS, CATEGORIES } from '../model/catalog'
 import { createSearchFavorite, isPlaceFavorite } from '../model/favorites'
-import type { Brand, CategoryId, Favorite } from '../model/types'
+import type { Brand, Category, CategoryId, Favorite } from '../model/types'
 import BrandMark from './BrandMark'
 
 export type BrandDialogProps = {
+	brands: Brand[]
+	categories: Category[]
+	catalogStale: boolean
+	onRetryCatalog: () => void
 	editing: boolean
 	favorites: Favorite[]
 	storageAvailable: boolean
@@ -21,6 +24,10 @@ export type BrandDialogProps = {
 }
 
 export default function BrandDialog({
+	brands: catalogBrands,
+	categories,
+	catalogStale,
+	onRetryCatalog,
 	editing,
 	favorites,
 	storageAvailable,
@@ -48,7 +55,7 @@ export default function BrandDialog({
 	const available: Favorite[] = editMode
 		? favorites
 		: [
-				...BRANDS,
+				...catalogBrands,
 				...favorites.filter(
 					(item): item is Brand => !isPlaceFavorite(item) && !!item.custom,
 				),
@@ -114,7 +121,7 @@ export default function BrandDialog({
 					{...register('query', {
 						validate: value =>
 							editMode ||
-							!!createSearchFavorite(value) ||
+							!!createSearchFavorite(value, catalogBrands) ||
 							'1~60글자의 가게 이름이나 검색어를 입력해 주세요.',
 					})}
 				/>
@@ -134,18 +141,28 @@ export default function BrandDialog({
 				</p>
 			)}
 			{!editMode && (
-				<div className='category-tabs' aria-label='브랜드 카테고리'>
-					{CATEGORIES.map(c => (
-						<button
-							key={c.id}
-							className='category-tab'
-							aria-pressed={category === c.id}
-							onClick={() => setCategory(c.id)}
-						>
-							{c.name}
-						</button>
-					))}
-				</div>
+				<>
+					{catalogStale && (
+						<p className='favorite-form-error' role='status'>
+							목록을 업데이트하지 못해 저장된 목록을 보여드려요.{' '}
+							<button className='text-button' onClick={onRetryCatalog}>
+								다시 불러오기
+							</button>
+						</p>
+					)}
+					<div className='category-tabs' aria-label='브랜드 카테고리'>
+						{categories.map(c => (
+							<button
+								key={c.id}
+								className='category-tab'
+								aria-pressed={category === c.id}
+								onClick={() => setCategory(c.id)}
+							>
+								{c.name}
+							</button>
+						))}
+					</div>
+				</>
 			)}
 			<div className='brand-list'>
 				{brands.map(b => (

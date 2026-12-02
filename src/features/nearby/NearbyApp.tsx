@@ -22,6 +22,7 @@ import type {
 	PlaceFavorite,
 } from './model/types'
 import { useFavorites } from './hooks/useFavorites'
+import { useBrandCatalog } from './hooks/useBrandCatalog'
 import { useNearbyPlaces } from './hooks/useNearbyPlaces'
 import BrandDialog from './components/BrandDialog'
 import BrandMark from './components/BrandMark'
@@ -30,6 +31,22 @@ import PlacesPanel, { type SheetState } from './components/PlacesPanel'
 import PlaceDetailsDialog from './components/PlaceDetailsDialog'
 
 export default function NearbyApp() {
+	const catalog = useBrandCatalog()
+	if (!catalog.ready)
+		return (
+			<main className='empty-state' role='status'>
+				브랜드 목록을 불러오고 있어요…
+			</main>
+		)
+	return <NearbyContent catalog={catalog} />
+}
+
+function NearbyContent({
+	catalog,
+}: {
+	catalog: ReturnType<typeof useBrandCatalog>
+}) {
+	const brands = catalog.catalog.brands
 	const [brand, setBrand] = useState(BRANDS[0])
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
 	const [favoriteSection, setFavoriteSection] = useState<'searches' | 'places'>(
@@ -66,8 +83,15 @@ export default function NearbyApp() {
 		setToast(message)
 		toastTimer.current = setTimeout(() => setToast(''), 2600)
 	}, [])
-	const { favorites, toggle, togglePlace, move, saveQuery, storageAvailable } =
-		useFavorites(notify)
+	const {
+		favorites,
+		toggle,
+		togglePlace,
+		move,
+		saveQuery,
+		storageAvailable,
+		migrationPending,
+	} = useFavorites(notify, brands, catalog.legacyBrands)
 	const { register, handleSubmit, reset, setFocus } = useForm<{
 		query: string
 	}>({ defaultValues: { query: '' } })
@@ -329,7 +353,7 @@ export default function NearbyApp() {
 									setFocus('query')
 									return
 								}
-								const search = createSearchFavorite(text)
+								const search = createSearchFavorite(text, brands)
 								if (search) choose(search)
 								else notify('1~60글자의 가게 이름이나 검색어를 입력해 주세요.')
 							})}
@@ -478,6 +502,15 @@ export default function NearbyApp() {
 							{mapError}
 						</p>
 					)}
+					{migrationPending && (
+						<p className='result-status' role='status'>
+							저장한 브랜드 정보를 불러오지 못했어요. 기존 즐겨찾기는 보관
+							중이에요.{' '}
+							<button className='text-button' onClick={catalog.retry}>
+								다시 불러오기
+							</button>
+						</p>
+					)}
 					<PlacesPanel
 						{...result}
 						brand={brand}
@@ -605,6 +638,10 @@ export default function NearbyApp() {
 			)}
 			{(modal === 'brands' || modal === 'edit') && (
 				<BrandDialog
+					brands={brands}
+					categories={catalog.catalog.categories}
+					catalogStale={catalog.stale}
+					onRetryCatalog={catalog.retry}
 					editing={modal === 'edit'}
 					favorites={favorites}
 					storageAvailable={storageAvailable}

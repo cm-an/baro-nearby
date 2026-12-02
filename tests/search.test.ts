@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { parseBrandCatalog } from '../src/features/nearby/model/brandCatalog.ts'
 import {
-	BRANDS,
+	CATEGORIES,
 	DEFAULT_FAVORITES,
 } from '../src/features/nearby/model/catalog.ts'
 import {
@@ -16,6 +18,35 @@ import {
 } from '../src/features/nearby/model/search.ts'
 
 const center = { lat: 37.5665, lng: 126.978 }
+const BRANDS = parseBrandCatalog(
+	JSON.parse(
+		readFileSync(
+			new URL('../public/catalog/brands.json', import.meta.url),
+			'utf8',
+		),
+	),
+).brands
+
+test('영화관 카테고리의 세 브랜드를 찾고 영화관 업종으로 공개 검색한다', () => {
+	assert.equal(CATEGORIES.find(c => c.id === 'cinema')?.name, '영화관')
+	const cinemas = BRANDS.filter(b => b.category === 'cinema')
+	assert.deepEqual(
+		cinemas.map(b => b.name),
+		['CGV', '롯데시네마', '메가박스'],
+	)
+	for (const brand of cinemas) {
+		assert.equal(findBrand(brand.name.toLowerCase(), BRANDS), brand)
+		assert.ok(
+			buildOverpassQuery(brand, center).includes('["amenity"="cinema"]'),
+		)
+	}
+	assert.ok(
+		!buildOverpassQuery(
+			BRANDS.find(b => b.id === 'mega')!,
+			center,
+		).includes('["amenity"="cinema"]'),
+	)
+})
 
 test('즐겨찾기 저장값이 손상되어도 복구하고 사용자 순서와 빈 목록을 유지한다', () => {
 	assert.deepEqual(restoreFavorites(null), DEFAULT_FAVORITES)
