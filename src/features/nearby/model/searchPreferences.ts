@@ -1,5 +1,10 @@
 import { BRANDS, REGIONS } from './catalog.ts'
 import { readBrand, type BrandCatalog } from './brandCatalog.ts'
+import {
+	readBrandGroup,
+	resolveBrandGroup,
+	type BrandGroup,
+} from './brandGroups.ts'
 import { createSearchFavorite } from './favorites.ts'
 import { readLocationPoint } from './locations.ts'
 import type { Brand, Coordinate, SavedLocation } from './types.ts'
@@ -13,6 +18,7 @@ export type SearchOrigin = {
 }
 export type SearchPreferences = {
 	brand: Brand
+	group?: BrandGroup
 	categoryId: string | null
 	origin: SearchOrigin
 	radius: number
@@ -68,10 +74,12 @@ export function readSearchPreferences(
 				: saved.type === 'brand'
 					? readBrand(saved.value)
 					: null
+		const group = readBrandGroup(value.group)
 		return {
 			brand: brand || BRANDS[0],
+			...(group ? { group } : {}),
 			categoryId:
-				validId(value.categoryId) && value.categoryId !== 'all'
+				!group && validId(value.categoryId) && value.categoryId !== 'all'
 					? value.categoryId
 					: null,
 			origin: readOrigin(value.origin),
@@ -89,6 +97,7 @@ export function canResolveSearchPreferences(
 	catalog: Catalog,
 ) {
 	return (
+		!!snapshot?.group ||
 		!snapshot?.categoryId ||
 		(catalog.categories.some(category => category.id === snapshot.categoryId) &&
 			catalog.brands.some(brand => brand.category === snapshot.categoryId))
@@ -99,6 +108,7 @@ export function resolveSearchPreferences(
 	snapshot: SearchPreferences | null,
 	catalog: Catalog,
 	locations: SavedLocation[],
+	groups: BrandGroup[] = [],
 ): SearchPreferences {
 	const state = snapshot || defaultSearchPreferences()
 	const brand = !state.brand.custom
@@ -120,10 +130,19 @@ export function resolveSearchPreferences(
 	}
 	return {
 		...state,
+		...(state.group
+			? {
+					group: resolveBrandGroup(
+						groups.find(group => group.id === state.group!.id) || state.group,
+						catalog.brands,
+					),
+				}
+			: {}),
 		brand,
-		categoryId: canResolveSearchPreferences(state, catalog)
-			? state.categoryId
-			: null,
+		categoryId:
+			!state.group && canResolveSearchPreferences(state, catalog)
+				? state.categoryId
+				: null,
 		origin,
 	}
 }
@@ -134,8 +153,9 @@ export function serializeSearchPreferences(state: SearchPreferences) {
 		brand: state.brand.custom
 			? { type: 'query', query: state.brand.query }
 			: { type: 'brand', value: readBrand(state.brand) },
+		...(state.group ? { group: readBrandGroup(state.group) } : {}),
 		categoryId:
-			validId(state.categoryId) && state.categoryId !== 'all'
+			!state.group && validId(state.categoryId) && state.categoryId !== 'all'
 				? state.categoryId
 				: null,
 		origin: readOrigin({

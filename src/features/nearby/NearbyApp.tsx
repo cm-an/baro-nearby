@@ -25,6 +25,8 @@ import { useFavorites } from './hooks/useFavorites'
 import { useSavedLocations } from './hooks/useSavedLocations'
 import { useSearchPreferences } from './hooks/useSearchPreferences'
 import { useSearchShortcuts } from './hooks/useSearchShortcuts'
+import { useBrandGroups } from './hooks/useBrandGroups'
+import { resolveBrandGroup, type BrandGroup } from './model/brandGroups'
 import {
 	matchesSearchShortcut,
 	resolveSearchShortcut,
@@ -40,59 +42,76 @@ import PlacesPanel, { type SheetState } from './components/PlacesPanel'
 import PlaceDetailsDialog from './components/PlaceDetailsDialog'
 import LocationDialog from './components/LocationDialog'
 import SearchShortcutsDialog from './components/SearchShortcutsDialog'
+import BrandGroupsDialog from './components/BrandGroupsDialog'
 
 const favoriteSections = [
 	{ id: 'searches', label: '브랜드·검색' },
 	{ id: 'places', label: '개별 매장' },
 	{ id: 'shortcuts', label: '검색 조합' },
+	{ id: 'groups', label: '브랜드 묶음' },
 ] as const
 
 export default function NearbyApp() {
 	const catalog = useBrandCatalog()
-	const preferences = useSearchPreferences(catalog)
+	const groups = useBrandGroups()
+	const preferences = useSearchPreferences(catalog, groups)
 	if (!catalog.ready || !preferences.ready)
 		return (
 			<main className='empty-state' role='status'>
 				마지막 검색 설정을 불러오고 있어요…
 			</main>
 		)
-	return <NearbyContent catalog={catalog} preferences={preferences} />
+	return (
+		<NearbyContent
+			catalog={catalog}
+			preferences={preferences}
+			groups={groups}
+		/>
+	)
 }
 
 function NearbyContent({
 	catalog,
 	preferences,
+	groups,
 }: {
 	catalog: ReturnType<typeof useBrandCatalog>
 	preferences: ReturnType<typeof useSearchPreferences>
+	groups: ReturnType<typeof useBrandGroups>
 }) {
 	const brands = catalog.catalog.brands
-	const { brand, categoryId, origin, radius } = preferences.state
-	const { setBrand, setCategoryId, setOrigin, setRadius } = preferences
+	const { brand, group, categoryId, origin, radius } = preferences.state
+	const { setBrand, setGroup, setCategoryId, setOrigin, setRadius } =
+		preferences
 	const categoryNav = useRef<HTMLElement>(null)
 	const category = catalog.catalog.categories.find(c => c.id === categoryId)
 	const searchBrands = useMemo(
-		() => (category ? brandsInCategory(category.id, brands) : [brand]),
-		[category, brands, brand],
+		() =>
+			group
+				? group.brands
+				: category
+					? brandsInCategory(category.id, brands)
+					: [brand],
+		[group, category, brands, brand],
 	)
 	const displayBrand = useMemo<Brand>(
 		() =>
-			category
+			group || category
 				? {
-						id: `category-${category.id}`,
-						name: category.name,
-						query: category.name,
-						mark: category.name.slice(0, 2),
+						id: group ? `group-${group.id}` : `category-${category!.id}`,
+						name: (group || category)!.name,
+						query: (group || category)!.name,
+						mark: (group || category)!.name.slice(0, 2),
 						color: '#EF512E',
 						bg: '#FFF1EB',
 					}
 				: brand,
-		[category, brand],
+		[group, category, brand],
 	)
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
 	const [favoriteSection, setFavoriteSection] = useState<
-		'searches' | 'places' | 'shortcuts'
-	>('searches')
+		'searches' | 'places' | 'shortcuts' | 'groups'
+	>(group ? 'groups' : 'searches')
 	const [selected, setSelected] = useState<string | null>(null)
 	const [details, setDetails] = useState<Place | null>(null)
 	const [desktop, setDesktop] = useState(false)
@@ -106,9 +125,10 @@ function NearbyContent({
 	const [locating, setLocating] = useState(false)
 	const locationRequest = useRef(0)
 	const [modal, setModal] = useState<
-		'brands' | 'edit' | 'region' | 'info' | 'shortcuts' | null
+		'brands' | 'edit' | 'region' | 'info' | 'shortcuts' | 'groups' | null
 	>(null)
 	const [creatingShortcut, setCreatingShortcut] = useState(false)
+	const [creatingGroup, setCreatingGroup] = useState(false)
 	const [live, setLive] = useState(false)
 	const [toast, setToast] = useState('')
 	const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -123,7 +143,12 @@ function NearbyContent({
 	const savedLocations = useSavedLocations(notify)
 	const shortcuts = useSearchShortcuts(notify)
 	const summary = (item: SearchShortcut) =>
-		shortcutSummary(item, catalog.catalog, savedLocations.locations)
+		shortcutSummary(
+			item,
+			catalog.catalog,
+			savedLocations.locations,
+			groups.items,
+		)
 	const currentShortcut: SearchShortcut = {
 		id: 'current',
 		name: `${origin.name} ${displayBrand.name}`.slice(0, 20),
@@ -170,7 +195,7 @@ function NearbyContent({
 		favorites.filter(isPlaceFavorite).map(item => item.id),
 	)
 	const visibleFavorites = favorites.filter(item =>
-		favoriteSection === 'shortcuts'
+		favoriteSection === 'shortcuts' || favoriteSection === 'groups'
 			? false
 			: favoriteSection === 'places'
 				? isPlaceFavorite(item)
@@ -254,6 +279,7 @@ function NearbyContent({
 	}, [sheet])
 
 	function choose(next: Brand) {
+		setGroup(undefined)
 		setCategoryId(null)
 		setDetails(null)
 		setFavoriteSection('searches')
@@ -265,6 +291,7 @@ function NearbyContent({
 		reset()
 	}
 	function chooseCategory(next: Category) {
+		setGroup(undefined)
 		setDetails(null)
 		setFocusedPlace(null)
 		setCategoryId(next.id)
@@ -277,11 +304,34 @@ function NearbyContent({
 		setCreatingShortcut(create)
 		setModal('shortcuts')
 	}
+	function openGroups(create = false) {
+		setCreatingGroup(create)
+		setModal('groups')
+	}
+	function chooseGroup(item: BrandGroup) {
+		const resolved = resolveBrandGroup(item, brands)
+		const next = { ...preferences.state, categoryId: null, group: resolved }
+		const same = !focusedPlace && matchesSearchShortcut(next, preferences.state)
+		preferences.apply(next)
+		setDetails(null)
+		setFocusedPlace(null)
+		clearSelection()
+		setModal(null)
+		setSheet('collapsed')
+		setDesktopListExpanded(false)
+		setFavoriteSection('groups')
+		reset()
+		if (same) nearby.retry()
+		notify(
+			`${resolved.name}의 ${resolved.brands.length}개 브랜드를 함께 찾고 있어요`,
+		)
+	}
 	function chooseShortcut(item: SearchShortcut) {
 		const resolved = resolveSearchShortcut(
 			item,
 			catalog.catalog,
 			savedLocations.locations,
+			groups.items,
 		)
 		if ('error' in resolved) {
 			notify(
@@ -323,6 +373,7 @@ function NearbyContent({
 			return
 		}
 		setFocusedPlace({ ...favorite })
+		setGroup(undefined)
 		setCategoryId(null)
 		setFavoriteSection('places')
 		setBrand(favorite.brand)
@@ -525,11 +576,15 @@ function NearbyContent({
 										event.key === 'Home'
 											? 'searches'
 											: event.key === 'End'
-												? 'shortcuts'
+												? 'groups'
 												: event.key === 'ArrowRight' ||
 													  event.key === 'ArrowLeft'
 													? favoriteSections[
-															(index + (event.key === 'ArrowRight' ? 1 : 2)) % 3
+															(index +
+																(event.key === 'ArrowRight'
+																	? 1
+																	: favoriteSections.length - 1)) %
+																favoriteSections.length
 														].id
 													: null
 									if (!next) return
@@ -557,12 +612,16 @@ function NearbyContent({
 							<button
 								className='text-button'
 								onClick={() =>
-									favoriteSection === 'shortcuts'
-										? openShortcuts()
-										: setModal('edit')
+									favoriteSection === 'groups'
+										? openGroups()
+										: favoriteSection === 'shortcuts'
+											? openShortcuts()
+											: setModal('edit')
 								}
 							>
-								{favoriteSection === 'shortcuts' ? '관리' : '편집'}
+								{favoriteSection === 'shortcuts' || favoriteSection === 'groups'
+									? '관리'
+									: '편집'}
 							</button>
 						</div>
 						<div
@@ -589,7 +648,10 @@ function NearbyContent({
 									aria-pressed={
 										isPlaceFavorite(b)
 											? focusedPlace?.id === b.id
-											: !focusedPlace && !categoryId && brand.id === b.id
+											: !focusedPlace &&
+												!group &&
+												!categoryId &&
+												brand.id === b.id
 									}
 									onClick={() => chooseFavorite(b)}
 								>
@@ -611,6 +673,7 @@ function NearbyContent({
 											item,
 											catalog.catalog,
 											savedLocations.locations,
+											groups.items,
 										)
 										return (
 											<button
@@ -643,6 +706,41 @@ function NearbyContent({
 											조합 저장
 										</strong>
 										<span>현재 위치·검색·반경</span>
+									</button>
+								</>
+							)}
+							{favoriteSection === 'groups' && (
+								<>
+									{groups.items.map(item => {
+										const resolved = resolveBrandGroup(item, brands)
+										return (
+											<button
+												key={item.id}
+												className='favorite group-favorite'
+												aria-label={`${item.name} 브랜드 묶음으로 검색`}
+												title={`${resolved.name} · ${resolved.brands.map(brand => brand.name).join(' · ')}`}
+												aria-pressed={!focusedPlace && group?.id === item.id}
+												onClick={() => chooseGroup(item)}
+											>
+												<span className='group-mark' aria-hidden='true'>
+													{resolved.brands.slice(0, 4).map(brand => (
+														<BrandMark key={brand.id} brand={brand} />
+													))}
+												</span>
+												<span className='favorite-name'>{resolved.name}</span>
+											</button>
+										)
+									})}
+									<button
+										className='favorite add'
+										aria-label='새 브랜드 묶음 만들기'
+										disabled={!groups.ready}
+										onClick={() => openGroups(true)}
+									>
+										<span className='brand-mark'>
+											<Icon name='plus' />
+										</span>
+										<span className='favorite-name'>묶음 추가</span>
 									</button>
 								</>
 							)}
@@ -684,6 +782,11 @@ function NearbyContent({
 							검색 조합을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.
 						</p>
 					)}
+					{!groups.storageAvailable && (
+						<p className='result-status' role='status'>
+							브랜드 묶음을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.
+						</p>
+					)}
 					{!preferences.storageAvailable && (
 						<p className='result-status' role='status'>
 							마지막 검색 설정을 기기에 저장하지 못했어요. 이번 방문에서만
@@ -707,7 +810,9 @@ function NearbyContent({
 					<PlacesPanel
 						{...result}
 						brand={displayBrand}
-						categoryBrandCount={category ? searchBrands.length : undefined}
+						categoryBrandCount={
+							group || category ? searchBrands.length : undefined
+						}
 						preview={preview}
 						locationName={origin.name}
 						radius={radius}
@@ -889,6 +994,37 @@ function NearbyContent({
 					onClose={() => setModal(null)}
 				/>
 			)}
+			{modal === 'groups' && (
+				<BrandGroupsDialog
+					items={groups.items}
+					brands={brands}
+					categories={catalog.catalog.categories}
+					create={creatingGroup}
+					storageAvailable={groups.storageAvailable}
+					catalogStale={catalog.stale}
+					onRetryCatalog={catalog.retry}
+					onChoose={chooseGroup}
+					onSave={item => {
+						const saved = groups.save(item)
+						if ('error' in saved) return saved.error
+						chooseGroup(saved.group)
+						if (!saved.persisted)
+							notify(
+								'브랜드 묶음을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.',
+							)
+						return null
+					}}
+					onRemove={id => {
+						const persisted = groups.remove(id)
+						notify(
+							persisted
+								? '브랜드 묶음을 삭제했어요. 현재 검색과 저장한 검색 조합은 유지돼요.'
+								: '기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.',
+						)
+					}}
+					onClose={() => setModal(null)}
+				/>
+			)}
 			{modal === 'shortcuts' && (
 				<SearchShortcutsDialog
 					items={shortcuts.items}
@@ -959,9 +1095,9 @@ function NearbyContent({
 											: '공개 지도에 등록된 매장만 표시돼요. 정보가 누락되거나 실제와 다를 수 있어요.'}
 								</p>
 								<p>
-									즐겨찾기·저장한 위치·검색 조합·마지막 검색 조건은 이
-									브라우저에 저장해요. 검색에 필요한 검색어와 좌표는 지도·검색
-									제공업체에 전달돼요.
+									즐겨찾기·브랜드 묶음·저장한 위치·검색 조합·마지막 검색 조건은
+									이 브라우저에 저장해요. 검색에 필요한 검색어와 좌표는
+									지도·검색 제공업체에 전달돼요.
 								</p>
 								<a
 									href='https://www.openstreetmap.org/copyright'

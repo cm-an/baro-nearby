@@ -246,7 +246,7 @@ input::placeholder {
 }
 .favorite-tabs [role='tab'] {
 	min-height: 32px;
-	padding: 0 8px;
+	padding: 0 4px;
 	font-size: 14px;
 	white-space: nowrap;
 	border-radius: 7px;
@@ -392,6 +392,216 @@ input::placeholder {
 	font-size: 14px;
 	color: var(--muted);
 	margin-top: 4px;
+}
+.group-mark {
+	display: grid;
+	grid-template-columns: repeat(2, 1fr);
+	grid-template-rows: repeat(2, 1fr);
+	gap: 2px;
+	width: 46px;
+	height: 46px;
+	padding: 3px;
+	border: 1px solid var(--line);
+	border-radius: 13px;
+	background: var(--canvas);
+	overflow: hidden;
+}
+.favorite.group-favorite .group-mark .brand-mark {
+	width: 100%;
+	height: 100%;
+	min-height: 0;
+	border: 0;
+	border-radius: 4px;
+	font-size: 9px;
+	transform: none;
+	box-shadow: none;
+	outline: none;
+}
+.group-mark .brand-logo {
+	width: 100%;
+	height: 100%;
+}
+.group-mark .brand-mark:only-child {
+	grid-column: 1 / -1;
+	grid-row: 1 / -1;
+}
+.group-favorite[aria-pressed='true'] .group-mark {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.brand-groups-dialog .dialog-header,
+.brand-groups-dialog .dialog-bottom {
+	flex: none;
+}
+.brand-groups-dialog[open] {
+	height: min(85dvh, 780px);
+}
+.brand-groups-content {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	padding: 0 22px;
+}
+.group-manager {
+	width: 100%;
+	overflow-y: auto;
+	padding-bottom: 20px;
+}
+.brand-group-editor {
+	display: flex;
+	flex-direction: column;
+	width: 100%;
+	min-height: 0;
+	overflow-y: auto;
+}
+.brand-group-editor > :not(.group-brand-browser) {
+	flex: none;
+}
+.group-name-field {
+	margin-top: 8px;
+}
+.group-selected {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	overflow-x: auto;
+	min-height: 48px;
+	margin: 4px 0;
+	white-space: nowrap;
+}
+.group-selected > button {
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	flex: none;
+	min-height: 36px;
+	padding: 0 9px;
+	border-radius: 8px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: 14px;
+}
+.group-selected p {
+	font-size: 14px;
+	color: var(--muted);
+}
+.group-brand-search {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 0 12px;
+	border: 1px solid var(--line);
+	border-radius: 11px;
+}
+.group-brand-search:focus-within {
+	border-color: var(--accent);
+}
+.group-brand-search input {
+	width: 100%;
+	min-width: 0;
+	min-height: 44px;
+	border: 0;
+	background: transparent;
+	font-size: 16px;
+}
+.group-category-filter {
+	display: flex;
+	gap: 4px;
+	overflow-x: auto;
+	padding: 8px 0;
+}
+.group-category-filter button {
+	min-height: 36px;
+	padding: 0 10px;
+	border-radius: 8px;
+	font-size: 14px;
+	white-space: nowrap;
+	flex: none;
+	background: var(--canvas);
+}
+.group-category-filter [aria-pressed='true'] {
+	background: var(--accent-soft);
+	color: var(--accent);
+}
+.group-brand-browser {
+	flex: 1;
+	min-height: 80px;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+}
+.group-brand-grid {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 8px;
+	padding: 4px;
+}
+.group-brand-option {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 5px;
+	min-height: 90px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	padding: 8px 4px;
+	cursor: pointer;
+}
+.group-brand-option .brand-mark {
+	width: 42px;
+	height: 42px;
+	border-radius: 12px;
+}
+.group-brand-option > span:not(.brand-mark) {
+	max-width: 100%;
+	font-size: 14px;
+	overflow-wrap: anywhere;
+	text-align: center;
+}
+.group-brand-option input {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	opacity: 0;
+}
+.group-brand-option:focus-within {
+	outline: 3px solid #285ec8;
+	outline-offset: 1px;
+}
+.group-brand-option[data-selected='true'] {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+}
+.group-brand-option .group-check {
+	display: none;
+	position: absolute;
+	top: 2px;
+	right: 5px;
+	color: var(--accent);
+	font-weight: 800;
+}
+.group-brand-option[data-selected='true'] .group-check {
+	display: block;
+}
+.group-form-actions {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	padding: 12px 0;
+	border-top: 1px solid var(--line);
+}
+.group-form-actions > span {
+	white-space: nowrap;
+	font-size: 14px;
+	color: var(--muted);
+}
+.group-form-actions .location-save-button {
+	margin: 0;
+}
+.group-delete {
+	min-height: 36px;
+	margin-bottom: 6px;
 }
 .favorites-empty {
 	display: flex;
@@ -2591,7 +2801,8 @@ input::placeholder {
 	}
 	.favorites-edit-dialog,
 	.location-dialog,
-	.shortcuts-dialog {
+	.shortcuts-dialog,
+	.brand-groups-dialog[open] {
 		inset: 0;
 		height: 100dvh;
 		max-height: 100dvh;

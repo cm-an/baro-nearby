@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type SetStateAction } from 'react'
 import type { BrandCatalog } from '../model/brandCatalog'
+import { resolveBrandGroup, type BrandGroup } from '../model/brandGroups'
 import {
 	LOCATIONS_STORAGE_KEY,
 	restoreSavedLocations,
@@ -17,11 +18,14 @@ import {
 } from '../model/searchPreferences'
 import type { SavedLocation } from '../model/types'
 
-export function useSearchPreferences(catalog: {
-	catalog: BrandCatalog
-	ready: boolean
-	settled: boolean
-}) {
+export function useSearchPreferences(
+	catalog: {
+		catalog: BrandCatalog
+		ready: boolean
+		settled: boolean
+	},
+	groups: { items: BrandGroup[]; ready: boolean },
+) {
 	const [state, setState] = useState(defaultSearchPreferences)
 	const [ready, setReady] = useState(false)
 	const [storageAvailable, setStorageAvailable] = useState(true)
@@ -34,7 +38,7 @@ export function useSearchPreferences(catalog: {
 	const lastWritten = useRef<string | null>(null)
 
 	useEffect(() => {
-		if (!catalog.ready) return
+		if (!catalog.ready || !groups.ready) return
 		if (!initialized.current) {
 			try {
 				const raw = localStorage.getItem(SEARCH_PREFERENCES_KEY)
@@ -59,6 +63,7 @@ export function useSearchPreferences(catalog: {
 				snapshot.current,
 				catalog.catalog,
 				locations.current,
+				groups.items,
 			)
 			hydrated.current = true
 			setState(latest.current)
@@ -74,11 +79,33 @@ export function useSearchPreferences(catalog: {
 			catalog.settled && !canResolveSearchPreferences(previous, catalog.catalog)
 				? null
 				: previous.categoryId
-		if (brand !== previous.brand || categoryId !== previous.categoryId) {
-			latest.current = { ...previous, brand, categoryId }
+		const group = previous.group
+			? resolveBrandGroup(
+					groups.items.find(item => item.id === previous.group!.id) ||
+						previous.group,
+					catalog.catalog.brands,
+				)
+			: undefined
+		if (
+			brand !== previous.brand ||
+			categoryId !== previous.categoryId ||
+			JSON.stringify(group) !== JSON.stringify(previous.group)
+		) {
+			latest.current = {
+				...previous,
+				brand,
+				categoryId,
+				...(group ? { group } : {}),
+			}
 			setState(latest.current)
 		}
-	}, [catalog.catalog, catalog.ready, catalog.settled])
+	}, [
+		catalog.catalog,
+		catalog.ready,
+		catalog.settled,
+		groups.items,
+		groups.ready,
+	])
 
 	function persist() {
 		if (!hydrated.current || !dirty.current) return
@@ -132,6 +159,7 @@ export function useSearchPreferences(catalog: {
 		},
 		setBrand: (value: SetStateAction<SearchPreferences['brand']>) =>
 			update('brand', value),
+		setGroup: (value: SearchPreferences['group']) => update('group', value),
 		setCategoryId: (value: SetStateAction<SearchPreferences['categoryId']>) =>
 			update('categoryId', value),
 		setOrigin: (value: SetStateAction<SearchPreferences['origin']>) =>

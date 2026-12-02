@@ -1,4 +1,5 @@
 import { readBrand, type BrandCatalog } from './brandCatalog.ts'
+import { readBrandGroup, type BrandGroup } from './brandGroups.ts'
 import { createSearchFavorite } from './favorites.ts'
 import { readLocationPoint } from './locations.ts'
 import {
@@ -38,6 +39,7 @@ function readShortcut(value: unknown): SearchShortcut | null {
 			: p.brand.type === 'brand' && !!readBrand(p.brand.value)
 	if (!validBrand || ![1000, 3000, 5000].includes(p.radius as number))
 		return null
+	if (p.group !== undefined && !readBrandGroup(p.group)) return null
 	if (
 		p.categoryId !== null &&
 		(!validId(p.categoryId) || p.categoryId === 'all')
@@ -70,6 +72,7 @@ function toStored(item: SearchShortcut) {
 		name: item.name,
 		preferences: {
 			version: 1,
+			...(p.group ? { group: readBrandGroup(p.group) } : {}),
 			brand: p.brand.custom
 				? { type: 'query', query: p.brand.query }
 				: { type: 'brand', value: readBrand(p.brand) },
@@ -143,9 +146,11 @@ export function resolveSearchShortcut(
 	item: SearchShortcut,
 	catalog: Catalog,
 	locations: SavedLocation[],
+	groups: BrandGroup[] = [],
 ): { preferences: SearchPreferences } | { error: string } {
 	const categoryId = item.preferences.categoryId
 	if (
+		!item.preferences.group &&
 		categoryId &&
 		(!catalog.categories.some(c => c.id === categoryId) ||
 			!catalog.brands.some(b => b.category === categoryId))
@@ -157,6 +162,7 @@ export function resolveSearchShortcut(
 		item.preferences,
 		catalog,
 		locations,
+		groups,
 	)
 	if (
 		item.preferences.origin.savedLocationId &&
@@ -172,14 +178,17 @@ export function shortcutSummary(
 	item: SearchShortcut,
 	catalog: Catalog,
 	locations: SavedLocation[],
+	groups: BrandGroup[] = [],
 ) {
-	const resolved = resolveSearchShortcut(item, catalog, locations)
+	const resolved = resolveSearchShortcut(item, catalog, locations, groups)
 	const p = 'preferences' in resolved ? resolved.preferences : item.preferences
-	const target = p.categoryId
-		? catalog.categories.find(c => c.id === p.categoryId)?.name ||
-			item.categoryName ||
-			p.categoryId
-		: p.brand.name
+	const target = p.group
+		? p.group.name
+		: p.categoryId
+			? catalog.categories.find(c => c.id === p.categoryId)?.name ||
+				item.categoryName ||
+				p.categoryId
+			: p.brand.name
 	return `${p.origin.name} · ${target} · ${p.radius / 1000}km`
 }
 
@@ -187,10 +196,18 @@ export function matchesSearchShortcut(
 	a: SearchPreferences,
 	b: SearchPreferences,
 ) {
+	const targetMatches =
+		a.group || b.group
+			? !!a.group &&
+				!!b.group &&
+				a.group.id === b.group.id &&
+				a.group.brands.map(brand => brand.id).join(',') ===
+					b.group.brands.map(brand => brand.id).join(',')
+			: a.categoryId === b.categoryId &&
+				(a.categoryId !== null ||
+					(a.brand.id === b.brand.id && a.brand.query === b.brand.query))
 	return (
-		a.categoryId === b.categoryId &&
-		(a.categoryId !== null ||
-			(a.brand.id === b.brand.id && a.brand.query === b.brand.query)) &&
+		targetMatches &&
 		a.radius === b.radius &&
 		a.origin.center.lat === b.origin.center.lat &&
 		a.origin.center.lng === b.origin.center.lng
