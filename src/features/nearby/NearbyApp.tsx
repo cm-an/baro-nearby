@@ -23,6 +23,7 @@ import type {
 	PlaceFavorite,
 } from './model/types'
 import { useFavorites } from './hooks/useFavorites'
+import { useSavedLocations } from './hooks/useSavedLocations'
 import { useBrandCatalog } from './hooks/useBrandCatalog'
 import { useNearbyPlaces } from './hooks/useNearbyPlaces'
 import BrandDialog from './components/BrandDialog'
@@ -30,6 +31,7 @@ import BrandMark from './components/BrandMark'
 import MapCanvas from './components/MapCanvas'
 import PlacesPanel, { type SheetState } from './components/PlacesPanel'
 import PlaceDetailsDialog from './components/PlaceDetailsDialog'
+import LocationDialog from './components/LocationDialog'
 
 export default function NearbyApp() {
 	const catalog = useBrandCatalog()
@@ -74,7 +76,12 @@ function NearbyContent({
 	const [favoriteSection, setFavoriteSection] = useState<'searches' | 'places'>(
 		'searches',
 	)
-	const [origin, setOrigin] = useState({
+	const [origin, setOrigin] = useState<{
+		center: Coordinate
+		name: string
+		gps: boolean
+		savedLocationId?: string
+	}>({
 		center: { lat: REGIONS[0].lat, lng: REGIONS[0].lng },
 		name: REGIONS[0].name,
 		gps: false,
@@ -105,6 +112,7 @@ function NearbyContent({
 		setToast(message)
 		toastTimer.current = setTimeout(() => setToast(''), 2600)
 	}, [])
+	const savedLocations = useSavedLocations(notify)
 	const {
 		favorites,
 		toggle,
@@ -268,10 +276,15 @@ function NearbyContent({
 		setSheet('peek')
 		reset()
 	}
-	function updateOrigin(center: Coordinate, name: string, gps = false) {
+	function updateOrigin(
+		center: Coordinate,
+		name: string,
+		gps = false,
+		savedLocationId?: string,
+	) {
 		setDetails(null)
 		setFocusedPlace(null)
-		setOrigin({ center, name, gps })
+		setOrigin({ center, name, gps, savedLocationId })
 		clearSelection()
 		setMoved(false)
 	}
@@ -719,42 +732,46 @@ function NearbyContent({
 				/>
 			)}
 			{modal === 'region' && (
-				<Modal
-					title='검색 지역 바꾸기'
-					kicker='어디에서 찾을까요?'
+				<LocationDialog
+					locations={savedLocations.locations}
+					activeId={origin.savedLocationId}
+					storageAvailable={savedLocations.storageAvailable}
+					current={{
+						...origin.center,
+						name: origin.name,
+						address: origin.name,
+					}}
+					getMapCenter={map ? () => map.getCenter() : undefined}
+					findLocations={map?.findLocations}
+					locating={locating}
+					onLocate={locate}
+					onChoose={(point, savedId) => {
+						updateOrigin(point, point.name, false, savedId)
+						setModal(null)
+					}}
+					onSave={location => {
+						const result = savedLocations.save(location)
+						if ('error' in result) return result.error
+						updateOrigin(
+							result.location,
+							result.location.name,
+							false,
+							result.location.id,
+						)
+						setModal(null)
+						return null
+					}}
+					onRemove={id => {
+						savedLocations.remove(id)
+						if (origin.savedLocationId === id)
+							setOrigin(previous => ({
+								...previous,
+								name: '선택한 위치',
+								savedLocationId: undefined,
+							}))
+					}}
 					onClose={() => setModal(null)}
-					footer='위치 권한 없이도 지도를 움직여 사용할 수 있어요.'
-				>
-					<button
-						className='region-locate'
-						onClick={locate}
-						disabled={locating}
-					>
-						<Icon name='locate' />
-						현재 내 위치 사용
-					</button>
-					<p className='region-instruction'>
-						지역을 선택하거나 지도를 움직여 검색할 수 있어요.
-					</p>
-					<div className='region-grid'>
-						{REGIONS.map(region => (
-							<button
-								key={region.name}
-								className='region-item'
-								onClick={() => {
-									updateOrigin(
-										{ lat: region.lat, lng: region.lng },
-										region.name,
-									)
-									setModal(null)
-								}}
-							>
-								{region.name}
-								<span>{region.sub}</span>
-							</button>
-						))}
-					</div>
-				</Modal>
+				/>
 			)}
 			{modal === 'info' && (
 				<Modal

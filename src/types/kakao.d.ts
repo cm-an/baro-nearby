@@ -28,6 +28,12 @@ type KakaoPlace = {
 	distance: string
 	place_url: string
 }
+type KakaoAddress = {
+	address_name: string
+	x: string
+	y: string
+	road_address?: { address_name: string; building_name: string } | null
+}
 type KakaoMaps = {
 	load(callback: () => void): void
 	LatLng: new (lat: number, lng: number) => KakaoPoint
@@ -50,15 +56,22 @@ type KakaoMaps = {
 		removeListener(map: KakaoMap, event: string, callback: () => void): void
 	}
 	services: {
+		Geocoder: new () => {
+			addressSearch(
+				query: string,
+				callback: (addresses: KakaoAddress[], status: string) => void,
+				options: { size: number },
+			): void
+		}
 		Places: new () => {
 			keywordSearch(
 				query: string,
 				callback: (places: KakaoPlace[], status: string) => void,
 				options: {
 					category_group_code?: string
-					location: KakaoPoint
-					radius: number
-					sort: string
+					location?: KakaoPoint
+					radius?: number
+					sort?: string
 					size: number
 				},
 			): void

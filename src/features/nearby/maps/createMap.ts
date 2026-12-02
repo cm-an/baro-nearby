@@ -1,4 +1,5 @@
 import type { Marker } from 'leaflet'
+import { readLocationPoint } from '../model/locations'
 import {
 	buildOverpassQuery,
 	normalizePlaces,
@@ -248,6 +249,7 @@ async function createKakaoMap(
 		level: 5,
 	})
 	const service = new maps.services.Places()
+	const geocoder = new maps.services.Geocoder()
 	let viewCenter = map.getCenter()
 	const rememberCenter = () => {
 		viewCenter = map.getCenter()
@@ -294,6 +296,63 @@ async function createKakaoMap(
 	let origin: KakaoOverlay | undefined
 	return {
 		provider: 'kakao',
+		async findLocations(query, requestSignal) {
+			const text = query.trim()
+			if (!text || text.length > 100) return []
+			function request<T>(
+				send: (callback: (items: T[], status: string) => void) => void,
+			) {
+				return new Promise<T[]>((resolve, reject) => {
+					requestSignal.throwIfAborted()
+					const abort = () => reject(new DOMException('Aborted', 'AbortError'))
+					requestSignal.addEventListener('abort', abort, { once: true })
+					try {
+						send((items, status) => {
+							requestSignal.removeEventListener('abort', abort)
+							if (requestSignal.aborted) return
+							if (status === maps.services.Status.OK) resolve(items)
+							else if (status === maps.services.Status.ZERO_RESULT) resolve([])
+							else
+								reject(
+									new Error(
+										'위치 검색에 연결하지 못했어요. 다시 시도해주세요.',
+									),
+								)
+						})
+					} catch (error) {
+						requestSignal.removeEventListener('abort', abort)
+						reject(error)
+					}
+				})
+			}
+			const addresses = await request<KakaoAddress>(callback =>
+				geocoder.addressSearch(text, callback, { size: 8 }),
+			)
+			const points = addresses
+				.map(item =>
+					readLocationPoint({
+						name: item.road_address?.building_name || item.address_name,
+						address: item.road_address?.address_name || item.address_name,
+						lat: Number(item.y),
+						lng: Number(item.x),
+					}),
+				)
+				.filter((point): point is NonNullable<typeof point> => !!point)
+			if (points.length) return points
+			const places = await request<KakaoPlace>(callback =>
+				service.keywordSearch(text, callback, { size: 8 }),
+			)
+			return places
+				.map(item =>
+					readLocationPoint({
+						name: item.place_name,
+						address: item.road_address_name || item.address_name,
+						lat: Number(item.y),
+						lng: Number(item.x),
+					}),
+				)
+				.filter((point): point is NonNullable<typeof point> => !!point)
+		},
 		getCenter: () => ({
 			lat: map.getCenter().getLat(),
 			lng: map.getCenter().getLng(),

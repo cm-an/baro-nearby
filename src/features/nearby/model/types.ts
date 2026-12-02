@@ -18,6 +18,8 @@ export type Brand = {
 	custom?: boolean
 }
 export type Region = Coordinate & { name: string; sub: string }
+export type LocationPoint = Coordinate & { name: string; address: string }
+export type SavedLocation = LocationPoint & { id: string }
 export type Place = Coordinate & {
 	brand?: Brand
 	id: string
@@ -59,6 +61,10 @@ export type MapController = {
 	setCenter: (point: Coordinate) => void
 	setOrigin: (point: Coordinate, gps: boolean) => void
 	zoom: (delta: number) => void
+	findLocations?: (
+		query: string,
+		signal: AbortSignal,
+	) => Promise<LocationPoint[]>
 	showPlaces: (
 		places: Place[],
 		brand: Brand,
