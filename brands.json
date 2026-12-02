@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "all",
+      "name": "전체"
+    },
+    {
+      "id": "life",
+      "name": "생활·쇼핑"
+    },
+    {
+      "id": "convenience",
+      "name": "편의점"
+    },
+    {
+      "id": "coffee",
+      "name": "카페"
+    },
+    {
+      "id": "fuel",
+      "name": "주유소"
+    },
+    {
+      "id": "food",
+      "name": "음식"
+    },
+    {
+      "id": "cinema",
+      "name": "영화관"
+    }
+  ],
+  "brands": [
+    {
+      "id": "daiso",
+      "logoSrc": "logos/daiso.png",
+      "name": "다이소",
+      "query": "다이소",
+      "pattern": "다이소|daiso",
+      "mark": "다",
+      "color": "#E32B36",
+      "bg": "#FFF0F1",
+      "category": "life",
+      "description": "생활에 필요한 모든 것"
+    },
+    {
+      "id": "cu",
+      "logoSrc": "logos/cu.jpg",
+      "name": "CU",
+      "query": "CU",
+      "pattern": "^CU([^a-z]|$)|씨유",
+      "mark": "CU",
+      "color": "#7638A1",
+      "bg": "#F4EDFA",
+      "category": "convenience",
+      "description": "가까운 동네 편의점"
+    },
+    {
+      "id": "gs25",
+      "logoSrc": "logos/gs25.png",
+      "name": "GS25",
+      "query": "GS25",
+      "pattern": "GS ?25|지에스25",
+      "mark": "GS",
+      "color": "#007FB3",
+      "bg": "#EAF7FD",
+      "category": "convenience",
+      "description": "언제나 가까운 편의점"
+    },
+    {
+      "id": "starbucks",
+      "logoSrc": "logos/starbucks.jpg",
+      "name": "스타벅스",
+      "query": "스타벅스",
+      "pattern": "스타벅스|starbucks",
+      "mark": "★",
+      "color": "#00754A",
+      "bg": "#EAF5F0",
+      "category": "coffee",
+      "description": "잠깐의 커피 한 잔"
+    },
+    {
+      "id": "oliveyoung",
+      "logoSrc": "logos/oliveyoung.jpg",
+      "name": "올리브영",
+      "query": "올리브영",
+      "pattern": "올리브영|olive ?young",
+      "mark": "O!",
+      "color": "#536B13",
+      "bg": "#F2F7DF",
+      "category": "life",
+      "description": "뷰티와 일상의 발견"
+    },
+    {
+      "id": "seven",
+      "logoSrc": "logos/seven.jpg",
+      "name": "세븐일레븐",
+      "query": "세븐일레븐",
+      "pattern": "세븐일레븐|7.eleven|seven.eleven",
+      "mark": "7",
+      "color": "#007D61",
+      "bg": "#E7F6EE",
+      "category": "convenience",
+      "description": "필요할 때 가까이"
+    },
+    {
+      "id": "emart24",
+      "logoSrc": "logos/emart24.jpg",
+      "name": "이마트24",
+      "query": "이마트24",
+      "pattern": "이마트 ?24|emart ?24",
+      "mark": "24",
+      "color": "#966900",
+      "bg": "#FFF7DA",
+      "category": "convenience",
+      "description": "일상 속 작은 마켓"
+    },
+    {
+      "id": "mega",
+      "logoSrc": "logos/mega.jpg",
+      "name": "메가커피",
+      "query": "메가MGC커피",
+      "pattern": "메가.*커피|mega.*coffee|mega ?mgc",
+      "mark": "M",
+      "color": "#514300",
+      "bg": "#FFF2A8",
+      "category": "coffee",
+      "description": "크게 즐기는 커피"
+    },
+    {
+      "id": "compose",
+      "logoSrc": "logos/compose.png",
+      "name": "컴포즈커피",
+      "query": "컴포즈커피",
+      "pattern": "컴포즈|compose",
+      "mark": "C",
+      "color": "#6F4F04",
+      "bg": "#FFF4CA",
+      "category": "coffee",
+      "description": "가볍게 들르는 커피"
+    },
+    {
+      "id": "ediya",
+      "logoSrc": "logos/ediya.png",
+      "name": "이디야",
+      "query": "이디야",
+      "pattern": "이디야|ediya",
+      "mark": "E",
+      "color": "#233E83",
+      "bg": "#EDF1FC",
+      "category": "coffee",
+      "description": "익숙한 커피 한 잔"
+    },
+    {
+      "id": "sk",
+      "logoSrc": "logos/sk.svg",
+      "name": "SK 주유소",
+      "query": "SK주유소",
+      "pattern": "^SK|에스케이",
+      "mark": "SK",
+      "color": "#C93B1D",
+      "bg": "#FFF0EB",
+      "category": "fuel",
+      "description": "가까운 주유소 찾기",
+      "fuel": true
+    },
+    {
+      "id": "gsfuel",
+      "logoSrc": "logos/gsfuel.png",
+      "name": "GS칼텍스",
+      "query": "GS칼텍스",
+      "pattern": "GS|칼텍스|caltex",
+      "mark": "GS",
+      "color": "#04737C",
+      "bg": "#E5F7F7",
+      "category": "fuel",
+      "description": "이동 전에 채우기",
+      "fuel": true
+    },
+    {
+      "id": "soil",
+      "logoSrc": "logos/soil.png",
+      "name": "S-OIL",
+      "query": "S-OIL",
+      "pattern": "S.?OIL|에쓰오일|에스오일",
+      "mark": "S",
+      "color": "#896800",
+      "bg": "#FFF8C4",
+      "category": "fuel",
+      "description": "주변 주유소 확인",
+      "fuel": true
+    },
+    {
+      "id": "mcdonalds",
+      "logoSrc": "logos/mcdonalds.svg",
+      "name": "맥도날드",
+      "query": "맥도날드",
+      "pattern": "맥도날드|mcdonald",
+      "mark": "M",
+      "color": "#A6291C",
+      "bg": "#FFF1CC",
+      "category": "food",
+      "description": "가까운 한 끼"
+    },
+    {
+      "id": "subway",
+      "logoSrc": "logos/subway.png",
+      "name": "써브웨이",
+      "query": "써브웨이",
+      "pattern": "써브웨이|서브웨이|subway",
+      "mark": "S",
+      "color": "#067548",
+      "bg": "#EEF6DA",
+      "category": "food",
+      "description": "내 취향대로 한 끼",
+      "food": true
+    },
+    {
+      "id": "cgv",
+      "logoSrc": "logos/cgv.jpg",
+      "name": "CGV",
+      "query": "CGV",
+      "pattern": "CGV|씨지브이",
+      "mark": "CGV",
+      "color": "#E52226",
+      "bg": "#FFF0F1",
+      "category": "cinema",
+      "description": "가까운 CGV 영화관"
+    },
+    {
+      "id": "lottecinema",
+      "logoSrc": "logos/lottecinema.jpg",
+      "name": "롯데시네마",
+      "query": "롯데시네마",
+      "pattern": "롯데 ?시네마|lotte ?cinema",
+      "mark": "롯데",
+      "color": "#DA291C",
+      "bg": "#FFF0EB",
+      "category": "cinema",
+      "description": "가까운 롯데시네마 영화관"
+    },
+    {
+      "id": "megabox",
+      "logoSrc": "logos/megabox.jpg",
+      "name": "메가박스",
+      "query": "메가박스",
+      "pattern": "메가 ?박스|megabox",
+      "mark": "M",
+      "color": "#352461",
+      "bg": "#F1EDFA",
+      "category": "cinema",
+      "description": "가까운 메가박스 영화관"
+    }
+  ]
+}
