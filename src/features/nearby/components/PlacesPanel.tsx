@@ -51,6 +51,13 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 	} | null>(null)
 	const suppressClick = useRef(false)
 	const open = props.sheet !== 'collapsed'
+	const nextRadius = !props.savedPlace
+		? props.radius === 1000
+			? 3000
+			: props.radius === 3000
+				? 5000
+				: null
+		: null
 	function closeSheet() {
 		props.onSheetChange('collapsed')
 		requestAnimationFrame(() =>
@@ -362,7 +369,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 							</div>
 						)}
 						{props.status === 'ready' && !props.places.length && (
-							<div className='empty-state' role='status'>
+							<div className='empty-state empty-search-state' role='status'>
 								<div className='empty-symbol'>
 									<Icon name='pin' />
 								</div>
@@ -371,10 +378,33 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 										? '검색을 완료한 브랜드에는 매장이 없어요'
 										: '주변에 등록된 매장이 없어요'}
 								</h3>
-								<p>검색 반경을 넓히거나 다른 지역에서 찾아보세요.</p>
-								<button className='retry-button' onClick={props.onRegion}>
-									다른 지역 찾기
-								</button>
+								<p>
+									{nextRadius
+										? '반경을 넓혀 같은 지역에서 다시 찾아보세요.'
+										: '다른 지역이나 검색어로 찾아보세요.'}
+								</p>
+								<div className='empty-search-actions'>
+									{nextRadius && (
+										<button
+											className='retry-button'
+											onClick={() => {
+												props.onRadius(nextRadius)
+												if (list.current) list.current.scrollTop = 0
+												panel.current
+													?.querySelector<HTMLSelectElement>('select')
+													?.focus({ preventScroll: true })
+											}}
+										>
+											{nextRadius / 1000}km로 넓혀 찾기
+										</button>
+									)}
+									<button
+										className={nextRadius ? 'text-button' : 'retry-button'}
+										onClick={props.onRegion}
+									>
+										다른 지역 찾기
+									</button>
+								</div>
 							</div>
 						)}
 						{props.places.map((place, i) => (
