@@ -24,6 +24,13 @@ import type {
 import { useFavorites } from './hooks/useFavorites'
 import { useSavedLocations } from './hooks/useSavedLocations'
 import { useSearchPreferences } from './hooks/useSearchPreferences'
+import { useSearchShortcuts } from './hooks/useSearchShortcuts'
+import {
+	matchesSearchShortcut,
+	resolveSearchShortcut,
+	shortcutSummary,
+	type SearchShortcut,
+} from './model/searchShortcuts'
 import { useBrandCatalog } from './hooks/useBrandCatalog'
 import { useNearbyPlaces } from './hooks/useNearbyPlaces'
 import BrandDialog from './components/BrandDialog'
@@ -32,6 +39,13 @@ import MapCanvas from './components/MapCanvas'
 import PlacesPanel, { type SheetState } from './components/PlacesPanel'
 import PlaceDetailsDialog from './components/PlaceDetailsDialog'
 import LocationDialog from './components/LocationDialog'
+import SearchShortcutsDialog from './components/SearchShortcutsDialog'
+
+const favoriteSections = [
+	{ id: 'searches', label: '브랜드·검색' },
+	{ id: 'places', label: '개별 매장' },
+	{ id: 'shortcuts', label: '검색 조합' },
+] as const
 
 export default function NearbyApp() {
 	const catalog = useBrandCatalog()
@@ -76,9 +90,9 @@ function NearbyContent({
 		[category, brand],
 	)
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
-	const [favoriteSection, setFavoriteSection] = useState<'searches' | 'places'>(
-		'searches',
-	)
+	const [favoriteSection, setFavoriteSection] = useState<
+		'searches' | 'places' | 'shortcuts'
+	>('searches')
 	const [selected, setSelected] = useState<string | null>(null)
 	const [details, setDetails] = useState<Place | null>(null)
 	const [desktop, setDesktop] = useState(false)
@@ -90,9 +104,11 @@ function NearbyContent({
 	const [desktopListExpanded, setDesktopListExpanded] = useState(false)
 	const app = useRef<HTMLElement>(null)
 	const [locating, setLocating] = useState(false)
+	const locationRequest = useRef(0)
 	const [modal, setModal] = useState<
-		'brands' | 'edit' | 'region' | 'info' | null
+		'brands' | 'edit' | 'region' | 'info' | 'shortcuts' | null
 	>(null)
+	const [creatingShortcut, setCreatingShortcut] = useState(false)
 	const [live, setLive] = useState(false)
 	const [toast, setToast] = useState('')
 	const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
@@ -105,6 +121,15 @@ function NearbyContent({
 		toastTimer.current = setTimeout(() => setToast(''), 2600)
 	}, [])
 	const savedLocations = useSavedLocations(notify)
+	const shortcuts = useSearchShortcuts(notify)
+	const summary = (item: SearchShortcut) =>
+		shortcutSummary(item, catalog.catalog, savedLocations.locations)
+	const currentShortcut: SearchShortcut = {
+		id: 'current',
+		name: `${origin.name} ${displayBrand.name}`.slice(0, 20),
+		preferences: preferences.state,
+		...(category ? { categoryName: category.name } : {}),
+	}
 	const {
 		favorites,
 		toggle,
@@ -145,9 +170,11 @@ function NearbyContent({
 		favorites.filter(isPlaceFavorite).map(item => item.id),
 	)
 	const visibleFavorites = favorites.filter(item =>
-		favoriteSection === 'places'
-			? isPlaceFavorite(item)
-			: !isPlaceFavorite(item),
+		favoriteSection === 'shortcuts'
+			? false
+			: favoriteSection === 'places'
+				? isPlaceFavorite(item)
+				: !isPlaceFavorite(item),
 	)
 	const selectedId = result.places.some(p => p.id === selected)
 		? selected
@@ -246,6 +273,42 @@ function NearbyContent({
 		setSheet('collapsed')
 		reset()
 	}
+	function openShortcuts(create = false) {
+		setCreatingShortcut(create)
+		setModal('shortcuts')
+	}
+	function chooseShortcut(item: SearchShortcut) {
+		const resolved = resolveSearchShortcut(
+			item,
+			catalog.catalog,
+			savedLocations.locations,
+		)
+		if ('error' in resolved) {
+			notify(
+				catalog.settled
+					? resolved.error
+					: '브랜드 목록을 불러오는 중이에요. 잠시 후 다시 눌러주세요.',
+			)
+			return
+		}
+		const same =
+			!focusedPlace &&
+			matchesSearchShortcut(resolved.preferences, preferences.state)
+		locationRequest.current += 1
+		setLocating(false)
+		preferences.apply(resolved.preferences)
+		setDetails(null)
+		setFocusedPlace(null)
+		clearSelection()
+		setMoved(false)
+		setModal(null)
+		setSheet('collapsed')
+		setFavoriteSection('shortcuts')
+		setDesktopListExpanded(false)
+		reset()
+		if (same) nearby.retry()
+		notify(`${item.name} 검색 조합으로 찾고 있어요`)
+	}
 	function chooseFavorite(favorite: Favorite) {
 		if (!isPlaceFavorite(favorite)) {
 			choose(favorite)
@@ -274,6 +337,8 @@ function NearbyContent({
 		gps = false,
 		savedLocationId?: string,
 	) {
+		locationRequest.current += 1
+		setLocating(false)
 		setDetails(null)
 		setFocusedPlace(null)
 		setOrigin({ center, name, gps, savedLocationId })
@@ -320,10 +385,11 @@ function NearbyContent({
 			return
 		}
 		setLocating(true)
+		const request = ++locationRequest.current
 		notify('현재 위치를 확인하고 있어요')
 		navigator.geolocation.getCurrentPosition(
 			position => {
-				if (!mounted.current) return
+				if (!mounted.current || request !== locationRequest.current) return
 				setLocating(false)
 				setModal(null)
 				updateOrigin(
@@ -333,7 +399,7 @@ function NearbyContent({
 				)
 			},
 			error => {
-				if (!mounted.current) return
+				if (!mounted.current || request !== locationRequest.current) return
 				setLocating(false)
 				setModal('region')
 				notify(
@@ -446,22 +512,25 @@ function NearbyContent({
 								))}
 						</nav>
 						<div className='favorites-heading'>
-							<h1>내가 자주 찾는 곳</h1>
+							<h1 className='favorites-title'>내가 자주 찾는 곳</h1>
 							<div
 								className='favorite-tabs'
 								role='tablist'
 								aria-label='즐겨찾기 종류'
 								onKeyDown={event => {
+									const index = favoriteSections.findIndex(
+										section => section.id === favoriteSection,
+									)
 									const next =
 										event.key === 'Home'
 											? 'searches'
 											: event.key === 'End'
-												? 'places'
+												? 'shortcuts'
 												: event.key === 'ArrowRight' ||
 													  event.key === 'ArrowLeft'
-													? favoriteSection === 'searches'
-														? 'places'
-														: 'searches'
+													? favoriteSections[
+															(index + (event.key === 'ArrowRight' ? 1 : 2)) % 3
+														].id
 													: null
 									if (!next) return
 									event.preventDefault()
@@ -471,12 +540,7 @@ function NearbyContent({
 										?.focus()
 								}}
 							>
-								{(
-									[
-										{ id: 'searches', label: '브랜드·검색' },
-										{ id: 'places', label: '개별 매장' },
-									] as const
-								).map(section => (
+								{favoriteSections.map(section => (
 									<button
 										key={section.id}
 										id={`favorite-tab-${section.id}`}
@@ -490,8 +554,15 @@ function NearbyContent({
 									</button>
 								))}
 							</div>
-							<button className='text-button' onClick={() => setModal('edit')}>
-								편집
+							<button
+								className='text-button'
+								onClick={() =>
+									favoriteSection === 'shortcuts'
+										? openShortcuts()
+										: setModal('edit')
+								}
+							>
+								{favoriteSection === 'shortcuts' ? '관리' : '편집'}
 							</button>
 						</div>
 						<div
@@ -533,6 +604,48 @@ function NearbyContent({
 									<span className='favorite-name'>{b.name}</span>
 								</button>
 							))}
+							{favoriteSection === 'shortcuts' && (
+								<>
+									{shortcuts.items.map(item => {
+										const resolved = resolveSearchShortcut(
+											item,
+											catalog.catalog,
+											savedLocations.locations,
+										)
+										return (
+											<button
+												key={item.id}
+												className='shortcut-tile'
+												aria-label={`${item.name} 검색 조합으로 검색`}
+												aria-pressed={
+													!focusedPlace &&
+													'preferences' in resolved &&
+													matchesSearchShortcut(
+														resolved.preferences,
+														preferences.state,
+													)
+												}
+												onClick={() => chooseShortcut(item)}
+											>
+												<strong>{item.name}</strong>
+												<span>{summary(item)}</span>
+											</button>
+										)
+									})}
+									<button
+										className='shortcut-tile shortcut-add'
+										disabled={!shortcuts.ready || !!focusedPlace}
+										onClick={() => openShortcuts(true)}
+										aria-label='현재 검색 조건으로 조합 저장'
+									>
+										<strong>
+											<Icon name='plus' className='small' />
+											조합 저장
+										</strong>
+										<span>현재 위치·검색·반경</span>
+									</button>
+								</>
+							)}
 							{favoriteSection === 'searches' && (
 								<button
 									className='favorite add'
@@ -566,6 +679,11 @@ function NearbyContent({
 							</button>
 						</div>
 					</section>
+					{!shortcuts.storageAvailable && (
+						<p className='result-status' role='status'>
+							검색 조합을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.
+						</p>
+					)}
 					{!preferences.storageAvailable && (
 						<p className='result-status' role='status'>
 							마지막 검색 설정을 기기에 저장하지 못했어요. 이번 방문에서만
@@ -771,6 +889,27 @@ function NearbyContent({
 					onClose={() => setModal(null)}
 				/>
 			)}
+			{modal === 'shortcuts' && (
+				<SearchShortcutsDialog
+					items={shortcuts.items}
+					current={currentShortcut}
+					create={creatingShortcut}
+					canSaveCurrent={!focusedPlace && shortcuts.ready}
+					storageAvailable={shortcuts.storageAvailable}
+					summary={summary}
+					onChoose={chooseShortcut}
+					onSave={item => {
+						const error = shortcuts.save(item)
+						if (!error) {
+							setFavoriteSection('shortcuts')
+							setModal(null)
+						}
+						return error
+					}}
+					onRemove={shortcuts.remove}
+					onClose={() => setModal(null)}
+				/>
+			)}
 			{modal === 'info' && (
 				<Modal
 					title='바로여기 사용하기'
@@ -820,8 +959,9 @@ function NearbyContent({
 											: '공개 지도에 등록된 매장만 표시돼요. 정보가 누락되거나 실제와 다를 수 있어요.'}
 								</p>
 								<p>
-									즐겨찾기만 이 브라우저에 저장해요. 검색 위치는 지도·검색
-									제공업체에 전달되며 기기에 따로 저장하지 않아요.
+									즐겨찾기·저장한 위치·검색 조합·마지막 검색 조건은 이
+									브라우저에 저장해요. 검색에 필요한 검색어와 좌표는 지도·검색
+									제공업체에 전달돼요.
 								</p>
 								<a
 									href='https://www.openstreetmap.org/copyright'

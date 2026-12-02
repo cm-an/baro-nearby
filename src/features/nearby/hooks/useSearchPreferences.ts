@@ -125,6 +125,11 @@ export function useSearchPreferences(catalog: {
 		state,
 		ready,
 		storageAvailable,
+		apply: (value: SearchPreferences) => {
+			latest.current = value
+			dirty.current = true
+			setState(value)
+		},
 		setBrand: (value: SetStateAction<SearchPreferences['brand']>) =>
 			update('brand', value),
 		setCategoryId: (value: SetStateAction<SearchPreferences['categoryId']>) =>
