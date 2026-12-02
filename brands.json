@@ -189,7 +189,7 @@
     },
     {
       "id": "sk",
-      "logoSrc": "logos/sk.svg",
+      "logoSrc": "logos/sk-group.png",
       "name": "SK 주유소",
       "query": "SK주유소",
       "pattern": "^SK|에스케이",
@@ -1106,7 +1106,8 @@
       "category": "fuel",
       "description": "가까운 주유소 찾기",
       "fuel": true,
-      "categoryPattern": "주유소|충전소"
+      "categoryPattern": "주유소|충전소",
+      "logoSrc": "logos/hd-hyundai-group.png"
     },
     {
       "id": "speedmate",

@@ -61,7 +61,7 @@ GitHub에서 **brand-catalog 브랜치**의 `brands.json`을 편집하고 해당
 | 반려동물 | 2 |
 | 전자제품 | 4 |
 
-새 브랜드 중 63개에는 아래 공식 웹·앱의 원본 이미지를 사용했다. 검수에서 브랜드와 다른 메뉴 사진·다른 서비스 로고·흰 배경에서 보이지 않는 로고는 제외했다. 원본을 확보하지 못한 브랜드는 `mark`의 글자 표시를 사용하며 검색·저장은 동일하게 동작한다.
+새 브랜드 중 64개에는 아래 공식 웹·앱의 원본 이미지를 사용했다. 검수에서 브랜드와 다른 메뉴 사진·다른 서비스 로고·흰 배경에서 보이지 않는 로고는 제외했다. 원본을 확보하지 못한 브랜드는 `mark`의 글자 표시를 사용하며 검색·저장은 동일하게 동작한다.
 
 | 추가 브랜드 | 확인 자료 | 이미지 원본 |
 | --- | --- | --- |
@@ -127,7 +127,7 @@ GitHub에서 **brand-catalog 브랜치**의 `brands.json`을 편집하고 해당
 | 토요코인 | [확인 자료](https://apps.apple.com/kr/app/%ED%86%A0%EC%9A%94%EC%BD%94%EC%9D%B8-%EA%B3%B5%EC%8B%9D-%EC%95%B1/id1439388270?uo=4) | [공식 앱 아이콘](https://apps.apple.com/kr/app/%ED%86%A0%EC%9A%94%EC%BD%94%EC%9D%B8-%EA%B3%B5%EC%8B%9D-%EC%95%B1/id1439388270?uo=4) |
 | 신라스테이 | [확인 자료](https://www.shillastay.com/) | 글자 표시 |
 | 롯데시티호텔 | [확인 자료](https://www.lotte.co.kr/upload/brochure/2025_lotte_brochure_ko.pdf) | 글자 표시 |
-| HD현대오일뱅크 | [확인 자료](https://www.oilbank.co.kr/) | 글자 표시 |
+| HD현대오일뱅크 | [확인 자료](https://www.oilbank.co.kr/) | [공식 HD현대 그룹 아이콘](https://www.hd.com/common/images/bookmark_logo.png) |
 | 스피드메이트 | [확인 자료](https://www.speedmate.com/) | [공식 사이트 원본](https://www.speedmate.com/assets/global/favicon/favicon_152.png?v=20250502) |
 | 현대 블루핸즈 | [확인 자료](https://www.hyundai.com/kr/ko/service-membership/service-network/service-network-information/bluehands) | 글자 표시 |
 | 기아 오토큐 | [확인 자료](https://members.kia.com/kr/view/qnet/asn_prct/qnet_asn_prct_index.do) | 글자 표시 |
@@ -141,3 +141,9 @@ GitHub에서 **brand-catalog 브랜치**의 `brands.json`을 편집하고 해당
 | 전자랜드 | [확인 자료](https://www.etlandmall.co.kr/) | [공식 사이트 원본](https://www.etlandmall.co.kr/nas/cdn/design/renewal2023/images/2024/logo.png) |
 
 로고 원본의 권리는 각 브랜드에 있다. 매장 운영 여부·영업시간·전체 지점 수는 카카오 검색 결과에 따르며, 이 목록은 실시간 영업 상태를 보증하지 않는다.
+
+## 2026-12-02 주유소 로고 보완
+
+- SK 주유소: 기존 연두색 단색 SK에너지 이미지를 빨강·주황의 공식 SK 그룹 로고로 교체했다. [공식 CI](https://www.sk.com/ko/about/ci.jsp), [원본 270×270 PNG](https://www.sk.com/lib/images/common/logo_270x270.png). 파일은 `logos/sk-group.png`다.
+- HD현대오일뱅크: 글자 표시 대신 공식 HD현대 그룹 포워드 마크를 사용한다. [공식 그룹 홈페이지](https://www.hd.com/kr/main), [원본 300×300 PNG](https://www.hd.com/common/images/bookmark_logo.png). 파일은 `logos/hd-hyundai-group.png`다. HD현대오일뱅크 전용 CI가 아닌 그룹 심벌이다.
+- 두 이미지 모두 공식 배포 원본을 변형 없이 사용한다. 새로운 파일명을 지정해 이전 이미지 캐시와 구분한다. 브랜드 ID·검색어·검색 조건·카테고리·순서는 유지한다. 현재 총 92개 중 82개가 이미지를 사용하고 10개는 글자 표시를 사용한다.
