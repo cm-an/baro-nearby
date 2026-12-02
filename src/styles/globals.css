@@ -3188,3 +3188,438 @@ input::placeholder {
 		scroll-behavior: auto !important;
 	}
 }
+
+/* Travel keeps the map as the main canvas; controls share the nearby palette. */
+.travel-mode-button {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	width: 48px;
+	min-height: 56px;
+	gap: 2px;
+	border: 1px solid var(--line);
+	border-radius: 12px;
+	background: white;
+	color: var(--ink);
+	box-shadow: 0 3px 10px #112d3c0c;
+	font-size: 12px;
+	font-weight: 700;
+}
+.travel-mode-button[aria-pressed='true'] {
+	background: var(--accent);
+	color: white;
+	border-color: var(--accent);
+}
+.travel-mode {
+	height: 100dvh;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: 320px minmax(0, 1fr);
+	grid-template-rows: auto minmax(0, 1fr);
+	background: white;
+	overflow: hidden;
+}
+.travel-header {
+	grid-column: 1;
+	grid-row: 1;
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	padding: 25px 22px 18px;
+	background: white;
+	z-index: 500;
+}
+.travel-brand {
+	font-size: 12px;
+	font-weight: 700;
+	color: var(--accent);
+}
+.travel-header h1 {
+	font-size: 22px;
+	letter-spacing: -0.8px;
+	font-weight: 750;
+	margin-top: 3px;
+}
+.travel-exit {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	font-size: 13px;
+	min-height: 44px;
+	flex: none;
+}
+.travel-exit .icon {
+	transform: rotate(180deg);
+	width: 16px;
+}
+.travel-map-panel {
+	position: relative;
+	min-width: 0;
+	min-height: 0;
+	grid-column: 2;
+	grid-row: 1 / 3;
+	isolation: isolate;
+	background: #eaf0ee;
+}
+#travel-map {
+	width: 100%;
+	height: 100%;
+	overflow: clip !important;
+}
+.travel-card {
+	grid-column: 1;
+	grid-row: 2;
+	padding: 0 22px 24px;
+	overflow-y: auto;
+	min-height: 0;
+	overscroll-behavior: contain;
+}
+.travel-breadcrumb {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	align-items: center;
+	font-size: 12px;
+	color: var(--muted);
+	padding-bottom: 12px;
+	border-bottom: 1px solid var(--line);
+}
+.travel-breadcrumb span {
+	display: inline-flex;
+	align-items: center;
+}
+.travel-breadcrumb button {
+	min-height: 44px;
+	text-align: left;
+}
+.travel-breadcrumb > button {
+	color: var(--ink);
+	font-weight: 700;
+}
+.travel-breadcrumb .icon {
+	width: 12px;
+}
+.travel-progress {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	margin-top: 18px;
+}
+.travel-progress h2 {
+	font-size: 23px;
+	font-weight: 750;
+	letter-spacing: -0.8px;
+	overflow-wrap: anywhere;
+}
+.travel-progress p {
+	font-size: 13px;
+	color: var(--muted);
+	margin-top: 4px;
+}
+.travel-progress .text-button {
+	min-height: 44px;
+	flex: none;
+	font-size: 12px;
+}
+.travel-instruction {
+	font-size: 14px;
+	color: var(--muted);
+	margin: 16px 0;
+}
+.travel-region-picker {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	margin-top: 16px;
+}
+.travel-region-picker label {
+	font-size: 13px;
+	flex: none;
+	color: var(--muted);
+}
+.travel-region-picker select {
+	width: 100%;
+	min-width: 0;
+	min-height: 44px;
+	border: 1px solid var(--line);
+	border-radius: 9px;
+	background: white;
+	font-size: 16px;
+	padding: 8px;
+	color: var(--ink);
+}
+.travel-visited {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	position: relative;
+	min-height: 52px;
+	margin-top: 16px;
+	padding: 10px 14px;
+	background: var(--accent-soft);
+	border-radius: 12px;
+	font-size: 14px;
+	font-weight: 700;
+	cursor: pointer;
+}
+.travel-visited input {
+	position: absolute;
+	width: 100%;
+	height: 100%;
+	inset: 0;
+	opacity: 0;
+	cursor: pointer;
+}
+.travel-visited:has(input:focus-visible) {
+	outline: 3px solid #285ec8;
+	outline-offset: 3px;
+}
+.travel-check {
+	display: grid;
+	place-items: center;
+	width: 26px;
+	height: 26px;
+	border: 1px solid #cbd4d9;
+	border-radius: 8px;
+	background: white;
+	color: transparent;
+}
+.travel-visited input:checked + .travel-check {
+	border-color: var(--accent);
+	background: var(--accent);
+	color: white;
+}
+.travel-visited:has(input:disabled) {
+	opacity: 0.6;
+	cursor: default;
+}
+.travel-legend {
+	display: flex;
+	gap: 12px;
+	flex-wrap: wrap;
+	font-size: 11px;
+	color: var(--muted);
+	margin-top: 22px;
+}
+.travel-legend > span {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+.travel-legend i {
+	width: 11px;
+	height: 11px;
+	border: 1px solid #94a2a8;
+	border-radius: 3px;
+	background: white;
+}
+.travel-legend i[data-state='partial'] {
+	background: #f7ad8f;
+	border-color: #f7ad8f;
+}
+.travel-legend i[data-state='all'] {
+	background: var(--accent);
+	border-color: var(--accent);
+}
+.travel-source {
+	font-size: 11px;
+	color: var(--muted);
+	margin-top: 18px;
+	line-height: 1.7;
+}
+.travel-source a {
+	text-underline-offset: 3px;
+}
+.travel-map-controls {
+	position: absolute;
+	top: 28px;
+	right: 22px;
+	z-index: 450;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 8px;
+}
+.travel-region-label {
+	min-height: 44px;
+	min-width: 44px;
+	position: relative;
+	padding: 3px 7px;
+	border-radius: 6px;
+	font: inherit;
+	font-size: 11px;
+	font-weight: 750;
+	white-space: nowrap;
+	color: #182d3d;
+	text-shadow:
+		0 1px white,
+		1px 0 white,
+		0 -1px white,
+		-1px 0 white;
+	background: transparent;
+}
+.travel-label-anchor .travel-region-label {
+	transform: translate(-50%, -50%);
+}
+.travel-map-error {
+	position: absolute;
+	inset: 25% 10% auto;
+	background: white;
+	padding: 20px;
+	border-radius: 12px;
+	z-index: 460;
+}
+.travel-data-status,
+.travel-warning {
+	font-size: 12px;
+	line-height: 1.6;
+	color: #9a4c2e;
+	margin-top: 12px;
+}
+.travel-data-status .text-button {
+	display: block;
+	min-height: 44px;
+}
+.travel-loading {
+	height: 100dvh;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 20px;
+	padding: 24px;
+	text-align: center;
+}
+.travel-loading h1 {
+	font-size: 24px;
+	font-weight: 750;
+}
+.travel-loading .text-button {
+	min-height: 44px;
+}
+@media (max-width: 700px) {
+	.travel-mode {
+		display: block;
+		position: relative;
+	}
+	.travel-header {
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
+		padding: calc(10px + env(safe-area-inset-top)) 18px 10px;
+		box-shadow: 0 1px 0 #182d3d09;
+	}
+	.travel-header > div {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+	}
+	.travel-header h1 {
+		font-size: 18px;
+		margin-top: 0;
+	}
+	.travel-map-panel {
+		height: 100%;
+	}
+	.travel-card {
+		position: absolute;
+		bottom: calc(14px + env(safe-area-inset-bottom));
+		left: 12px;
+		right: 12px;
+		z-index: 450;
+		background: white;
+		padding: 8px 16px 12px;
+		border-radius: 18px;
+		box-shadow: 0 7px 35px #182d3d24;
+		max-height: 46dvh;
+	}
+	.travel-breadcrumb {
+		padding-bottom: 0;
+		border: 0;
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		white-space: nowrap;
+	}
+	.travel-breadcrumb button {
+		min-height: 44px;
+	}
+	.travel-progress {
+		margin-top: 0;
+	}
+	.travel-progress h2 {
+		font-size: 21px;
+	}
+	.travel-progress p {
+		margin-top: 2px;
+		font-size: 12px;
+	}
+	.travel-instruction {
+		margin: 8px 0;
+		font-size: 12px;
+	}
+	.travel-region-picker {
+		margin-top: 8px;
+	}
+	.travel-region-picker label {
+		font-size: 12px;
+	}
+	.travel-region-picker select {
+		min-height: 44px;
+	}
+	.travel-visited {
+		margin-top: 8px;
+		min-height: 48px;
+	}
+	.travel-legend {
+		margin-top: 10px;
+		gap: 10px;
+	}
+	.travel-source {
+		margin-top: 7px;
+		font-size: 10px;
+	}
+	.travel-source br {
+		display: none;
+	}
+	.travel-source a {
+		margin-left: 6px;
+	}
+	.travel-map-controls {
+		top: calc(78px + env(safe-area-inset-top));
+		right: 12px;
+		gap: 6px;
+	}
+	.travel-region-label {
+		font-size: 10px;
+		min-height: 44px;
+		padding: 2px 4px;
+	}
+	.travel-data-status,
+	.travel-warning {
+		margin-top: 6px;
+	}
+}
+.travel-region-label span {
+	position: relative;
+	z-index: 1;
+	background: #ffffffc9;
+	border-radius: 5px;
+	padding: 3px 5px;
+}
+.travel-region-label::after {
+	content: '';
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	height: 1px;
+	width: var(--label-line, 0px);
+	background: #697c8499;
+	transform: rotate(var(--label-angle, 0rad));
+	transform-origin: left;
+	pointer-events: none;
+	z-index: 0;
+}

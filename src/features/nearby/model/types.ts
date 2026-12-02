@@ -58,6 +58,11 @@ export type OsmElement = {
 	tags?: Record<string, string>
 }
 export type MapController = {
+	fitBounds: (bounds: import('./travel').Bounds) => void
+	showRegions: (
+		regions: import('./travel').RegionDrawing[],
+		select: (id: string) => void,
+	) => void
 	provider: 'osm' | 'kakao'
 	getCenter: () => Coordinate
 	setCenter: (point: Coordinate) => void

@@ -1,4 +1,5 @@
 import type { Marker } from 'leaflet'
+import type { RegionDrawing } from '../model/travel'
 import { readLocationPoint } from '../model/locations'
 import {
 	buildOverpassQuery,
@@ -55,6 +56,16 @@ export async function createMap(
 		pin: ReturnType<typeof createSavedLocationPin>
 	}[] = []
 	let activePoint: Coordinate | null = null
+	const travelLayers = L.layerGroup().addTo(map)
+	let regionLabels: HTMLElement[] = []
+	let regionFrame = 0
+	const arrangeLabels = () => {
+		cancelAnimationFrame(regionFrame)
+		regionFrame = requestAnimationFrame(() =>
+			arrangeRegionLabels(regionLabels, container),
+		)
+	}
+	map.on('moveend', arrangeLabels)
 	const icon = (brand: Brand) =>
 		L.divIcon({
 			className: 'store-pin-wrapper',
@@ -83,6 +94,58 @@ export async function createMap(
 	observer.observe(container)
 	return {
 		provider: 'osm',
+		fitBounds(bounds) {
+			const [top, right, bottom, left] = travelPadding(container)
+			map.fitBounds(
+				[
+					[bounds[1], bounds[0]],
+					[bounds[3], bounds[2]],
+				],
+				{
+					paddingTopLeft: [left, top],
+					paddingBottomRight: [right, bottom],
+					animate: false,
+				},
+			)
+		},
+		showRegions(regions, select) {
+			travelLayers.clearLayers()
+			regionLabels = []
+			for (const item of regions) {
+				const style = regionStyle(item)
+				const coords =
+					item.geometry.type === 'Polygon'
+						? [item.geometry.coordinates]
+						: item.geometry.coordinates
+				const polygon = L.polygon(
+					coords.map(part =>
+						part.map(ring => ring.map(p => [p[1], p[0]] as [number, number])),
+					),
+					{ ...style, bubblingMouseEvents: false },
+				).addTo(travelLayers)
+				polygon.on('click', () => select(item.region.id))
+				const tooltip = document.createElement('span')
+				tooltip.textContent = item.region.name
+				polygon.bindTooltip(tooltip, { sticky: true })
+				if (item.region.level === 'province') {
+					const label = regionLabel(item.region.name, () =>
+						select(item.region.id),
+					)
+					regionLabels.push(label)
+					L.DomEvent.disableClickPropagation(label)
+					L.marker([...regionLabelPoint(item)], {
+						icon: L.divIcon({
+							className: 'travel-label-anchor',
+							html: label,
+							iconSize: [0, 0],
+						}),
+						keyboard: false,
+						bubblingMouseEvents: false,
+					}).addTo(travelLayers)
+				}
+			}
+			arrangeLabels()
+		},
 		getCenter: () => ({ lat: map.getCenter().lat, lng: map.getCenter().lng }),
 		setCenter: p => {
 			map.setView([p.lat, p.lng], 15, { animate: false })
@@ -214,6 +277,7 @@ export async function createMap(
 			return normalizePlaces(data.elements || [], point)
 		},
 		destroy() {
+			cancelAnimationFrame(regionFrame)
 			observer.disconnect()
 			map.remove()
 		},
@@ -231,6 +295,153 @@ function selectionOffset(container: HTMLElement) {
 		Math.max(height * 0.62, cardHeight + 64),
 	)
 	return Math.max(0, markerY - height / 2)
+}
+
+function travelPadding(
+	container: HTMLElement,
+): [number, number, number, number] {
+	return window.matchMedia('(max-width: 700px)').matches
+		? [90, 58, Math.min(250, container.clientHeight * 0.35), 18]
+		: [45, 76, 45, 45]
+}
+function regionStyle(item: RegionDrawing) {
+	return {
+		color: item.selected ? '#182d3d' : '#697c84',
+		weight: item.selected ? 3 : 1,
+		opacity: 0.9,
+		fillColor:
+			item.state === 'all'
+				? '#ef512e'
+				: item.state === 'partial'
+					? '#f7ad8f'
+					: '#ffffff',
+		fillOpacity:
+			item.state === 'all' ? 0.72 : item.state === 'partial' ? 0.65 : 0.45,
+	}
+}
+function arrangeRegionLabels(labels: HTMLElement[], container: HTMLElement) {
+	const frame = container.getBoundingClientRect()
+	if (!frame.width || !frame.height) return
+	const mobile = window.matchMedia('(max-width: 700px)').matches
+	const card = container
+		.closest('.travel-mode')
+		?.querySelector('.travel-card')
+		?.getBoundingClientRect()
+	const occupied: {
+		left: number
+		right: number
+		top: number
+		bottom: number
+	}[] = []
+	const controls = container.parentElement
+		?.querySelector('.travel-map-controls')
+		?.getBoundingClientRect()
+	if (controls) occupied.push(controls)
+	const options: [number, number][] = []
+	for (let x = -144; x <= 144; x += 24)
+		for (let y = -144; y <= 144; y += 24) options.push([x, y])
+	options.sort((a, b) => a[0] * a[0] + a[1] * a[1] - b[0] * b[0] - b[1] * b[1])
+	for (const label of labels) {
+		if (label.parentElement) label.parentElement.style.pointerEvents = 'none'
+		label.style.pointerEvents = 'auto'
+		label.style.translate = '0px 0px'
+		label.style.visibility = 'visible'
+		const rect = label.getBoundingClientRect()
+		if (
+			rect.right < frame.left ||
+			rect.left > frame.right ||
+			rect.bottom < frame.top ||
+			rect.top > frame.bottom
+		)
+			continue
+		const offset = options.find(([x, y]) => {
+			const r = {
+				left: rect.left + x,
+				right: rect.right + x,
+				top: rect.top + y,
+				bottom: rect.bottom + y,
+			}
+			return (
+				r.left >= frame.left + 6 &&
+				r.right <= frame.right - 6 &&
+				r.top >= frame.top + (mobile ? 74 : 8) &&
+				r.bottom <= (mobile && card ? card.top - 8 : frame.bottom - 8) &&
+				!occupied.some(
+					b =>
+						r.left < b.right + 2 &&
+						r.right > b.left - 2 &&
+						r.top < b.bottom + 2 &&
+						r.bottom > b.top - 2,
+				)
+			)
+		})
+		if (!offset) {
+			label.style.visibility = 'hidden'
+			continue
+		}
+		const [x, y] = offset
+		label.style.translate = `${x}px ${y}px`
+		label.style.setProperty('--label-line', `${Math.hypot(x, y)}px`)
+		label.style.setProperty('--label-angle', `${Math.atan2(-y, -x)}rad`)
+		occupied.push({
+			left: rect.left + x,
+			right: rect.right + x,
+			top: rect.top + y,
+			bottom: rect.bottom + y,
+		})
+	}
+}
+
+function regionLabelPoint(item: RegionDrawing): [number, number] {
+	const parts =
+		item.geometry.type === 'Polygon'
+			? [item.geometry.coordinates]
+			: item.geometry.coordinates
+	let largest = parts[0][0],
+		area = 0
+	for (const [ring] of parts) {
+		const size = Math.abs(
+			ring.reduce((sum, p, i) => {
+				const next = ring[(i + 1) % ring.length]
+				return sum + p[0] * next[1] - next[0] * p[1]
+			}, 0),
+		)
+		if (size > area) {
+			area = size
+			largest = ring
+		}
+	}
+	const xs = largest.map(p => p[0]),
+		ys = largest.map(p => p[1])
+	return [
+		(Math.min(...ys) + Math.max(...ys)) / 2,
+		(Math.min(...xs) + Math.max(...xs)) / 2,
+	]
+}
+
+function regionLabel(name: string, select: () => void) {
+	const label = document.createElement('button')
+	label.type = 'button'
+	label.className = 'travel-region-label'
+	label.textContent = name
+		.replace('충청북도', '충북')
+		.replace('충청남도', '충남')
+		.replace('경상북도', '경북')
+		.replace('경상남도', '경남')
+		.replace('전라남도', '전남')
+		.replace('특별자치도', '')
+		.replace('특별자치시', '')
+		.replace('특별시', '')
+		.replace('광역시', '')
+	label.setAttribute('aria-label', `${name} 지역 선택`)
+	const text = document.createElement('span')
+	text.textContent = label.textContent
+	label.replaceChildren(text)
+	label.addEventListener('click', event => {
+		event.stopPropagation()
+		select()
+	})
+	return label
 }
 
 function createSavedLocationPin(
@@ -356,6 +567,27 @@ async function createKakaoMap(
 	}
 	let summaryOverlay: KakaoOverlay | undefined
 	let activePoint: Coordinate | null = null
+	let travelOverlays: { polygon: KakaoPolygon; click: () => void }[] = []
+	let travelLabels: KakaoOverlay[] = []
+	let regionLabels: HTMLElement[] = []
+	let regionFrame = 0
+	const arrangeLabels = () => {
+		cancelAnimationFrame(regionFrame)
+		regionFrame = requestAnimationFrame(() =>
+			arrangeRegionLabels(regionLabels, container),
+		)
+	}
+	maps.event.addListener(map, 'idle', arrangeLabels)
+	const clearRegions = () => {
+		travelOverlays.forEach(({ polygon, click }) => {
+			maps.event.removeListener(polygon, 'click', click)
+			polygon.setMap(null)
+		})
+		travelLabels.forEach(label => label.setMap(null))
+		travelOverlays = []
+		travelLabels = []
+		regionLabels = []
+	}
 	const fitSelection = (point: Coordinate, animate = true) => {
 		const projection = map.getProjection()
 		const pixel = projection.containerPointFromCoords(
@@ -397,6 +629,67 @@ async function createKakaoMap(
 	}[] = []
 	return {
 		provider: 'kakao',
+		fitBounds(b) {
+			const [top, right, bottom, left] = travelPadding(container)
+			map.setBounds(
+				new maps.LatLngBounds(
+					new maps.LatLng(b[1], b[0]),
+					new maps.LatLng(b[3], b[2]),
+				),
+				top,
+				right,
+				bottom,
+				left,
+			)
+			rememberCenter()
+		},
+		showRegions(regions, select) {
+			clearRegions()
+			for (const item of regions) {
+				const style = regionStyle(item)
+				const polygons =
+					item.geometry.type === 'Polygon'
+						? [item.geometry.coordinates]
+						: item.geometry.coordinates
+				// Disjoint outer rings and holes share one even-odd polygon per region.
+				const polygon = new maps.Polygon({
+					map,
+					path: polygons
+						.flat()
+						.map(ring => ring.map(p => new maps.LatLng(p[1], p[0]))),
+					strokeWeight: style.weight,
+					strokeColor: style.color,
+					strokeOpacity: style.opacity,
+					fillColor: style.fillColor,
+					fillOpacity: style.fillOpacity,
+				})
+				const click = () => {
+					maps.event.preventMap()
+					select(item.region.id)
+				}
+				maps.event.addListener(polygon, 'click', click)
+				travelOverlays.push({ polygon, click })
+				if (item.region.level === 'province') {
+					const label = regionLabel(item.region.name, () => {
+						maps.event.preventMap()
+						select(item.region.id)
+					})
+					regionLabels.push(label)
+					travelLabels.push(
+						new maps.CustomOverlay({
+							map,
+							position: new maps.LatLng(...regionLabelPoint(item)),
+							content: label,
+							xAnchor: 0.5,
+							yAnchor: 0.5,
+							zIndex: 20,
+							clickable: true,
+						}),
+					)
+				}
+			}
+			arrangeLabels()
+		},
 		async findLocations(query, requestSignal) {
 			const text = query.trim()
 			if (!text || text.length > 100) return []
@@ -608,6 +901,9 @@ async function createKakaoMap(
 			})
 		},
 		destroy() {
+			cancelAnimationFrame(regionFrame)
+			maps.event.removeListener(map, 'idle', arrangeLabels)
+			clearRegions()
 			observer.disconnect()
 			markers.forEach(m => m.overlay.setMap(null))
 			origin?.setMap(null)

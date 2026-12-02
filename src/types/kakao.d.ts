@@ -6,6 +6,13 @@ type KakaoMap = {
 	panTo(point: KakaoPoint): void
 	getLevel(): number
 	setLevel(level: number): void
+	setBounds(
+		bounds: object,
+		top?: number,
+		right?: number,
+		bottom?: number,
+		left?: number,
+	): void
 	relayout(): void
 	getProjection(): {
 		containerPointFromCoords(point: KakaoPoint): KakaoPixelPoint
@@ -15,6 +22,10 @@ type KakaoMap = {
 type KakaoOverlay = {
 	setMap(map: KakaoMap | null): void
 	setZIndex(index: number): void
+}
+type KakaoPolygon = {
+	setMap(map: KakaoMap | null): void
+	setOptions(options: Record<string, unknown>): void
 }
 type KakaoPlace = {
 	id: string
@@ -38,6 +49,16 @@ type KakaoMaps = {
 	load(callback: () => void): void
 	LatLng: new (lat: number, lng: number) => KakaoPoint
 	Point: new (x: number, y: number) => KakaoPixelPoint
+	LatLngBounds: new (sw: KakaoPoint, ne: KakaoPoint) => object
+	Polygon: new (options: {
+		path: KakaoPoint[] | KakaoPoint[][]
+		map: KakaoMap
+		strokeWeight: number
+		strokeColor: string
+		strokeOpacity: number
+		fillColor: string
+		fillOpacity: number
+	}) => KakaoPolygon
 	Map: new (
 		container: HTMLElement,
 		options: { center: KakaoPoint; level: number },
@@ -52,8 +73,17 @@ type KakaoMaps = {
 		clickable?: boolean
 	}) => KakaoOverlay
 	event: {
-		addListener(map: KakaoMap, event: string, callback: () => void): void
-		removeListener(map: KakaoMap, event: string, callback: () => void): void
+		addListener(
+			map: KakaoMap | KakaoPolygon,
+			event: string,
+			callback: () => void,
+		): void
+		removeListener(
+			map: KakaoMap | KakaoPolygon,
+			event: string,
+			callback: () => void,
+		): void
+		preventMap(): void
 	}
 	services: {
 		Geocoder: new () => {

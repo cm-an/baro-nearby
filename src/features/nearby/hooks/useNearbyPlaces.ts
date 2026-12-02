@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
 	brandSearchKey,
 	mergeBrandPlaces,
@@ -26,6 +26,7 @@ export function useNearbyPlaces(
 	enabled = true,
 ) {
 	const [attempt, setAttempt] = useState(0)
+	const completed = useRef('')
 	const locationKey = `${map?.provider}:${center.lat.toFixed(4)}:${center.lng.toFixed(4)}:${radius}`
 	const key = `${locationKey}:${JSON.stringify(brands.map(brandSearchKey))}`
 	const [stored, setStored] = useState<SearchResult & { key: string }>({
@@ -48,6 +49,7 @@ export function useNearbyPlaces(
 
 	useEffect(() => {
 		if (!enabled || preview || !map) return
+		if (completed.current === `${key}:${attempt}`) return
 		const controller = new AbortController()
 		// Community Overpass can stop responding; bound this prototype request so the user can retry.
 		const timeout = setTimeout(() => controller.abort('timeout'), 23000)
@@ -74,6 +76,7 @@ export function useNearbyPlaces(
 					controller.signal,
 				)
 				if (controller.signal.aborted) return
+				completed.current = `${key}:${attempt}`
 				setStored({ key, status: 'ready', ...combined })
 			} catch (error) {
 				if (controller.signal.aborted && controller.signal.reason !== 'timeout')

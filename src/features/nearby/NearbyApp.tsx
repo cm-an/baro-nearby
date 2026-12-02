@@ -44,6 +44,7 @@ import LocationDialog from './components/LocationDialog'
 import SearchShortcutsDialog from './components/SearchShortcutsDialog'
 import BrandGroupsDialog from './components/BrandGroupsDialog'
 import SavedPlacesDialog from './components/SavedPlacesDialog'
+import TravelMode from './components/TravelMode'
 
 const favoriteSections = [
 	{ id: 'searches', label: '브랜드·검색' },
@@ -110,6 +111,7 @@ function NearbyContent({
 		[group, category, brand],
 	)
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
+	const [travel, setTravel] = useState(false)
 	const [favoriteSection, setFavoriteSection] = useState<
 		'searches' | 'places' | 'shortcuts' | 'groups'
 	>(group ? 'groups' : 'searches')
@@ -184,7 +186,7 @@ function NearbyContent({
 		origin.center,
 		radius,
 		preview,
-		!focusedPlace,
+		!focusedPlace && !travel,
 	)
 	const fixedPlaces = useMemo(
 		() =>
@@ -487,6 +489,7 @@ function NearbyContent({
 			<main
 				ref={app}
 				className='app'
+				style={travel ? { display: 'none' } : undefined}
 				data-sheet={sheet}
 				data-desktop-list={desktopListExpanded ? 'expanded' : 'default'}
 			>
@@ -910,6 +913,21 @@ function NearbyContent({
 					</button>
 					<div className='map-controls'>
 						<button
+							className='travel-mode-button travel-toggle'
+							onClick={() => {
+								locationRequest.current += 1
+								setLocating(false)
+								clearSelection()
+								setDetails(null)
+								setModal(null)
+								setSheet('collapsed')
+								setTravel(true)
+							}}
+						>
+							<Icon name='route' />
+							여행
+						</button>
+						<button
 							className='map-control'
 							aria-label='내 위치에서 검색'
 							disabled={locating}
@@ -940,7 +958,19 @@ function NearbyContent({
 					</div>
 				</section>
 			</main>
-			{details && (
+			{travel && (
+				<TravelMode
+					onClose={() => {
+						setTravel(false)
+						requestAnimationFrame(() =>
+							app.current
+								?.querySelector<HTMLButtonElement>('.travel-toggle')
+								?.focus({ preventScroll: true }),
+						)
+					}}
+				/>
+			)}
+			{details && !travel && (
 				<PlaceDetailsDialog
 					place={details}
 					brand={details.brand || brand}
