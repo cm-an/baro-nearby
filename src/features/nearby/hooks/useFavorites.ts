@@ -8,6 +8,7 @@ import {
 	serializeFavoritesList,
 	hasUnresolvedLegacyBrands,
 	refreshFavorites,
+	updatePlaceFavoriteNotes,
 } from '../model/favorites'
 import type { Brand, Favorite, Place } from '../model/types'
 import { mergeBrands } from '../model/brandCatalog'
@@ -110,6 +111,18 @@ export function useFavorites(
 		storageAvailable,
 		migrationPending,
 		toggle,
+		savePlaceNotes(id: string, note: string, tags: string[]): string | null {
+			if (!ready.current) return '즐겨찾기를 불러온 후 다시 시도해주세요.'
+			try {
+				const next = updatePlaceFavoriteNotes(current.current, id, note, tags)
+				if (save(next)) notify('메모와 태그를 저장했어요')
+				return null
+			} catch (error) {
+				return error instanceof Error
+					? error.message
+					: '메모와 태그를 확인해주세요.'
+			}
+		},
 		togglePlace(place: Place, brand: Brand) {
 			const favorite = createPlaceFavorite(place, brand, brands)
 			if (favorite) toggle(favorite)

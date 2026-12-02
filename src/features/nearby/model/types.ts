@@ -45,6 +45,8 @@ export type PlaceFavorite = {
 	name: string
 	place: SavedPlace
 	brand: Brand
+	note?: string
+	tags?: string[]
 }
 export type Favorite = Brand | PlaceFavorite
 export type OsmElement = {

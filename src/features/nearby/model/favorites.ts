@@ -17,6 +17,74 @@ export function placeFavoriteId(place: Pick<Place, 'source' | 'id'>) {
 	return `place:${place.source}:${place.id}`
 }
 
+export type PlaceNotes = { note: string; tags: string[] }
+export const PLACE_NOTE_LIMIT = 1000
+export const PLACE_TAG_LIMIT = 15
+export const PLACE_TAG_COUNT = 5
+const normalizeNote = (value: string) =>
+	value.normalize('NFC').replace(/\r\n?/g, '\n').trim()
+const normalizeTag = (value: string) =>
+	value.normalize('NFC').trim().replace(/^#+/, '').trim().replace(/\s+/g, ' ')
+const invalidNote = (value: string) =>
+	value.length > PLACE_NOTE_LIMIT ||
+	/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value)
+const invalidTag = (value: string) =>
+	!value ||
+	value.length > PLACE_TAG_LIMIT ||
+	/[\u0000-\u001f\u007f,]/.test(value)
+
+export function readPlaceNotes(value: unknown): PlaceNotes {
+	const v = isRecord(value) ? value : {}
+	const note = typeof v.note === 'string' ? normalizeNote(v.note) : ''
+	const tags: string[] = []
+	if (Array.isArray(v.tags))
+		for (const raw of v.tags) {
+			if (typeof raw !== 'string') continue
+			const tag = normalizeTag(raw)
+			if (
+				!invalidTag(tag) &&
+				!tags.some(saved => saved.toLowerCase() === tag.toLowerCase()) &&
+				tags.length < PLACE_TAG_COUNT
+			)
+				tags.push(tag)
+		}
+	return { note: invalidNote(note) ? '' : note, tags }
+}
+
+export function validatePlaceNotes(note: string, tags: string[]): PlaceNotes {
+	const cleaned = normalizeNote(note)
+	if (invalidNote(cleaned))
+		throw new Error(`메모는 ${PLACE_NOTE_LIMIT}글자 이내로 입력해주세요.`)
+	if (tags.some(tag => invalidTag(normalizeTag(tag))))
+		throw new Error(`태그는 1~${PLACE_TAG_LIMIT}글자로 입력해주세요.`)
+	const result = readPlaceNotes({ note: cleaned, tags })
+	const count = new Set(tags.map(tag => normalizeTag(tag).toLowerCase())).size
+	if (count > PLACE_TAG_COUNT)
+		throw new Error(`태그는 최대 ${PLACE_TAG_COUNT}개까지 붙일 수 있어요.`)
+	return result
+}
+
+function annotationFields(value: unknown) {
+	const { note, tags } = readPlaceNotes(value)
+	return { ...(note ? { note } : {}), ...(tags.length ? { tags } : {}) }
+}
+
+export function updatePlaceFavoriteNotes(
+	favorites: Favorite[],
+	id: string,
+	note: string,
+	tags: string[],
+): Favorite[] {
+	if (!favorites.some(item => isPlaceFavorite(item) && item.id === id))
+		throw new Error('저장한 개별 매장에서만 메모·태그를 수정할 수 있어요.')
+	const notes = validatePlaceNotes(note, tags)
+	return favorites.map(item => {
+		if (!isPlaceFavorite(item) || item.id !== id) return item
+		const { note: _, tags: __, ...rest } = item
+		return { ...rest, ...annotationFields(notes) }
+	})
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === 'object' && !Array.isArray(value)
 }
@@ -176,7 +244,12 @@ export function serializeFavoritesList(favorites: Favorite[]) {
 		version: 4,
 		items: favorites.map(item =>
 			isPlaceFavorite(item)
-				? { type: 'place', place: item.place, search: encodeSearch(item.brand) }
+				? {
+						type: 'place',
+						place: item.place,
+						search: encodeSearch(item.brand),
+						...annotationFields(item),
+					}
 				: encodeSearch(item),
 		),
 	})
@@ -212,6 +285,7 @@ export function restoreFavoritesList(
 						brand,
 						brands,
 					)
+				if (favorite) favorite = { ...favorite, ...annotationFields(item) }
 			}
 			if (favorite && !favorites.has(favorite.id))
 				favorites.set(favorite.id, favorite)

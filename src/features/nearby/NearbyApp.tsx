@@ -43,6 +43,7 @@ import PlaceDetailsDialog from './components/PlaceDetailsDialog'
 import LocationDialog from './components/LocationDialog'
 import SearchShortcutsDialog from './components/SearchShortcutsDialog'
 import BrandGroupsDialog from './components/BrandGroupsDialog'
+import SavedPlacesDialog from './components/SavedPlacesDialog'
 
 const favoriteSections = [
 	{ id: 'searches', label: '브랜드·검색' },
@@ -125,8 +126,16 @@ function NearbyContent({
 	const [locating, setLocating] = useState(false)
 	const locationRequest = useRef(0)
 	const [modal, setModal] = useState<
-		'brands' | 'edit' | 'region' | 'info' | 'shortcuts' | 'groups' | null
+		| 'brands'
+		| 'edit'
+		| 'region'
+		| 'info'
+		| 'shortcuts'
+		| 'groups'
+		| 'places'
+		| null
 	>(null)
+	const [placeNotesId, setPlaceNotesId] = useState<string | null>(null)
 	const [creatingShortcut, setCreatingShortcut] = useState(false)
 	const [creatingGroup, setCreatingGroup] = useState(false)
 	const [live, setLive] = useState(false)
@@ -161,6 +170,7 @@ function NearbyContent({
 		togglePlace,
 		move,
 		saveQuery,
+		savePlaceNotes,
 		storageAvailable,
 		migrationPending,
 	} = useFavorites(notify, brands, catalog.legacyBrands)
@@ -194,6 +204,10 @@ function NearbyContent({
 	const savedPlaceIds = new Set(
 		favorites.filter(isPlaceFavorite).map(item => item.id),
 	)
+	const savedPlaces = favorites.filter(isPlaceFavorite)
+	const detailFavorite = details
+		? savedPlaces.find(item => item.id === placeFavoriteId(details))
+		: undefined
 	const visibleFavorites = favorites.filter(item =>
 		favoriteSection === 'shortcuts' || favoriteSection === 'groups'
 			? false
@@ -303,6 +317,11 @@ function NearbyContent({
 	function openShortcuts(create = false) {
 		setCreatingShortcut(create)
 		setModal('shortcuts')
+	}
+	function openSavedPlaces(id: string | null = null) {
+		setPlaceNotesId(id)
+		setDetails(null)
+		setModal('places')
 	}
 	function openGroups(create = false) {
 		setCreatingGroup(create)
@@ -616,10 +635,14 @@ function NearbyContent({
 										? openGroups()
 										: favoriteSection === 'shortcuts'
 											? openShortcuts()
-											: setModal('edit')
+											: favoriteSection === 'places'
+												? openSavedPlaces()
+												: setModal('edit')
 								}
 							>
-								{favoriteSection === 'shortcuts' || favoriteSection === 'groups'
+								{favoriteSection === 'shortcuts' ||
+								favoriteSection === 'groups' ||
+								favoriteSection === 'places'
 									? '관리'
 									: '편집'}
 							</button>
@@ -922,6 +945,12 @@ function NearbyContent({
 					place={details}
 					brand={details.brand || brand}
 					locationName={origin.name}
+					favorite={detailFavorite}
+					onEditNotes={
+						detailFavorite
+							? () => openSavedPlaces(detailFavorite.id)
+							: undefined
+					}
 					saved={savedPlaceIds.has(placeFavoriteId(details))}
 					onToggleSaved={() => toggleSavedPlace(details)}
 					snapshot={!!focusedPlace}
@@ -950,6 +979,17 @@ function NearbyContent({
 					onMove={move}
 					onChoose={chooseFavorite}
 					onChooseCategory={chooseCategory}
+					onClose={() => setModal(null)}
+				/>
+			)}
+			{modal === 'places' && (
+				<SavedPlacesDialog
+					items={savedPlaces}
+					initialId={placeNotesId}
+					storageAvailable={storageAvailable}
+					onSave={savePlaceNotes}
+					onChoose={chooseFavorite}
+					onReorder={() => setModal('edit')}
 					onClose={() => setModal(null)}
 				/>
 			)}

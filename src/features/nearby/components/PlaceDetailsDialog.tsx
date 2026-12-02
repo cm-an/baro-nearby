@@ -5,7 +5,7 @@ import Icon from '@components/Icon'
 import SaveButton from '@components/SaveButton'
 import Modal from '@components/Modal'
 import { formatDistance } from '../model/search'
-import type { Brand, Place } from '../model/types'
+import type { Brand, Place, PlaceFavorite } from '../model/types'
 import BrandMark from './BrandMark'
 
 export default function PlaceDetailsDialog({
@@ -17,6 +17,8 @@ export default function PlaceDetailsDialog({
 	saved = false,
 	onToggleSaved,
 	snapshot = false,
+	favorite,
+	onEditNotes,
 }: {
 	place: Place
 	brand: Brand
@@ -26,6 +28,8 @@ export default function PlaceDetailsDialog({
 	saved?: boolean
 	onToggleSaved?: () => void
 	snapshot?: boolean
+	favorite?: PlaceFavorite
+	onEditNotes?: () => void
 }) {
 	const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>(
 		'idle',
@@ -88,6 +92,32 @@ export default function PlaceDetailsDialog({
 					<p className='place-details-preview'>
 						화면 확인용 예시 매장이에요. 실제 매장 정보가 아닙니다.
 					</p>
+				)}
+				{favorite && onEditNotes && (
+					<section className='place-personal-notes' aria-label='내 메모와 태그'>
+						<div>
+							<h3>내 메모·태그</h3>
+							<button className='text-button' onClick={onEditNotes}>
+								{favorite.note || favorite.tags?.length
+									? '메모·태그 수정'
+									: '메모·태그 추가'}
+							</button>
+						</div>
+						{!!favorite.tags?.length && (
+							<div className='place-tags read-only'>
+								{favorite.tags.map(tag => (
+									<span key={tag}>#{tag}</span>
+								))}
+							</div>
+						)}
+						{favorite.note ? (
+							<p className='place-personal-note'>{favorite.note}</p>
+						) : (
+							<p className='place-notes-hint'>
+								기억하고 싶은 내용을 메모로 남겨보세요.
+							</p>
+						)}
+					</section>
 				)}
 				<dl className='place-details-info'>
 					<div>

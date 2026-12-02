@@ -318,6 +318,195 @@ input::placeholder {
 	overscroll-behavior-y: contain;
 	padding: 0 22px 24px;
 }
+.saved-places-content {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	padding: 0 22px 24px;
+}
+.saved-places-dialog .dialog-header,
+.saved-places-dialog .dialog-bottom {
+	flex: none;
+}
+.place-notes-heading {
+	padding: 14px;
+	margin: 6px 0 20px;
+	background: var(--canvas);
+	border-radius: 12px;
+	overflow-wrap: anywhere;
+}
+.place-notes-heading h3 {
+	font-size: 17px;
+}
+.place-notes-heading p,
+.place-notes-hint {
+	font-size: 13px;
+	line-height: 1.6;
+	color: var(--muted);
+	margin-top: 6px;
+}
+.place-notes-form label {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: 8px;
+	font-size: 14px;
+	font-weight: 700;
+	margin-bottom: 8px;
+}
+.place-notes-form label span {
+	font-size: 12px;
+	font-weight: 400;
+	color: var(--muted);
+}
+.place-notes-form textarea,
+.place-tag-input input {
+	width: 100%;
+	min-width: 0;
+	padding: 12px;
+	border: 1px solid var(--line);
+	border-radius: 11px;
+	font: inherit;
+	font-size: 16px;
+	background: white;
+}
+.place-notes-form textarea {
+	min-height: 130px;
+	resize: vertical;
+	line-height: 1.6;
+}
+.place-note-count {
+	text-align: right;
+	color: var(--muted);
+	font-size: 12px;
+	margin: 4px 0 20px;
+}
+.place-tag-input {
+	display: flex;
+	gap: 8px;
+}
+.place-tag-input button {
+	min-width: 56px;
+	min-height: 44px;
+	border-radius: 11px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: 14px;
+	font-weight: 700;
+}
+.place-tags,
+.place-tag-suggestions,
+.place-tag-filters {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin-top: 12px;
+}
+.place-tags button,
+.place-tags span {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 7px 10px;
+	border-radius: 9px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: 13px;
+	overflow-wrap: anywhere;
+}
+.place-tags button {
+	min-height: 44px;
+}
+.place-tag-suggestions {
+	margin-bottom: 20px;
+}
+.place-tag-suggestions > span {
+	width: 100%;
+	color: var(--muted);
+	font-size: 12px;
+}
+.place-tag-suggestions button,
+.place-tag-filters button {
+	min-height: 44px;
+	padding: 8px 11px;
+	border: 1px solid var(--line);
+	border-radius: 22px;
+	font-size: 13px;
+}
+.place-tag-filters button[aria-pressed='true'] {
+	background: var(--accent-soft);
+	border-color: var(--accent);
+	color: var(--accent);
+	font-weight: 700;
+}
+.place-notes-cancel {
+	display: block;
+	min-height: 44px;
+	margin: 4px auto;
+}
+.saved-places-heading,
+.saved-place-entry-heading,
+.place-personal-notes > div:first-child {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.saved-places-heading {
+	margin-top: 16px;
+	color: var(--muted);
+	font-size: 13px;
+}
+.saved-place-entry {
+	padding-bottom: 16px;
+	border-bottom: 1px solid var(--line);
+}
+.saved-place-entry-heading {
+	align-items: flex-start;
+}
+.saved-place-entry-heading > .text-button {
+	margin-top: 4px;
+}
+.saved-place-entry .text-button,
+.saved-places-heading .text-button,
+.place-personal-notes .text-button {
+	flex: none;
+	min-height: 44px;
+	font-size: 13px;
+}
+.saved-place-entry .place-tags {
+	margin-top: 0;
+}
+.saved-place-note-preview {
+	display: -webkit-box;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+	overflow: hidden;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+	font-size: 14px;
+	line-height: 1.6;
+	margin-top: 10px;
+	color: var(--muted);
+}
+.place-personal-notes {
+	margin: 20px 0;
+	padding: 14px;
+	border-radius: 12px;
+	background: var(--canvas);
+}
+.place-personal-notes h3 {
+	font-size: 15px;
+}
+.place-personal-note {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: 14px;
+	line-height: 1.7;
+	margin-top: 10px;
+}
 .shortcuts-dialog .dialog-header,
 .shortcuts-dialog .dialog-bottom {
 	flex: none;
@@ -2884,6 +3073,7 @@ input::placeholder {
 	.favorites-edit-dialog,
 	.location-dialog,
 	.shortcuts-dialog,
+	.saved-places-dialog,
 	.brand-groups-dialog[open] {
 		inset: 0;
 		height: 100dvh;

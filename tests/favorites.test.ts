@@ -14,6 +14,10 @@ import {
 	isPlaceFavorite,
 	restoreFavoritesList,
 	serializeFavoritesList,
+	readPlaceNotes,
+	validatePlaceNotes,
+	updatePlaceFavoriteNotes,
+	refreshFavorites,
 } from '../src/features/nearby/model/favorites.ts'
 import type { Place } from '../src/features/nearby/model/types.ts'
 
@@ -218,4 +222,113 @@ test('예시·잘못된 좌표·식별자가 없는 장소는 저장하거나 �
 		],
 	})
 	assert.deepEqual(restoreFavoritesList(raw), [BRANDS[1]])
+})
+
+test('개별 매장 메모·태그를 왕복 보존하고 기존 즐겨찾기와 순서를 유지한다', () => {
+	const first = createPlaceFavorite(shop, BRANDS[0])!
+	const query = createSearchFavorite('진주회관')!
+	const favorites = [BRANDS[1], first, query]
+	const updated = updatePlaceFavoriteNotes(
+		favorites,
+		first.id,
+		'  주차 확인\r\n<b>기억할 내용</b>  ',
+		[' #방문 예정 ', 'Cafe', 'cafe', '주차   편함'],
+	)
+	assert.deepEqual(
+		updated.map(item => item.id),
+		favorites.map(item => item.id),
+	)
+	assert.deepEqual(
+		restoreFavoritesList(serializeFavoritesList(updated)),
+		updated,
+	)
+	assert.deepEqual(readPlaceNotes(updated[1]), {
+		note: '주차 확인\n<b>기억할 내용</b>',
+		tags: ['방문 예정', 'Cafe', '주차 편함'],
+	})
+	assert.deepEqual(
+		restoreFavoritesList(serializeFavoritesList(favorites)),
+		favorites,
+	)
+})
+
+test('선택한 지점만 수정·비우고 브랜드·다른 지점의 정보와 참조를 보존한다', () => {
+	const first = createPlaceFavorite(shop, BRANDS[0])!
+	const second = createPlaceFavorite({ ...shop, id: '67890' }, BRANDS[1])!
+	const favorites = [BRANDS[0], first, second]
+	const updated = updatePlaceFavoriteNotes(
+		favorites,
+		first.id,
+		'첫 지점 메모',
+		['자주 가는 곳'],
+	)
+	assert.equal(updated[0], favorites[0])
+	assert.equal(updated[2], second)
+	assert.ok(isPlaceFavorite(updated[1]))
+	assert.equal(updated[1].place, first.place)
+	assert.equal(updated[1].brand, first.brand)
+	assert.deepEqual(
+		updatePlaceFavoriteNotes(updated, first.id, '  ', []),
+		favorites,
+	)
+	assert.throws(() => updatePlaceFavoriteNotes(favorites, BRANDS[0].id, '', []))
+	assert.throws(() => updatePlaceFavoriteNotes(favorites, 'missing', '', []))
+	assert.equal('note' in first, false)
+})
+
+test('메모·태그 제한을 검증하고 손상된 메타데이터가 있어도 저장한 지점을 복구한다', () => {
+	assert.equal(
+		validatePlaceNotes('가'.repeat(1000), ['가'.repeat(15)]).note.length,
+		1000,
+	)
+	assert.throws(() => validatePlaceNotes('가'.repeat(1001), []))
+	assert.throws(() => validatePlaceNotes('메모\u0000', []))
+	assert.throws(() => validatePlaceNotes('', ['가'.repeat(16)]))
+	assert.throws(() => validatePlaceNotes('', ['#']))
+	assert.throws(() => validatePlaceNotes('', ['쉼,표']))
+	assert.throws(() => validatePlaceNotes('', ['1', '2', '3', '4', '5', '6']))
+	assert.deepEqual(validatePlaceNotes('', ['#\u1100\u1161', '가']), {
+		note: '',
+		tags: ['가'],
+	})
+	const first = createPlaceFavorite(shop, BRANDS[0])!
+	const raw = JSON.parse(serializeFavoritesList([first]))
+	raw.items[0].note = '가'.repeat(1001)
+	raw.items[0].tags = [
+		'유효',
+		42,
+		'',
+		'유효',
+		'가'.repeat(16),
+		'1',
+		'2',
+		'3',
+		'4',
+		'5',
+	]
+	assert.deepEqual(restoreFavoritesList(JSON.stringify(raw)), [
+		{ ...first, tags: ['유효', '1', '2', '3', '4'] },
+	])
+})
+
+test('외부 브랜드 목록 갱신 후에도 개별 매장의 메모·태그와 좌표를 유지한다', () => {
+	const first = createPlaceFavorite(shop, BRANDS[0])!
+	const annotated = updatePlaceFavoriteNotes([first], first.id, '방문 기록', [
+		'방문 예정',
+	])
+	const renamed = { ...BRANDS[0], name: '새 브랜드 표시 이름' }
+	const [updated] = refreshFavorites(annotated, [renamed])
+	assert.ok(isPlaceFavorite(updated))
+	assert.equal(updated.brand, renamed)
+	assert.equal(updated.place, first.place)
+	assert.deepEqual(readPlaceNotes(updated), {
+		note: '방문 기록',
+		tags: ['방문 예정'],
+	})
+	assert.deepEqual(
+		restoreFavoritesList(serializeFavoritesList([updated]), null, null, [
+			renamed,
+		]),
+		[updated],
+	)
 })
