@@ -850,6 +850,7 @@ function NearbyContent({
 						center={origin.center}
 						focus={focusedPlace?.place}
 						gps={origin.gps}
+						savedLocations={savedLocations.locations}
 						brand={displayBrand}
 						places={result.places}
 						selectedId={selectedId}

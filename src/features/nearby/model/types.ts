@@ -60,6 +60,11 @@ export type MapController = {
 	getCenter: () => Coordinate
 	setCenter: (point: Coordinate) => void
 	setOrigin: (point: Coordinate, gps: boolean) => void
+	showSavedLocations: (
+		locations: SavedLocation[],
+		select: (id: string) => void,
+	) => void
+	selectSavedLocation: (id: string | null) => void
 	zoom: (delta: number) => void
 	findLocations?: (
 		query: string,

@@ -12,6 +12,7 @@ import type {
 	Coordinate,
 	MapController,
 	OsmElement,
+	SavedLocation,
 } from '../model/types'
 
 export async function createMap(
@@ -48,6 +49,11 @@ export async function createMap(
 	}[] = []
 	let origin: Marker | undefined
 	let summaryMarker: Marker | undefined
+	let savedMarkers: {
+		location: SavedLocation
+		marker: Marker
+		pin: ReturnType<typeof createSavedLocationPin>
+	}[] = []
 	let activePoint: Coordinate | null = null
 	const icon = (brand: Brand) =>
 		L.divIcon({
@@ -96,6 +102,48 @@ export async function createMap(
 					iconAnchor: [7, 7],
 				}),
 			}).addTo(map)
+		},
+		showSavedLocations(locations, select) {
+			savedMarkers.forEach(item => item.marker.remove())
+			savedMarkers = locations.map(location => {
+				const pin = createSavedLocationPin(location, select)
+				L.DomEvent.disableClickPropagation(pin.root)
+				L.DomEvent.disableScrollPropagation(pin.root)
+				const marker = L.marker([location.lat, location.lng], {
+					icon: L.divIcon({
+						className: 'saved-location-overlay',
+						html: pin.root,
+						iconSize: [44, 44],
+						iconAnchor: [22, 22],
+					}),
+					keyboard: false,
+					bubblingMouseEvents: false,
+					zIndexOffset: 500,
+				}).addTo(map)
+				return { location, marker, pin }
+			})
+		},
+		selectSavedLocation(id) {
+			savedMarkers.forEach(item => {
+				const active = item.location.id === id
+				selectLocationPin(item.pin, active)
+				item.marker.setZIndexOffset(active ? 1100 : 500)
+				if (active) {
+					const pixel = map.latLngToContainerPoint([
+						item.location.lat,
+						item.location.lng,
+					])
+					map.panTo(
+						map.containerPointToLatLng(
+							pixel.subtract([
+								0,
+								locationLabelOffset(container, item.pin.label),
+							]),
+						),
+						{ animate: false },
+					)
+				}
+			})
 		},
 		showPlaces(places, brand, select) {
 			markers.forEach(m => m.marker.remove())
@@ -183,6 +231,54 @@ function selectionOffset(container: HTMLElement) {
 		Math.max(height * 0.62, cardHeight + 64),
 	)
 	return Math.max(0, markerY - height / 2)
+}
+
+function createSavedLocationPin(
+	location: SavedLocation,
+	select: (id: string) => void,
+) {
+	const root = document.createElement('div')
+	root.className = 'saved-location-pin'
+	const button = document.createElement('button')
+	button.type = 'button'
+	button.className = 'saved-location-star'
+	button.setAttribute('aria-label', `${location.name} 저장 위치 이름 보기`)
+	button.setAttribute('aria-expanded', 'false')
+	const label = document.createElement('span')
+	label.id = `saved-location-name-${location.id}`
+	label.className = 'saved-location-name'
+	label.textContent = location.name
+	label.hidden = true
+	label.setAttribute('role', 'status')
+	button.setAttribute('aria-controls', label.id)
+	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+	svg.classList.add('icon')
+	svg.setAttribute('aria-hidden', 'true')
+	const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+	use.setAttribute('href', '/icons.svg#i-star')
+	svg.append(use)
+	button.append(svg)
+	button.addEventListener('click', () => select(location.id))
+	root.append(button, label)
+	return { root, button, label }
+}
+
+function selectLocationPin(
+	pin: ReturnType<typeof createSavedLocationPin>,
+	active: boolean,
+) {
+	pin.root.classList.toggle('active', active)
+	pin.button.setAttribute('aria-expanded', String(active))
+	pin.label.hidden = !active
+}
+
+function locationLabelOffset(container: HTMLElement, label: HTMLElement) {
+	const height = container.clientHeight
+	return Math.max(
+		0,
+		Math.min(height - 24, Math.max(height / 2, label.offsetHeight + 36)) -
+			height / 2,
+	)
 }
 
 function createBrandPin(brand: Brand): HTMLDivElement {
@@ -294,6 +390,11 @@ async function createKakaoMap(
 		point: Coordinate
 	}[] = []
 	let origin: KakaoOverlay | undefined
+	let savedMarkers: {
+		location: SavedLocation
+		overlay: KakaoOverlay
+		pin: ReturnType<typeof createSavedLocationPin>
+	}[] = []
 	return {
 		provider: 'kakao',
 		async findLocations(query, requestSignal) {
@@ -371,6 +472,42 @@ async function createKakaoMap(
 				position: new maps.LatLng(p.lat, p.lng),
 				content: dot,
 				map,
+			})
+		},
+		showSavedLocations(locations, select) {
+			savedMarkers.forEach(item => item.overlay.setMap(null))
+			savedMarkers = locations.map(location => {
+				const pin = createSavedLocationPin(location, select)
+				const overlay = new maps.CustomOverlay({
+					position: new maps.LatLng(location.lat, location.lng),
+					content: pin.root,
+					xAnchor: 0.5,
+					yAnchor: 0.5,
+					clickable: true,
+					zIndex: 500,
+					map,
+				})
+				return { location, overlay, pin }
+			})
+		},
+		selectSavedLocation(id) {
+			savedMarkers.forEach(item => {
+				const active = item.location.id === id
+				selectLocationPin(item.pin, active)
+				item.overlay.setZIndex(active ? 1100 : 500)
+				if (active) {
+					const projection = map.getProjection()
+					const pixel = projection.containerPointFromCoords(
+						new maps.LatLng(item.location.lat, item.location.lng),
+					)
+					viewCenter = projection.coordsFromContainerPoint(
+						new maps.Point(
+							pixel.x,
+							pixel.y - locationLabelOffset(container, item.pin.label),
+						),
+					)
+					map.panTo(viewCenter)
+				}
 			})
 		},
 		showPlaces(places, brand, select) {
@@ -474,6 +611,7 @@ async function createKakaoMap(
 			observer.disconnect()
 			markers.forEach(m => m.overlay.setMap(null))
 			origin?.setMap(null)
+			savedMarkers.forEach(item => item.overlay.setMap(null))
 			summaryOverlay?.setMap(null)
 			maps.event.removeListener(map, 'dragend', handleMove)
 			maps.event.removeListener(map, 'zoom_changed', rememberCenter)

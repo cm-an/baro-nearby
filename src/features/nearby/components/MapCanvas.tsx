@@ -4,13 +4,20 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { createMap } from '../maps/createMap'
 import { placeFavoriteId } from '../model/favorites'
-import type { Brand, Coordinate, MapController, Place } from '../model/types'
+import type {
+	Brand,
+	Coordinate,
+	MapController,
+	Place,
+	SavedLocation,
+} from '../model/types'
 import MapPlaceSummary from './MapPlaceSummary'
 
 export type MapCanvasProps = {
 	center: Coordinate
 	focus?: Coordinate
 	gps: boolean
+	savedLocations: SavedLocation[]
 	brand: Brand
 	places: Place[]
 	selectedId: string | null
@@ -29,6 +36,7 @@ export default function MapCanvas(props: MapCanvasProps) {
 	const container = useRef<HTMLDivElement>(null)
 	const events = useRef(props)
 	const [map, setMap] = useState<MapController | null>(null)
+	const [selectedLocation, setSelectedLocation] = useState<string | null>(null)
 	const [summaryHost, setSummaryHost] = useState<HTMLDivElement | null>(null)
 	const selectedPlace = props.places.find(
 		place => place.id === props.selectedId,
@@ -47,7 +55,10 @@ export default function MapCanvas(props: MapCanvasProps) {
 			container.current!,
 			events.current.center,
 			() => events.current.onMove(),
-			() => events.current.onClear(),
+			() => {
+				setSelectedLocation(null)
+				events.current.onClear()
+			},
 			cancellation.signal,
 		)
 			.then(instance => {
@@ -76,17 +87,34 @@ export default function MapCanvas(props: MapCanvasProps) {
 
 	useEffect(() => {
 		map?.setCenter(props.focus || props.center)
+		setSelectedLocation(null)
 	}, [map, props.center, props.focus])
 	useEffect(() => {
 		map?.setOrigin(props.center, props.gps)
 	}, [map, props.center, props.gps])
 	useEffect(() => {
-		map?.showPlaces(props.places, props.brand, id =>
-			events.current.onSelect(id),
+		map?.showSavedLocations(props.savedLocations, id => {
+			events.current.onClear()
+			setSelectedLocation(current => (current === id ? null : id))
+		})
+		if (
+			selectedLocation &&
+			!props.savedLocations.some(location => location.id === selectedLocation)
 		)
+			setSelectedLocation(null)
+	}, [map, props.savedLocations])
+	useEffect(() => {
+		map?.selectSavedLocation(selectedLocation)
+	}, [map, selectedLocation, props.savedLocations])
+	useEffect(() => {
+		map?.showPlaces(props.places, props.brand, id => {
+			setSelectedLocation(null)
+			events.current.onSelect(id)
+		})
 	}, [map, props.places, props.brand])
 	useEffect(() => {
 		map?.select(props.selectedId)
+		if (props.selectedId) setSelectedLocation(null)
 	}, [map, props.selectedId, props.places, props.brand])
 	useEffect(() => {
 		map?.setSummary(
@@ -97,6 +125,7 @@ export default function MapCanvas(props: MapCanvasProps) {
 	}, [map, selectedPlace, summaryHost, props.summaryVisible])
 
 	function clearSummary() {
+		setSelectedLocation(null)
 		props.onClear()
 		container.current?.focus({ preventScroll: true })
 	}
@@ -108,7 +137,10 @@ export default function MapCanvas(props: MapCanvasProps) {
 				aria-label='주변 매장 지도'
 				tabIndex={0}
 				onKeyDown={event => {
-					if (event.key === 'Escape') props.onClear()
+					if (event.key === 'Escape') {
+						setSelectedLocation(null)
+						props.onClear()
+					}
 				}}
 			/>
 			{props.summaryVisible &&
