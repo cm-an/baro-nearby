@@ -6,7 +6,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
-import { BRANDS, REGIONS } from './model/catalog'
 import { brandsInCategory, distanceMeters } from './model/search'
 import {
 	createSearchFavorite,
@@ -24,6 +23,7 @@ import type {
 } from './model/types'
 import { useFavorites } from './hooks/useFavorites'
 import { useSavedLocations } from './hooks/useSavedLocations'
+import { useSearchPreferences } from './hooks/useSearchPreferences'
 import { useBrandCatalog } from './hooks/useBrandCatalog'
 import { useNearbyPlaces } from './hooks/useNearbyPlaces'
 import BrandDialog from './components/BrandDialog'
@@ -35,23 +35,26 @@ import LocationDialog from './components/LocationDialog'
 
 export default function NearbyApp() {
 	const catalog = useBrandCatalog()
-	if (!catalog.ready)
+	const preferences = useSearchPreferences(catalog)
+	if (!catalog.ready || !preferences.ready)
 		return (
 			<main className='empty-state' role='status'>
-				브랜드 목록을 불러오고 있어요…
+				마지막 검색 설정을 불러오고 있어요…
 			</main>
 		)
-	return <NearbyContent catalog={catalog} />
+	return <NearbyContent catalog={catalog} preferences={preferences} />
 }
 
 function NearbyContent({
 	catalog,
+	preferences,
 }: {
 	catalog: ReturnType<typeof useBrandCatalog>
+	preferences: ReturnType<typeof useSearchPreferences>
 }) {
 	const brands = catalog.catalog.brands
-	const [brand, setBrand] = useState(BRANDS[0])
-	const [categoryId, setCategoryId] = useState<string | null>(null)
+	const { brand, categoryId, origin, radius } = preferences.state
+	const { setBrand, setCategoryId, setOrigin, setRadius } = preferences
 	const categoryNav = useRef<HTMLElement>(null)
 	const category = catalog.catalog.categories.find(c => c.id === categoryId)
 	const searchBrands = useMemo(
@@ -76,17 +79,6 @@ function NearbyContent({
 	const [favoriteSection, setFavoriteSection] = useState<'searches' | 'places'>(
 		'searches',
 	)
-	const [origin, setOrigin] = useState<{
-		center: Coordinate
-		name: string
-		gps: boolean
-		savedLocationId?: string
-	}>({
-		center: { lat: REGIONS[0].lat, lng: REGIONS[0].lng },
-		name: REGIONS[0].name,
-		gps: false,
-	})
-	const [radius, setRadius] = useState(3000)
 	const [selected, setSelected] = useState<string | null>(null)
 	const [details, setDetails] = useState<Place | null>(null)
 	const [desktop, setDesktop] = useState(false)
@@ -574,6 +566,12 @@ function NearbyContent({
 							</button>
 						</div>
 					</section>
+					{!preferences.storageAvailable && (
+						<p className='result-status' role='status'>
+							마지막 검색 설정을 기기에 저장하지 못했어요. 이번 방문에서만
+							유지돼요.
+						</p>
+					)}
 					{mapError && (
 						<p className='result-status' role='alert'>
 							{mapError}

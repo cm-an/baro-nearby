@@ -18,6 +18,7 @@ export function useBrandCatalog() {
 		legacyBrands: BASIC_CATALOG.brands,
 		ready: false,
 		stale: false,
+		settled: false,
 	})
 	useEffect(() => {
 		const controller = new AbortController()
@@ -25,7 +26,8 @@ export function useBrandCatalog() {
 			legacyBrands = BASIC_CATALOG.brands
 		let source: 'basic' | 'cached' | 'remote' = 'basic',
 			ready = false,
-			stale = false
+			stale = false,
+			settled = false
 		try {
 			const cached = localStorage.getItem(CATALOG_CACHE_KEY)
 			if (cached) {
@@ -42,6 +44,7 @@ export function useBrandCatalog() {
 					legacyBrands,
 					ready: previous.ready || ready,
 					stale,
+					settled,
 				}))
 		}
 		void requestBrandCatalog(
@@ -81,6 +84,7 @@ export function useBrandCatalog() {
 					],
 				}
 				source = 'remote'
+				settled = true
 				stale = false
 				try {
 					localStorage.setItem(CATALOG_CACHE_KEY, JSON.stringify(catalog))
@@ -88,6 +92,7 @@ export function useBrandCatalog() {
 				publish()
 			})
 			.catch(() => {
+				settled = true
 				stale = true
 				publish()
 			})
