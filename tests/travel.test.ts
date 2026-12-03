@@ -10,9 +10,15 @@ import {
 	visitState,
 	regionBounds,
 	loadTravelGeometry,
+	loadTravelOverview,
+	travelMapDrawings,
 	canSelectTravelRegion,
 	travelZoomRange,
 	travelPinchZoom,
+	TRAVEL_COLORS,
+	travelRegionColor,
+	setTravelRegionColor,
+	type TravelColorId,
 } from '../src/features/nearby/model/travel.ts'
 
 test('자동 맞춤 배율을 기준으로 수동 줌 범위를 제한하고 전체 한계를 넘지 않는다', () => {
@@ -137,6 +143,110 @@ const fixture = {
 		},
 	],
 }
+test('기존 방문은 주황으로 복원하고 10가지 지역 색상을 방문 여부와 독립적으로 저장한다', () => {
+	const index = parseTravelIndex(fixture)
+	const original = toggleTravelVisit(
+		restoreTravelRecord(null, index).record,
+		index,
+		'd1',
+	)
+	assert.equal(TRAVEL_COLORS.length, 10)
+	assert.equal(new Set(TRAVEL_COLORS.map(color => color.id)).size, 10)
+	assert.equal(travelRegionColor(original, index, 'd1'), 'orange')
+	let next = setTravelRegionColor(original, index, 'p', 'blue')
+	assert.deepEqual(next.visitedDistrictIds, ['d1'])
+	assert.equal(travelRegionColor(next, index, 'd1'), 'blue')
+	assert.equal(travelRegionColor(next, index, 'd2'), 'blue')
+	next = setTravelRegionColor(next, index, 'd2', 'green')
+	assert.deepEqual(next.visitedDistrictIds, ['d1'])
+	next = toggleTravelVisit(next, index, 'd2')
+	assert.equal(travelRegionColor(next, index, 'd2'), 'green')
+	assert.deepEqual(
+		restoreTravelRecord(JSON.stringify(next), index).record,
+		next,
+	)
+	assert.equal(original.regionColors, undefined)
+	next = toggleTravelVisit(next, index, 'd2')
+	assert.equal(travelRegionColor(next, index, 'd2'), 'green')
+	next = setTravelRegionColor(next, index, 'd2', null)
+	assert.equal(travelRegionColor(next, index, 'd2'), 'blue')
+	next = setTravelRegionColor(next, index, 'p', null)
+	assert.equal(next.regionColors, undefined)
+	assert.deepEqual(next.visitedDistrictIds, ['d1'])
+})
+
+test('손상된 색상만 제외하고 기존 방문·미확인 기록·유효한 색상을 보존한다', () => {
+	const index = parseTravelIndex(fixture)
+	const base = {
+		version: 2,
+		boundaryVersion: index.boundaryVersion,
+		visitedDistrictIds: ['d1', 'future'],
+		unmappedTownIds: ['old-town'],
+	}
+	const result = restoreTravelRecord(
+		JSON.stringify({
+			...base,
+			regionColors: {
+				p: 'blue',
+				d1: 'invalid',
+				'bad id': 'red',
+				future: 'pink',
+			},
+		}),
+		index,
+	)
+	assert.equal(result.readOnly, false)
+	assert.deepEqual(result.record, {
+		...base,
+		regionColors: { p: 'blue', future: 'pink' },
+	})
+	for (const value of [null, [], 'bad']) {
+		assert.deepEqual(
+			restoreTravelRecord(
+				JSON.stringify({ ...base, regionColors: value }),
+				index,
+			).record,
+			base,
+		)
+	}
+	assert.throws(() => setTravelRegionColor(result.record, index, 't1', 'red'))
+	assert.throws(() =>
+		setTravelRegionColor(result.record, index, 'missing', 'red'),
+	)
+	assert.throws(() =>
+		setTravelRegionColor(
+			result.record,
+			index,
+			'd1',
+			'invalid' as TravelColorId,
+		),
+	)
+	assert.throws(() =>
+		setTravelRegionColor(
+			{ ...result.record, boundaryVersion: 'old' },
+			index,
+			'd1',
+			'red',
+		),
+	)
+})
+
+test('시도 기본색이 없으면 방문 지역의 대표색을 표시하고 개별색과 시도 기본색을 구분한다', () => {
+	const index = parseTravelIndex(fixture)
+	let record = restoreTravelRecord(null, index).record
+	record = setTravelRegionColor(record, index, 'd2', 'blue')
+	assert.equal(travelRegionColor(record, index, 'p'), 'orange')
+	record = toggleTravelVisit(record, index, 'd2')
+	assert.equal(travelRegionColor(record, index, 'p'), 'blue')
+	record = toggleTravelVisit(record, index, 'd1')
+	record = setTravelRegionColor(record, index, 'd1', 'green')
+	assert.equal(travelRegionColor(record, index, 'p'), 'green')
+	record = setTravelRegionColor(record, index, 'p', 'violet')
+	assert.equal(travelRegionColor(record, index, 'p'), 'violet')
+	assert.equal(travelRegionColor(record, index, 'd1'), 'green')
+	assert.equal(travelRegionColor(record, index, 'd2'), 'blue')
+})
+
 test('시군구만 방문 체크하고 상위 시도의 방문 시군구 수를 집계한다', () => {
 	const index = parseTravelIndex(fixture)
 	let record = restoreTravelRecord(null, index).record
@@ -389,6 +499,239 @@ test('경계 요청 실패·불완전 응답은 캐시하지 않아 재시도로
 			loadTravelGeometry(index, 'd1', new AbortController().signal),
 		)
 		assert.equal(calls, 3)
+	} finally {
+		globalThis.fetch = original
+	}
+})
+
+function officialIndex() {
+	return parseTravelIndex(
+		JSON.parse(
+			readFileSync(
+				new URL('../public/travel/index.json', import.meta.url),
+				'utf8',
+			),
+		),
+	)
+}
+function officialGeometry(
+	index: ReturnType<typeof officialIndex>,
+	parentId: string | null,
+) {
+	return parseTravelGeometry(
+		JSON.parse(
+			readFileSync(
+				new URL(
+					`../public/travel/geometry/${parentId || 'korea'}.json`,
+					import.meta.url,
+				),
+				'utf8',
+			),
+		),
+		index.children.get(parentId) || [],
+	)
+}
+
+test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방문색을 표시하고 선택은 시도부터 진행한다', () => {
+	const index = officialIndex()
+	const country = officialGeometry(index, null)
+	const overview = (index.children.get(null) || []).flatMap(region =>
+		officialGeometry(index, region.id),
+	)
+	let record = restoreTravelRecord(null, index).record
+	record = setTravelRegionColor(record, index, '32', 'blue')
+	record = setTravelRegionColor(record, index, '32060', 'green')
+	record = setTravelRegionColor(record, index, '11', 'blue')
+	record = setTravelRegionColor(record, index, '11010', 'pink')
+	for (const id of ['32060', '32010', '11010', '11110'])
+		record = toggleTravelVisit(record, index, id)
+	const layers = {
+		country,
+		overview,
+		active: country,
+		parentId: null as string | null,
+		selectedId: null as string | null,
+		transitioning: false,
+		loading: false,
+	}
+	const national = travelMapDrawings(index, record, layers)
+	assert.equal(national.length, 17 + 252)
+	assert.equal(
+		new Set(national.map(item => item.region.id)).size,
+		national.length,
+	)
+	assert.equal(national.filter(item => item.region.level === 'town').length, 0)
+	assert.equal(
+		national.filter(item => item.region.parentId === '11').length,
+		25,
+	)
+	assert.equal(national.filter(item => item.outline).length, 17)
+	assert.equal(national.find(item => item.region.id === '11')?.outline, true)
+	for (const id of ['11010', '11110']) {
+		const drawing = national.find(item => item.region.id === id)!
+		assert.equal(drawing.state, 'all')
+		assert.equal(drawing.color, id === '11010' ? 'pink' : 'blue')
+		assert.equal(drawing.selectId, '11')
+		assert.equal(drawing.interactive, true)
+	}
+	assert.equal(national.find(item => item.region.id === '11020')?.state, 'none')
+	for (const id of ['32060', '32010']) {
+		const drawing = national.find(item => item.region.id === id)!
+		assert.equal(drawing.state, 'all')
+		assert.equal(drawing.color, id === '32060' ? 'green' : 'blue')
+		assert.equal(drawing.selectId, '32')
+		assert.equal(drawing.interactive, true)
+	}
+	assert.equal(national.find(item => item.region.id === '32020')?.state, 'none')
+	const arriving = travelMapDrawings(index, record, {
+		...layers,
+		parentId: '32',
+		transitioning: true,
+		loading: true,
+	})
+	assert.equal(
+		arriving.find(item => item.region.id === '32060')?.interactive,
+		false,
+	)
+	assert.equal(
+		arriving.find(item => item.region.parentId === '31')?.selectId,
+		'31',
+	)
+	assert.equal(
+		arriving.find(item => item.region.parentId === '31')?.interactive,
+		true,
+	)
+	const active = travelMapDrawings(index, record, {
+		...layers,
+		parentId: '32',
+		active: officialGeometry(index, '32'),
+		selectedId: '32060',
+	})
+	assert.equal(active.length, national.length)
+	assert.equal(active.find(item => item.region.id === '32060')?.overview, false)
+	assert.equal(
+		active.find(item => item.region.id === '32060')?.selectId,
+		'32060',
+	)
+	assert.equal(active.find(item => item.region.id === '32060')?.selected, true)
+	assert.equal(
+		active.find(item => item.region.id === '32060')?.interactive,
+		true,
+	)
+	const departing = travelMapDrawings(index, record, {
+		...layers,
+		parentId: '31',
+		active: officialGeometry(index, '32'),
+		transitioning: true,
+		loading: true,
+	})
+	assert.equal(
+		departing.find(item => item.region.id === '32060')?.interactive,
+		true,
+	)
+	assert.equal(
+		departing.find(item => item.region.id === '32060')?.selectId,
+		'32',
+	)
+	const seoul = travelMapDrawings(index, record, {
+		...layers,
+		parentId: '11',
+		active: officialGeometry(index, '11'),
+	})
+	assert.equal(seoul.filter(item => item.region.parentId === '11').length, 25)
+	assert.equal(seoul.find(item => item.region.id === '11')?.outline, true)
+	assert.equal(seoul.length, national.length)
+	assert.equal(
+		seoul.find(item => item.region.id === '11010')?.selectId,
+		'11010',
+	)
+	assert.equal(
+		seoul.find(item => item.region.id === '11010')?.interactive,
+		true,
+	)
+	assert.equal(travelMapDrawings(index, record, layers).length, national.length)
+})
+
+test('전국 경계는 서울 포함 17개 파일을 최대 4개씩 불러오고 실패한 파일만 재요청한다', async () => {
+	const original = globalThis.fetch
+	const index = { ...officialIndex(), boundaryVersion: 'overview-retry-test' }
+	const calls: string[] = []
+	let active = 0,
+		maxActive = 0
+	globalThis.fetch = async input => {
+		const id = String(input).match(/geometry\/([^.?]+)/)![1]
+		calls.push(id)
+		active++
+		maxActive = Math.max(maxActive, active)
+		await new Promise(resolve => setTimeout(resolve, 1))
+		active--
+		if (id === '32' && calls.filter(value => value === id).length === 1)
+			return new Response('', { status: 503 })
+		return Response.json({
+			type: 'FeatureCollection',
+			features: officialGeometry(index, id),
+		})
+	}
+	try {
+		const loaded = new Map<string, number>()
+		const failed = await loadTravelOverview(
+			index,
+			new AbortController().signal,
+			(id, features) => loaded.set(id, features.length),
+		)
+		assert.deepEqual(failed, ['32'])
+		assert.equal(loaded.size, 16)
+		assert.equal(calls.length, 17)
+		assert.equal(maxActive, 4)
+		assert.equal(calls.includes('11'), true)
+		assert.ok(calls.every(id => index.byId.get(id)?.level === 'province'))
+		assert.deepEqual(
+			await loadTravelOverview(
+				index,
+				new AbortController().signal,
+				(id, features) => loaded.set(id, features.length),
+			),
+			[],
+		)
+		assert.equal(calls.length, 18)
+		assert.equal(loaded.size, 17)
+		assert.equal(
+			[...loaded.values()].reduce((sum, count) => sum + count, 0),
+			252,
+		)
+	} finally {
+		globalThis.fetch = original
+	}
+})
+
+test('전국 경계 로딩 취소 후 후속 시도나 완료 콜백을 실행하지 않는다', async () => {
+	const original = globalThis.fetch
+	const index = { ...officialIndex(), boundaryVersion: 'overview-abort-test' }
+	const controller = new AbortController()
+	let calls = 0,
+		completed = 0
+	globalThis.fetch = async input => {
+		calls++
+		const id = String(input).match(/geometry\/([^.?]+)/)![1]
+		return Response.json({
+			type: 'FeatureCollection',
+			features: officialGeometry(index, id),
+		})
+	}
+	try {
+		await assert.rejects(
+			loadTravelOverview(index, controller.signal, () => {
+				completed++
+				controller.abort()
+			}),
+		)
+		assert.equal(completed, 1)
+		assert.equal(calls, 4)
+		await assert.rejects(
+			loadTravelOverview(index, controller.signal, () => completed++),
+		)
+		assert.equal(completed, 1)
+		assert.equal(calls, 4)
 	} finally {
 		globalThis.fetch = original
 	}

@@ -2,6 +2,7 @@ import type { Marker, Point, SVGOverlay } from 'leaflet'
 import {
 	travelPinchZoom,
 	travelZoomRange,
+	travelColor,
 	type RegionDrawing,
 } from '../model/travel'
 import { readLocationPoint } from '../model/locations'
@@ -74,6 +75,7 @@ export async function createMap(
 			overlay: SVGOverlay
 			path: SVGPathElement
 			interactive: boolean
+			selectId: string
 		}
 	>()
 	let selectRegion: (id: string) => void = () => {}
@@ -203,8 +205,8 @@ export async function createMap(
 	observer.observe(container)
 	return {
 		provider: 'osm',
-		fitBounds(bounds, { animate = false, onComplete } = {}) {
-			const [top, right, bottom, left] = travelPadding(container)
+		fitBounds(bounds, { animate = false, overview = false, onComplete } = {}) {
+			const [top, right, bottom, left] = travelPadding(container, overview)
 			const target = L.latLngBounds([
 				[bounds[1], bounds[0]],
 				[bounds[3], bounds[2]],
@@ -323,22 +325,31 @@ export async function createMap(
 						overlay,
 						path,
 						interactive: item.interactive ?? !item.context,
+						selectId: item.selectId || id,
 					}
 					regionLayers.set(id, layer)
 					path.addEventListener('click', event => {
 						event.stopPropagation()
-						if (!regionDragged && regionLayers.get(id)?.interactive)
-							selectRegion(id)
+						const current = regionLayers.get(id)
+						if (!regionDragged && current?.interactive)
+							selectRegion(current.selectId)
 					})
 				}
 				layer.interactive = item.interactive ?? !item.context
+				layer.selectId = item.selectId || id
+				layer.overlay.setZIndex(item.selected ? 3 : item.outline ? 2 : 1)
 				layer.path.setAttribute('data-region-context', String(!!item.context))
+				layer.path.setAttribute('data-region-overview', String(!!item.overview))
+				layer.path.setAttribute('data-region-select-id', layer.selectId)
 				layer.path.setAttribute('stroke', style.color)
 				layer.path.setAttribute('stroke-width', String(style.weight))
 				layer.path.setAttribute('stroke-opacity', String(style.opacity))
 				layer.path.setAttribute('fill', style.fillColor)
+				layer.path.setAttribute('fill-opacity', String(style.fillOpacity))
 				layer.path.style.pointerEvents = layer.interactive
-					? 'visiblePainted'
+					? item.outline
+						? 'visibleStroke'
+						: 'visiblePainted'
 					: 'none'
 			}
 		},
@@ -525,23 +536,45 @@ function selectionOffset(container: HTMLElement) {
 
 function travelPadding(
 	container: HTMLElement,
+	overview = false,
 ): [number, number, number, number] {
-	return window.matchMedia('(max-width: 700px)').matches
-		? [90, 58, Math.min(250, container.clientHeight * 0.35), 18]
+	const drawer = container
+		.closest('.travel-mode')
+		?.querySelector<HTMLElement>('.travel-card')
+	const handle = drawer?.querySelector<HTMLElement>('.travel-drawer-toggle')
+	const padding: [number, number, number, number] = window.matchMedia(
+		'(max-width: 700px)',
+	).matches
+		? [
+				90,
+				58,
+				handle
+					? handle.offsetHeight +
+						parseFloat(getComputedStyle(drawer!).paddingBottom) +
+						16
+					: Math.min(250, container.clientHeight * 0.35),
+				18,
+			]
 		: [45, 76, 45, 45]
+	if (overview) {
+		const horizontal = Math.max(padding[1], padding[3])
+		return [padding[0], horizontal, padding[2], horizontal]
+	}
+	return padding
 }
 function regionStyle(item: RegionDrawing) {
+	const color = travelColor(item.color || 'orange')
 	return {
 		color: item.selected ? '#182d3d' : '#a0b0bb',
-		weight: item.selected ? 3 : 1,
+		weight: item.selected ? 3 : item.overview ? 0.65 : 1,
 		opacity: 0.9,
 		fillColor:
 			item.state === 'all'
-				? '#ef512e'
+				? color.fill
 				: item.state === 'partial'
-					? '#ffd8c7'
+					? color.soft
 					: '#ffffff',
-		fillOpacity: 1,
+		fillOpacity: item.outline ? 0 : 1,
 	}
 }
 function createSavedLocationPin(

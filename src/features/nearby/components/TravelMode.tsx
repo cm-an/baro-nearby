@@ -1,6 +1,13 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	type PointerEvent,
+	type CSSProperties,
+} from 'react'
 import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import { createMap } from '../maps/createMap'
@@ -10,16 +17,22 @@ import {
 	LEGACY_TRAVEL_KEY,
 	loadTravelIndex,
 	loadTravelGeometry,
+	loadTravelOverview,
+	travelMapDrawings,
 	canSelectTravelRegion,
-	regionBounds,
+	KOREA_OVERVIEW_BOUNDS,
 	restoreTravelRecord,
 	toggleTravelVisit,
+	TRAVEL_COLORS,
+	travelColor,
+	travelRegionColor,
+	setTravelRegionColor,
+	type TravelColorId,
 	visitCounts,
 	visitLabel,
 	visitState,
 	type Region,
 	type RegionFeature,
-	type RegionDrawing,
 	type TravelIndex,
 	type TravelRecord,
 } from '../model/travel'
@@ -77,6 +90,19 @@ function TravelMap({
 }) {
 	const container = useRef<HTMLDivElement>(null)
 	const backButton = useRef<HTMLButtonElement>(null)
+	const drawer = useRef<HTMLElement>(null)
+	const drawerToggle = useRef<HTMLButtonElement>(null)
+	const drawerDrag = useRef<{
+		id: number
+		y: number
+		height: number
+		min: number
+		max: number
+		moved: boolean
+	} | null>(null)
+	const suppressDrawerClick = useRef(false)
+	const [mobile, setMobile] = useState(false)
+	const [drawerOpen, setDrawerOpen] = useState(false)
 	const [map, setMap] = useState<MapController | null>(null)
 	const fittedMap = useRef<MapController | null>(null)
 	const [mapError, setMapError] = useState('')
@@ -91,6 +117,10 @@ function TravelMap({
 	const [data, setData] = useState<TravelLayer | null>(null)
 	const [displayed, setDisplayed] = useState<TravelLayer | null>(null)
 	const [country, setCountry] = useState<RegionFeature[]>([])
+	const [overview, setOverview] = useState<Record<string, RegionFeature[]>>({})
+	const [overviewLoading, setOverviewLoading] = useState(false)
+	const [overviewError, setOverviewError] = useState('')
+	const [overviewAttempt, setOverviewAttempt] = useState(0)
 	const [viewportKey, setViewportKey] = useState<string | null>(null)
 	const [attempt, setAttempt] = useState(0)
 	const [record, setRecord] = useState<TravelRecord>({
@@ -122,6 +152,64 @@ function TravelMap({
 	const loading = !current || (!current.error && displayed?.key !== key)
 	const events = useRef({ choose, clear: () => setSelectedId(null) })
 	events.current = { choose, clear: () => setSelectedId(null) }
+	useEffect(() => {
+		const media = window.matchMedia('(max-width: 700px)')
+		const update = () => setMobile(media.matches)
+		update()
+		media.addEventListener('change', update)
+		return () => media.removeEventListener('change', update)
+	}, [])
+	function startDrawerDrag(event: PointerEvent<HTMLButtonElement>) {
+		if (!mobile || !event.isPrimary || event.button !== 0) return
+		const element = drawer.current!
+		const min = 80 + parseFloat(getComputedStyle(element).paddingBottom)
+		drawerDrag.current = {
+			id: event.pointerId,
+			y: event.clientY,
+			height: element.getBoundingClientRect().height,
+			min,
+			max: Math.max(
+				min,
+				Math.min(
+					340,
+					element.closest<HTMLElement>('.travel-mode')!.clientHeight * 0.52,
+				),
+			),
+			moved: false,
+		}
+		suppressDrawerClick.current = false
+		event.currentTarget.setPointerCapture(event.pointerId)
+	}
+	function moveDrawerDrag(event: PointerEvent<HTMLButtonElement>) {
+		const gesture = drawerDrag.current
+		if (!gesture || gesture.id !== event.pointerId) return
+		const delta = gesture.y - event.clientY
+		if (!gesture.moved && Math.abs(delta) < 6) return
+		gesture.moved = true
+		drawer.current!.dataset.dragging = 'true'
+		drawer.current!.style.height = `${Math.max(gesture.min, Math.min(gesture.max, gesture.height + delta))}px`
+	}
+	function finishDrawerDrag(
+		event: PointerEvent<HTMLButtonElement>,
+		cancelled = false,
+	) {
+		const gesture = drawerDrag.current
+		if (!gesture || gesture.id !== event.pointerId) return
+		drawerDrag.current = null
+		suppressDrawerClick.current = !cancelled && gesture.moved
+		if (!cancelled && gesture.moved) {
+			const delta = gesture.y - event.clientY
+			setDrawerOpen(
+				Math.abs(delta) > 32
+					? delta > 0
+					: gesture.height + delta > (gesture.min + gesture.max) / 2,
+			)
+		}
+		drawer.current!.style.removeProperty('height')
+		delete drawer.current!.dataset.dragging
+		if (event.currentTarget.hasPointerCapture(event.pointerId))
+			event.currentTarget.releasePointerCapture(event.pointerId)
+	}
 	useEffect(() => {
 		backButton.current?.focus({ preventScroll: true })
 		if (volatileRecord?.boundaryVersion === index.boundaryVersion) {
@@ -218,6 +306,38 @@ function TravelMap({
 		}
 	}, [index, parentId, key, attempt])
 	useEffect(() => {
+		if (!country.length) return
+		const controller = new AbortController()
+		let timedOut = false
+		const timeout = setTimeout(() => {
+			timedOut = true
+			controller.abort()
+		}, 20000)
+		setOverviewLoading(true)
+		setOverviewError('')
+		loadTravelOverview(index, controller.signal, (id, features) => {
+			setOverview(previous =>
+				previous[id] === features ? previous : { ...previous, [id]: features },
+			)
+		})
+			.then(failed => {
+				if (!controller.signal.aborted && failed.length)
+					setOverviewError('일부 시·군·구 경계를 불러오지 못했어요.')
+			})
+			.catch(() => {
+				if (!controller.signal.aborted || timedOut)
+					setOverviewError('전국 시·군·구 경계의 응답이 늦어요.')
+			})
+			.finally(() => {
+				clearTimeout(timeout)
+				if (!controller.signal.aborted || timedOut) setOverviewLoading(false)
+			})
+		return () => {
+			clearTimeout(timeout)
+			controller.abort()
+		}
+	}, [index, country, overviewAttempt])
+	useEffect(() => {
 		form.reset({ region: selectedId || '' })
 	}, [parentId, selectedId, form.reset])
 	useEffect(() => {
@@ -225,31 +345,16 @@ function TravelMap({
 	}, [current, viewportKey, key])
 	useEffect(() => {
 		if (!map) return
-		const draw = (feature: RegionFeature, context = false): RegionDrawing => {
-			const region = index.byId.get(feature.properties.id)!
-			return {
-				region,
-				geometry: feature.geometry,
-				state: visitState(
-					counts.get(region.id) || 0,
-					index.totals.get(region.id)!,
-				),
-				selected:
-					selectedId === region.id ||
-					(displayed?.key !== key && region.id === parentId),
-				context,
-				interactive:
-					canSelectTravelRegion(region, parentId) &&
-					(region.level === 'province' || !loading),
-			}
-		}
 		map.showRegions(
-			[
-				...(displayed && displayed.key !== 'korea'
-					? country.map(feature => draw(feature, true))
-					: []),
-				...(displayed?.features || []).map(feature => draw(feature)),
-			],
+			travelMapDrawings(index, record, {
+				country,
+				overview: Object.values(overview).flat(),
+				active: displayed?.features || [],
+				parentId,
+				selectedId,
+				transitioning: displayed?.key !== key,
+				loading,
+			}),
 			id => events.current.choose(id),
 		)
 	}, [
@@ -257,11 +362,12 @@ function TravelMap({
 		displayed,
 		country,
 		index,
-		counts,
 		selectedId,
 		parentId,
 		key,
 		loading,
+		record,
+		overview,
 	])
 	useEffect(() => {
 		if (!map || !container.current) return
@@ -271,8 +377,13 @@ function TravelMap({
 		}
 		setViewportKey(null)
 		const element = container.current
-		const bounds = selected?.bounds || parent?.bounds || regionBounds(provinces)
-		map.fitBounds(bounds, { animate: fittedMap.current === map, onComplete })
+		const bounds = selected?.bounds || parent?.bounds || KOREA_OVERVIEW_BOUNDS
+		const overview = !selected && !parent
+		map.fitBounds(bounds, {
+			animate: fittedMap.current === map,
+			overview,
+			onComplete,
+		})
 		fittedMap.current = map
 		let width = element.clientWidth
 		let height = element.clientHeight
@@ -281,7 +392,7 @@ function TravelMap({
 				return
 			width = element.clientWidth
 			height = element.clientHeight
-			map.fitBounds(bounds, { onComplete })
+			map.fitBounds(bounds, { overview, onComplete })
 		})
 		observer.observe(element)
 		return () => {
@@ -333,7 +444,14 @@ function TravelMap({
 	}
 	function toggle() {
 		if (!selected || !ready || readOnly) return
-		const next = toggleTravelVisit(record, index, selected.id)
+		saveRecord(toggleTravelVisit(record, index, selected.id))
+	}
+	function changeColor(color: TravelColorId | null) {
+		const region = selected || parent
+		if (!region || !ready || readOnly || loading || current?.error) return
+		saveRecord(setTravelRegionColor(record, index, region.id, color))
+	}
+	function saveRecord(next: TravelRecord) {
 		setRecord(next)
 		try {
 			localStorage.setItem(TRAVEL_KEY, JSON.stringify(next))
@@ -367,6 +485,14 @@ function TravelMap({
 		record.visitedDistrictIds.filter(
 			id => index.byId.get(id)?.level !== 'district',
 		).length + (record.unmappedTownIds?.length || 0)
+	const regionTitle = selected?.name || parent?.name || '대한민국'
+	const progressText = selected
+		? `${statusLabel(selected)} · ${parent?.name || ''}`
+		: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 시·군·구`
+	const activeRegion = selected || parent
+	const activeColor = travelColor(
+		activeRegion ? travelRegionColor(record, index, activeRegion.id) : 'orange',
+	)
 	return (
 		<main className='travel-mode' aria-label='나의 여행 지도'>
 			<header className='travel-header'>
@@ -452,113 +578,240 @@ function TravelMap({
 					</div>
 				)}
 			</section>
-			<section className='travel-card' aria-label='여행 지역과 방문 기록'>
-				<nav className='travel-breadcrumb' aria-label='여행 지역 단계'>
-					<button onClick={() => navigate([])}>대한민국</button>
-					{path.map((id, i) => (
-						<span key={id}>
-							<Icon name='chevron' className='small' />
-							<button onClick={() => navigate(path.slice(0, i + 1))}>
-								{index.byId.get(id)!.name}
-							</button>
+			<section
+				ref={drawer}
+				className='travel-card'
+				style={
+					{
+						'--travel-visit-color': activeColor.fill,
+						'--travel-visit-soft': activeColor.soft,
+					} as CSSProperties
+				}
+				data-open={drawerOpen}
+				aria-label='여행 지역과 방문 기록'
+				onKeyDown={event => {
+					if (mobile && drawerOpen && event.key === 'Escape') {
+						event.preventDefault()
+						setDrawerOpen(false)
+						drawerToggle.current?.focus({ preventScroll: true })
+					}
+				}}
+			>
+				<button
+					ref={drawerToggle}
+					type='button'
+					className='travel-drawer-toggle'
+					aria-label={`${regionTitle} 방문 기록 ${drawerOpen ? '접기' : '펼치기'}`}
+					aria-expanded={drawerOpen}
+					aria-controls='travel-drawer-content'
+					onClick={event => {
+						const dragged = suppressDrawerClick.current
+						suppressDrawerClick.current = false
+						if (dragged && event.detail > 0) return
+						setDrawerOpen(value => !value)
+					}}
+					onPointerDown={startDrawerDrag}
+					onPointerMove={moveDrawerDrag}
+					onPointerUp={event => finishDrawerDrag(event)}
+					onPointerCancel={event => finishDrawerDrag(event, true)}
+					onLostPointerCapture={event => finishDrawerDrag(event, true)}
+					onKeyDown={event => {
+						if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+							event.preventDefault()
+							setDrawerOpen(event.key === 'ArrowUp')
+						}
+					}}
+				>
+					<span className='travel-drawer-handle' aria-hidden='true' />
+					<span className='travel-drawer-summary'>
+						<span>
+							<strong>{regionTitle}</strong>
+							<span>
+								{current?.error || storageWarning || (!parent && overviewError)
+									? '안내를 확인해주세요'
+									: progressText}
+							</span>
 						</span>
-					))}
-				</nav>
-				<div className='travel-progress'>
-					<div>
-						<h2>{selected?.name || parent?.name || '대한민국'}</h2>
-						<p aria-live='polite'>
-							{selected
-								? `${statusLabel(selected)} · ${path.map(id => index.byId.get(id)!.name).join(' ')}`
-								: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 시·군·구`}
-						</p>
-					</div>
-				</div>
-				{selected ? (
-					<label className='travel-visited'>
-						<span>이 지역에 방문했어요</span>
-						<input
-							type='checkbox'
-							checked={record.visitedDistrictIds.includes(selected.id)}
-							disabled={!ready || readOnly || loading || !!current?.error}
-							onChange={toggle}
-						/>
-						<span className='travel-check' aria-hidden='true'>
-							✓
-						</span>
-					</label>
-				) : (
-					<p className='travel-instruction'>
-						지도에서 {nextLabel} 지역을 선택해 들어가 보세요.
-					</p>
-				)}
-				<div className='travel-region-picker'>
-					<label htmlFor='travel-region'>지역 선택</label>
-					<select
-						id='travel-region'
-						disabled={loading || !!current?.error}
-						{...form.register('region', {
-							onChange: event => choose(event.target.value),
-						})}
-					>
-						<option value=''>{nextLabel} 선택</option>
-						{regions.map(n => (
-							<option key={n.id} value={n.id}>
-								{n.name} · {statusLabel(n)}
-							</option>
+						<Icon name='chevron' />
+					</span>
+				</button>
+				<div
+					id='travel-drawer-content'
+					className='travel-drawer-content'
+					inert={mobile && !drawerOpen}
+					aria-hidden={mobile && !drawerOpen}
+				>
+					<nav className='travel-breadcrumb' aria-label='여행 지역 단계'>
+						<button onClick={() => navigate([])}>대한민국</button>
+						{path.map((id, i) => (
+							<span key={id}>
+								<Icon name='chevron' className='small' />
+								<button onClick={() => navigate(path.slice(0, i + 1))}>
+									{index.byId.get(id)!.name}
+								</button>
+							</span>
 						))}
-					</select>
-				</div>
-				{(loading || current?.error) && (
-					<div className='travel-data-status' role='status'>
-						{current?.error ||
-							(viewportKey !== key
-								? `${parent?.name || '대한민국'} 지도로 이동하고 있어요…`
-								: '지역 경계를 불러오고 있어요…')}
-						{current?.error && (
-							<button
-								className='text-button'
-								onClick={() => {
-									setData(null)
-									setAttempt(v => v + 1)
-								}}
-							>
-								다시 시도
-							</button>
-						)}
+					</nav>
+					<div className='travel-progress'>
+						<div>
+							<h2>{regionTitle}</h2>
+							<p aria-live='polite'>
+								{selected
+									? `${statusLabel(selected)} · ${path.map(id => index.byId.get(id)!.name).join(' ')}`
+									: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 시·군·구`}
+							</p>
+						</div>
 					</div>
-				)}
-				<div className='travel-legend' aria-label='방문 상태 범례'>
-					<span>
-						<i data-state='none' />
-						미방문
-					</span>
-					<span>
-						<i data-state='partial' />
-						일부 방문
-					</span>
-					<span>
-						<i data-state='all' />
-						전체 방문
-					</span>
+					{selected ? (
+						<label className='travel-visited'>
+							<span>이 지역에 방문했어요</span>
+							<input
+								type='checkbox'
+								checked={record.visitedDistrictIds.includes(selected.id)}
+								disabled={!ready || readOnly || loading || !!current?.error}
+								onChange={toggle}
+							/>
+							<span className='travel-check' aria-hidden='true'>
+								✓
+							</span>
+						</label>
+					) : (
+						<p className='travel-instruction'>
+							지도에서 {nextLabel} 지역을 선택해 들어가 보세요.
+						</p>
+					)}
+					{activeRegion && (
+						<div
+							className='travel-color-picker'
+							role='group'
+							aria-label={`${regionTitle} 지도 색상`}
+						>
+							<div className='travel-color-heading'>
+								<span>
+									지도 색상 <strong>{activeColor.name}</strong>
+								</span>
+								{record.regionColors?.[activeRegion.id] && (
+									<button
+										type='button'
+										className='text-button'
+										disabled={!ready || readOnly || loading || !!current?.error}
+										onClick={() => changeColor(null)}
+									>
+										{selected ? '시·도 색상 따르기' : '자동 색상 사용'}
+									</button>
+								)}
+							</div>
+							<div className='travel-color-options'>
+								{TRAVEL_COLORS.map(color => (
+									<button
+										key={color.id}
+										type='button'
+										aria-label={`${color.name} 색상`}
+										aria-pressed={activeColor.id === color.id}
+										disabled={!ready || readOnly || loading || !!current?.error}
+										title={color.name}
+										onClick={() => changeColor(color.id)}
+									>
+										<span style={{ background: color.fill }} aria-hidden='true'>
+											{activeColor.id === color.id ? '✓' : ''}
+										</span>
+									</button>
+								))}
+							</div>
+							<p>
+								{selected
+									? '방문 체크한 지역에 이 색상이 표시돼요.'
+									: '시·군·구의 기본색이에요. 개별 지정 색상은 유지돼요.'}
+							</p>
+						</div>
+					)}
+					<div className='travel-region-picker'>
+						<label htmlFor='travel-region'>지역 선택</label>
+						<select
+							id='travel-region'
+							disabled={loading || !!current?.error}
+							{...form.register('region', {
+								onChange: event => choose(event.target.value),
+							})}
+						>
+							<option value=''>{nextLabel} 선택</option>
+							{regions.map(n => (
+								<option key={n.id} value={n.id}>
+									{n.name} · {statusLabel(n)}
+								</option>
+							))}
+						</select>
+					</div>
+					{(loading || current?.error) && (
+						<div className='travel-data-status' role='status'>
+							{current?.error ||
+								(viewportKey !== key
+									? `${parent?.name || '대한민국'} 지도로 이동하고 있어요…`
+									: '지역 경계를 불러오고 있어요…')}
+							{current?.error && (
+								<button
+									className='text-button'
+									onClick={() => {
+										setData(null)
+										setAttempt(v => v + 1)
+									}}
+								>
+									다시 시도
+								</button>
+							)}
+						</div>
+					)}
+					{!parent && (overviewLoading || overviewError) && (
+						<div className='travel-data-status' role='status'>
+							{overviewError || '전국 시·군·구 경계를 불러오고 있어요…'}
+							{overviewError && (
+								<button
+									type='button'
+									className='text-button'
+									onClick={() => setOverviewAttempt(value => value + 1)}
+								>
+									전국 시·군·구 경계 다시 불러오기
+								</button>
+							)}
+						</div>
+					)}
+					<div className='travel-legend' aria-label='방문 상태 범례'>
+						<span>
+							<i data-state='none' />
+							미방문
+						</span>
+						<span>
+							<i data-state='partial' />
+							일부 방문
+						</span>
+						<span>
+							<i data-state='all' />
+							전체 방문
+						</span>
+					</div>
+					{storageWarning && (
+						<p className='travel-warning' role='status'>
+							{storageWarning}
+						</p>
+					)}
+					{unknown > 0 && (
+						<p className='travel-warning'>
+							현재 경계에서 찾지 못한 {unknown}개 기록은 원본으로 보관하고
+							있어요.
+						</p>
+					)}
+					<p className='travel-source'>
+						SGIS {index.source.date} 기준 · 이 브라우저에 저장
+						<br />
+						<a
+							href='/travel/SOURCE.md'
+							target='_blank'
+							rel='noopener noreferrer'
+						>
+							경계 데이터 출처
+						</a>
+					</p>
 				</div>
-				{storageWarning && (
-					<p className='travel-warning' role='status'>
-						{storageWarning}
-					</p>
-				)}
-				{unknown > 0 && (
-					<p className='travel-warning'>
-						현재 경계에서 찾지 못한 {unknown}개 기록은 원본으로 보관하고 있어요.
-					</p>
-				)}
-				<p className='travel-source'>
-					SGIS {index.source.date} 기준 · 이 브라우저에 저장
-					<br />
-					<a href='/travel/SOURCE.md' target='_blank' rel='noopener noreferrer'>
-						경계 데이터 출처
-					</a>
-				</p>
 			</section>
 		</main>
 	)

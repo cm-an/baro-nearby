@@ -60,7 +60,11 @@ export type OsmElement = {
 export type MapController = {
 	fitBounds: (
 		bounds: import('./travel').Bounds,
-		options?: { animate?: boolean; onComplete?: () => void },
+		options?: {
+			animate?: boolean
+			overview?: boolean
+			onComplete?: () => void
+		},
 	) => void
 	showRegions: (
 		regions: import('./travel').RegionDrawing[],
