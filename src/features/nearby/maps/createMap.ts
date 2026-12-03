@@ -4,6 +4,7 @@ import {
 	travelZoomRange,
 	travelColor,
 	DEFAULT_TRAVEL_COLOR,
+	KOREA_PAN_BOUNDS,
 	regionBounds,
 	type RegionDrawing,
 } from '../model/travel'
@@ -36,12 +37,20 @@ export async function createMap(
 		return createKakaoMap(container, center, onMove, onClear, signal, key)
 	const L = await import('leaflet')
 	signal.throwIfAborted()
+	const panBounds = options.plain
+		? L.latLngBounds([
+				[KOREA_PAN_BOUNDS[1], KOREA_PAN_BOUNDS[0]],
+				[KOREA_PAN_BOUNDS[3], KOREA_PAN_BOUNDS[2]],
+			])
+		: undefined
 	const map = L.map(container, {
 		zoomControl: false,
 		minZoom: options.plain ? 4 : 6,
 		maxZoom: 19,
 		zoomSnap: options.plain ? 0 : 1,
 		bounceAtZoomLimits: !options.plain,
+		maxBounds: panBounds,
+		maxBoundsViscosity: options.plain ? 1 : 0,
 		attributionControl: !options.plain,
 	}).setView([center.lat, center.lng], 15)
 	if (!options.plain) {

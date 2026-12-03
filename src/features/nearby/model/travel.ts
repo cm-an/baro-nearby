@@ -1,6 +1,8 @@
 export type Bounds = [number, number, number, number]
 // Presentation frame only; administrative bounds and offshore geometry stay intact.
 export const KOREA_OVERVIEW_BOUNDS: Bounds = [126, 33.05, 129.7, 38.75]
+// Movement frame includes offshore islands and keeps the overview's longitude center.
+export const KOREA_PAN_BOUNDS: Bounds = [123.25, 31.5, 132.45, 40]
 export type RegionLevel = 'province' | 'district' | 'town'
 export type Region = {
 	id: string

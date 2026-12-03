@@ -15,6 +15,8 @@ import {
 	canSelectTravelRegion,
 	travelZoomRange,
 	travelPinchZoom,
+	KOREA_PAN_BOUNDS,
+	KOREA_OVERVIEW_BOUNDS,
 	TRAVEL_PROVINCE_COLORS,
 	travelColor,
 	travelRegionDefaultColor,
@@ -84,6 +86,15 @@ test('공식 2025년 2분기 실제 자산의 계층·모든 경계 파일과 �
 	assert.equal(index.nodes.filter(n => n.level === 'province').length, 17)
 	assert.equal(index.nodes.filter(n => n.level === 'district').length, 252)
 	assert.equal(index.nodes.filter(n => n.level === 'town').length, 3559)
+	for (const bounds of [
+		KOREA_OVERVIEW_BOUNDS,
+		...index.nodes.map(n => n.bounds),
+	]) {
+		assert.ok(bounds[0] >= KOREA_PAN_BOUNDS[0])
+		assert.ok(bounds[1] >= KOREA_PAN_BOUNDS[1])
+		assert.ok(bounds[2] <= KOREA_PAN_BOUNDS[2])
+		assert.ok(bounds[3] <= KOREA_PAN_BOUNDS[3])
+	}
 	for (const [parent, children] of index.children) {
 		const raw = JSON.parse(
 			readFileSync(
