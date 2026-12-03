@@ -82,9 +82,12 @@ export function travelColor(id: TravelColorId) {
 				soft: '#f1f5f7',
 			}
 }
-export function travelZoomRange(fitZoom: number) {
+export function travelZoomRange(fitZoom: number, overview = false) {
 	const fitted = Math.max(4, Math.min(19, fitZoom))
-	return { minZoom: Math.max(4, fitted - 1), maxZoom: Math.min(19, fitted + 2) }
+	return {
+		minZoom: overview ? fitted : Math.max(4, fitted - 1),
+		maxZoom: Math.min(19, fitted + 2),
+	}
 }
 export function travelPinchZoom(
 	zoom: number,

@@ -247,6 +247,7 @@ export async function createMap(
 							false,
 							padding.paddingTopLeft.add(padding.paddingBottomRight),
 						),
+						overview,
 					)
 				: null
 			const complete = () => {

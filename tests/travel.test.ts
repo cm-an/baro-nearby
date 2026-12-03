@@ -24,6 +24,12 @@ import {
 
 test('자동 맞춤 배율을 기준으로 수동 줌 범위를 제한하고 전체 한계를 넘지 않는다', () => {
 	assert.deepEqual(travelZoomRange(7.25), { minZoom: 6.25, maxZoom: 9.25 })
+	const overview = travelZoomRange(7.25, true)
+	assert.deepEqual(overview, { minZoom: 7.25, maxZoom: 9.25 })
+	assert.equal(travelPinchZoom(8.25, 10000, overview), 7.25)
+	assert.ok(travelPinchZoom(overview.minZoom, -1, overview) > overview.minZoom)
+	assert.deepEqual(travelZoomRange(4, true), { minZoom: 4, maxZoom: 6 })
+	assert.deepEqual(travelZoomRange(19, true), { minZoom: 19, maxZoom: 19 })
 	assert.deepEqual(travelZoomRange(4), { minZoom: 4, maxZoom: 6 })
 	assert.deepEqual(travelZoomRange(18.5), { minZoom: 17.5, maxZoom: 19 })
 	assert.deepEqual(travelZoomRange(19), { minZoom: 18, maxZoom: 19 })
