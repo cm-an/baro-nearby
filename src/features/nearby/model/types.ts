@@ -58,7 +58,10 @@ export type OsmElement = {
 	tags?: Record<string, string>
 }
 export type MapController = {
-	fitBounds: (bounds: import('./travel').Bounds) => void
+	fitBounds: (
+		bounds: import('./travel').Bounds,
+		options?: { animate?: boolean; onComplete?: () => void },
+	) => void
 	showRegions: (
 		regions: import('./travel').RegionDrawing[],
 		select: (id: string) => void,

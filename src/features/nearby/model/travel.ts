@@ -30,13 +30,28 @@ export type RegionDrawing = {
 	geometry: RegionGeometry
 	state: VisitState
 	selected: boolean
+	context?: boolean
+	interactive?: boolean
+}
+export function canSelectTravelRegion(
+	region: Region | undefined,
+	parentId: string | null,
+) {
+	return (
+		!!region &&
+		(region.level === 'province'
+			? region.id !== parentId
+			: region.level === 'district' && region.parentId === parentId)
+	)
 }
 export type TravelRecord = {
-	version: 1
+	version: 2
 	boundaryVersion: string
-	visitedTownIds: string[]
+	visitedDistrictIds: string[]
+	unmappedTownIds?: string[]
 }
-export const TRAVEL_KEY = 'baro.travel.v1'
+export const TRAVEL_KEY = 'baro.travel.v2'
+export const LEGACY_TRAVEL_KEY = 'baro.travel.v1'
 const isObject = (v: unknown): v is Record<string, unknown> =>
 	!!v && typeof v === 'object' && !Array.isArray(v)
 const validId = (v: unknown): v is string =>
@@ -107,7 +122,7 @@ export function parseTravelIndex(raw: unknown): TravelIndex {
 		)
 			throw new Error('지역의 상하위 관계를 확인할 수 없어요.')
 		children.set(node.parentId, [...(children.get(node.parentId) || []), node])
-		if (node.level === 'town') {
+		if (node.level === 'district') {
 			let current: Region | undefined = node
 			while (current) {
 				totals.set(current.id, (totals.get(current.id) || 0) + 1)
@@ -115,7 +130,7 @@ export function parseTravelIndex(raw: unknown): TravelIndex {
 			}
 		}
 	}
-	if (nodes.some(n => !totals.get(n.id)))
+	if (nodes.some(n => n.level !== 'town' && !children.get(n.id)?.length))
 		throw new Error('하위 지역 정보가 누락되었어요.')
 	return {
 		version: 1,
@@ -142,7 +157,7 @@ export function visitCounts(
 	const counts = new Map<string, number>()
 	for (const id of new Set(ids)) {
 		let node = index.byId.get(id)
-		if (node?.level !== 'town') continue
+		if (node?.level !== 'district') continue
 		while (node) {
 			counts.set(node.id, (counts.get(node.id) || 0) + 1)
 			node = node.parentId ? index.byId.get(node.parentId) : undefined
@@ -164,42 +179,83 @@ export const visitLabel = {
 }
 export function restoreTravelRecord(
 	raw: string | null,
-	boundaryVersion: string,
-) {
+	index: TravelIndex,
+	legacyRaw: string | null = null,
+): {
+	record: TravelRecord
+	readOnly: boolean
+	warning: string
+	migrated: boolean
+} {
 	const empty: TravelRecord = {
-		version: 1,
-		boundaryVersion,
-		visitedTownIds: [],
+		version: 2,
+		boundaryVersion: index.boundaryVersion,
+		visitedDistrictIds: [],
+	}
+	const readIds = (value: unknown): string[] => {
+		if (!Array.isArray(value) || value.length > 20000 || !value.every(validId))
+			throw new Error('Invalid saved IDs')
+		return [...new Set(value)]
 	}
 	try {
-		if (raw === null) return { record: empty, readOnly: false, warning: '' }
-		const v: unknown = JSON.parse(raw)
+		if (raw === null && legacyRaw === null)
+			return { record: empty, readOnly: false, warning: '', migrated: false }
+		const legacy = raw === null
+		const v: unknown = JSON.parse((legacy ? legacyRaw : raw)!)
 		if (
 			!isObject(v) ||
-			v.version !== 1 ||
+			v.version !== (legacy ? 1 : 2) ||
 			typeof v.boundaryVersion !== 'string' ||
-			!Array.isArray(v.visitedTownIds) ||
-			v.visitedTownIds.length > 20000 ||
-			!v.visitedTownIds.every(validId)
+			!v.boundaryVersion
 		)
 			throw new Error()
-		const record: TravelRecord = {
-			version: 1,
-			boundaryVersion: v.boundaryVersion,
-			visitedTownIds: [...new Set(v.visitedTownIds)],
+		let record: TravelRecord
+		if (legacy) {
+			const towns = readIds(v.visitedTownIds)
+			const districts = new Set<string>(),
+				unmapped: string[] = []
+			for (const id of towns) {
+				const town = index.byId.get(id)
+				if (
+					v.boundaryVersion === index.boundaryVersion &&
+					town?.level === 'town' &&
+					town.parentId
+				)
+					districts.add(town.parentId)
+				else unmapped.push(id)
+			}
+			record = {
+				version: 2,
+				boundaryVersion: v.boundaryVersion,
+				visitedDistrictIds: [...districts],
+				...(unmapped.length ? { unmappedTownIds: unmapped } : {}),
+			}
+		} else {
+			const unmapped =
+				v.unmappedTownIds === undefined ? [] : readIds(v.unmappedTownIds)
+			record = {
+				version: 2,
+				boundaryVersion: v.boundaryVersion,
+				visitedDistrictIds: readIds(v.visitedDistrictIds),
+				...(unmapped.length ? { unmappedTownIds: unmapped } : {}),
+			}
 		}
+		const readOnly = v.boundaryVersion !== index.boundaryVersion
 		return {
 			record,
-			readOnly: v.boundaryVersion !== boundaryVersion,
-			warning:
-				v.boundaryVersion !== boundaryVersion
-					? '경계 기준이 달라 이전 기록을 보관 중이에요. 기록 이관이 확인될 때까지 수정할 수 없어요.'
+			readOnly,
+			migrated: legacy && !readOnly,
+			warning: readOnly
+				? '경계 기준이 달라 이전 기록을 보관 중이에요. 기록 이관이 확인될 때까지 수정할 수 없어요.'
+				: legacy && record.visitedDistrictIds.length
+					? '이전 읍·면·동 기록을 소속 시·군·구의 방문 기록으로 옮겼어요.'
 					: '',
 		}
 	} catch {
 		return {
 			record: empty,
 			readOnly: true,
+			migrated: false,
 			warning:
 				'이전 방문 기록을 읽지 못했어요. 원본을 보관하기 위해 새 기록 저장을 멈췄어요.',
 		}
@@ -212,14 +268,13 @@ export function toggleTravelVisit(
 ): TravelRecord {
 	if (record.boundaryVersion !== index.boundaryVersion)
 		throw new Error('경계 기준을 확인해주세요.')
-	if (index.byId.get(id)?.level !== 'town')
-		throw new Error('읍·면·동에서 방문 여부를 체크해주세요.')
+	if (index.byId.get(id)?.level !== 'district')
+		throw new Error('시·군·구에서 방문 여부를 체크해주세요.')
 	return {
-		version: 1,
-		boundaryVersion: record.boundaryVersion,
-		visitedTownIds: record.visitedTownIds.includes(id)
-			? record.visitedTownIds.filter(v => v !== id)
-			: [...record.visitedTownIds, id],
+		...record,
+		visitedDistrictIds: record.visitedDistrictIds.includes(id)
+			? record.visitedDistrictIds.filter(v => v !== id)
+			: [...record.visitedDistrictIds, id],
 	}
 }
 function validRing(raw: unknown): boolean {
@@ -286,6 +341,7 @@ export function parseTravelGeometry(
 	})
 }
 const assetCache = new Map<string, unknown>()
+const geometryCache = new Map<string, RegionFeature[]>()
 async function loadAsset(path: string, signal: AbortSignal) {
 	if (assetCache.has(path)) return assetCache.get(path)
 	const response = await fetch(path, { signal })
@@ -310,11 +366,15 @@ export async function loadTravelGeometry(
 	parentId: string | null,
 	signal: AbortSignal,
 ) {
-	if (parentId !== null && !index.byId.has(parentId))
-		throw new Error('지역을 확인해주세요.')
+	if (parentId !== null && index.byId.get(parentId)?.level !== 'province')
+		throw new Error('시·도에서 시·군·구를 선택해주세요.')
 	const path = `/travel/geometry/${parentId || 'korea'}.json?v=${encodeURIComponent(index.boundaryVersion)}`
+	signal.throwIfAborted()
+	const cached = geometryCache.get(path)
+	if (cached) return cached
 	const raw = await loadAsset(path, signal),
 		features = parseTravelGeometry(raw, index.children.get(parentId) || [])
 	assetCache.set(path, raw)
+	geometryCache.set(path, features)
 	return features
 }

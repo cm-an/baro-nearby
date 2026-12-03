@@ -7,8 +7,10 @@ import { createMap } from '../maps/createMap'
 import type { MapController } from '../model/types'
 import {
 	TRAVEL_KEY,
+	LEGACY_TRAVEL_KEY,
 	loadTravelIndex,
 	loadTravelGeometry,
+	canSelectTravelRegion,
 	regionBounds,
 	restoreTravelRecord,
 	toggleTravelVisit,
@@ -17,11 +19,13 @@ import {
 	visitState,
 	type Region,
 	type RegionFeature,
+	type RegionDrawing,
 	type TravelIndex,
 	type TravelRecord,
 } from '../model/travel'
 
 let volatileRecord: TravelRecord | null = null
+type TravelLayer = { key: string; features: RegionFeature[]; error?: string }
 
 export default function TravelMode({ onClose }: { onClose: () => void }) {
 	const [index, setIndex] = useState<TravelIndex | null>(null)
@@ -74,20 +78,20 @@ function TravelMap({
 	const container = useRef<HTMLDivElement>(null)
 	const backButton = useRef<HTMLButtonElement>(null)
 	const [map, setMap] = useState<MapController | null>(null)
+	const fittedMap = useRef<MapController | null>(null)
 	const [mapError, setMapError] = useState('')
 	const [mapAttempt, setMapAttempt] = useState(0)
 	const [path, setPath] = useState<string[]>([])
 	const [selectedId, setSelectedId] = useState<string | null>(null)
-	const [data, setData] = useState<{
-		key: string
-		features: RegionFeature[]
-		error?: string
-	} | null>(null)
+	const [data, setData] = useState<TravelLayer | null>(null)
+	const [displayed, setDisplayed] = useState<TravelLayer | null>(null)
+	const [country, setCountry] = useState<RegionFeature[]>([])
+	const [viewportKey, setViewportKey] = useState<string | null>(null)
 	const [attempt, setAttempt] = useState(0)
 	const [record, setRecord] = useState<TravelRecord>({
-		version: 1,
+		version: 2,
 		boundaryVersion: index.boundaryVersion,
-		visitedTownIds: [],
+		visitedDistrictIds: [],
 	})
 	const [ready, setReady] = useState(false)
 	const [readOnly, setReadOnly] = useState(false)
@@ -96,27 +100,21 @@ function TravelMap({
 	const parentId = path[path.length - 1] || null
 	const key = parentId || 'korea'
 	const parent = parentId ? index.byId.get(parentId)! : null
-	const sameExtent = (a: Region, b: Region) =>
-		a.bounds.every((v, i) => Math.abs(v - b.bounds[i]) < 0.0001)
-	const duplicate =
-		path.length === 2 &&
-		sameExtent(index.byId.get(path[0])!, index.byId.get(path[1])!)
-	const visiblePath = duplicate ? path.slice(0, 1) : path
 	const selected = selectedId ? index.byId.get(selectedId) : undefined
 	const regions = index.children.get(parentId) || []
 	const counts = useMemo(
-		() => visitCounts(index, record.visitedTownIds),
+		() => visitCounts(index, record.visitedDistrictIds),
 		[index, record],
 	)
 	const provinces = index.children.get(null)!
 	const total = parent
 		? index.totals.get(parent.id)!
-		: index.nodes.filter(n => n.level === 'town').length
+		: index.nodes.filter(n => n.level === 'district').length
 	const visited = parent
 		? counts.get(parent.id) || 0
 		: provinces.reduce((sum, p) => sum + (counts.get(p.id) || 0), 0)
 	const current = data?.key === key ? data : null
-	const loading = !current
+	const loading = !current || (!current.error && displayed?.key !== key)
 	const events = useRef({ choose, clear: () => setSelectedId(null) })
 	events.current = { choose, clear: () => setSelectedId(null) }
 	useEffect(() => {
@@ -130,13 +128,20 @@ function TravelMap({
 			return
 		}
 		try {
+			const saved = localStorage.getItem(TRAVEL_KEY)
 			const restored = restoreTravelRecord(
-				localStorage.getItem(TRAVEL_KEY),
-				index.boundaryVersion,
+				saved,
+				index,
+				saved === null ? localStorage.getItem(LEGACY_TRAVEL_KEY) : null,
 			)
 			setRecord(restored.record)
 			setReadOnly(restored.readOnly)
 			setStorageWarning(restored.warning)
+			if (restored.migrated) {
+				volatileRecord = restored.record
+				localStorage.setItem(TRAVEL_KEY, JSON.stringify(restored.record))
+				volatileRecord = null
+			}
 		} catch {
 			setStorageWarning(
 				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
@@ -184,7 +189,10 @@ function TravelMap({
 		}, 20000)
 		loadTravelGeometry(index, parentId, controller.signal)
 			.then(features => {
-				if (!controller.signal.aborted) setData({ key, features })
+				if (!controller.signal.aborted) {
+					setData({ key, features })
+					if (parentId === null) setCountry(features)
+				}
 			})
 			.catch(error => {
 				if (!controller.signal.aborted || timedOut)
@@ -208,51 +216,94 @@ function TravelMap({
 		form.reset({ region: selectedId || '' })
 	}, [parentId, selectedId, form.reset])
 	useEffect(() => {
+		if (current && !current.error && viewportKey === key) setDisplayed(current)
+	}, [current, viewportKey, key])
+	useEffect(() => {
 		if (!map) return
-		const features = current?.error ? [] : current?.features || []
+		const draw = (feature: RegionFeature, context = false): RegionDrawing => {
+			const region = index.byId.get(feature.properties.id)!
+			return {
+				region,
+				geometry: feature.geometry,
+				state: visitState(
+					counts.get(region.id) || 0,
+					index.totals.get(region.id)!,
+				),
+				selected:
+					selectedId === region.id ||
+					(displayed?.key !== key && region.id === parentId),
+				context,
+				interactive:
+					canSelectTravelRegion(region, parentId) &&
+					(region.level === 'province' || !loading),
+			}
+		}
 		map.showRegions(
-			features.map(feature => {
-				const region = index.byId.get(feature.properties.id)!
-				return {
-					region,
-					geometry: feature.geometry,
-					state: visitState(
-						counts.get(region.id) || 0,
-						index.totals.get(region.id)!,
-					),
-					selected: selectedId === region.id,
-				}
-			}),
+			[
+				...(displayed && displayed.key !== 'korea'
+					? country.map(feature => draw(feature, true))
+					: []),
+				...(displayed?.features || []).map(feature => draw(feature)),
+			],
 			id => events.current.choose(id),
 		)
-	}, [map, current, index, counts, selectedId])
+	}, [
+		map,
+		displayed,
+		country,
+		index,
+		counts,
+		selectedId,
+		parentId,
+		key,
+		loading,
+	])
 	useEffect(() => {
 		if (!map || !container.current) return
+		let active = true
+		const onComplete = () => {
+			if (active) setViewportKey(key)
+		}
+		setViewportKey(null)
+		const element = container.current
 		const bounds = selected?.bounds || parent?.bounds || regionBounds(provinces)
-		map.fitBounds(bounds)
-		const observer = new ResizeObserver(() => map.fitBounds(bounds))
-		observer.observe(container.current)
-		return () => observer.disconnect()
-	}, [map, parent, provinces, selected])
+		map.fitBounds(bounds, { animate: fittedMap.current === map, onComplete })
+		fittedMap.current = map
+		let width = element.clientWidth
+		let height = element.clientHeight
+		const observer = new ResizeObserver(() => {
+			if (width === element.clientWidth && height === element.clientHeight)
+				return
+			width = element.clientWidth
+			height = element.clientHeight
+			map.fitBounds(bounds, { onComplete })
+		})
+		observer.observe(element)
+		return () => {
+			active = false
+			observer.disconnect()
+		}
+	}, [map, parent, provinces, selected, key])
 	function navigate(next: string[]) {
 		setPath(next)
 		setSelectedId(null)
 	}
 	function choose(id: string) {
 		const region = index.byId.get(id)
-		if (
-			!region ||
-			region.parentId !== parentId ||
-			!current?.features.length ||
-			current.error
-		)
-			return
-		if (region.level === 'town') {
+		if (!region || !canSelectTravelRegion(region, parentId)) return
+		if (region.level === 'district') {
+			if (
+				loading ||
+				current?.error ||
+				!current?.features.some(feature => feature.properties.id === id)
+			)
+				return
 			setSelectedId(id)
 			return
 		}
+		if (!country.some(feature => feature.properties.id === id)) return
 		const children = index.children.get(id) || []
-		const next = [...path, id]
+		navigate([id])
 		if (
 			region.level === 'province' &&
 			children.length === 1 &&
@@ -260,8 +311,7 @@ function TravelMap({
 				(v, i) => Math.abs(v - children[0].bounds[i]) < 0.0001,
 			)
 		)
-			next.push(children[0].id)
-		navigate(next)
+			setSelectedId(children[0].id)
 	}
 	function toggle() {
 		if (!selected || !ready || readOnly) return
@@ -278,22 +328,19 @@ function TravelMap({
 			)
 		}
 	}
-	const nextLabel = !parent
-		? '시·도'
-		: parent.level === 'province'
-			? '시·군·구'
-			: '읍·면·동'
+	const nextLabel = !parent ? '시·도' : '시·군·구'
 	const statusLabel = (region: Region) =>
-		region.level === 'town'
+		region.level === 'district'
 			? counts.get(region.id)
 				? '방문'
 				: '미방문'
 			: visitLabel[
 					visitState(counts.get(region.id) || 0, index.totals.get(region.id)!)
 				]
-	const unknown = record.visitedTownIds.filter(
-		id => index.byId.get(id)?.level !== 'town',
-	).length
+	const unknown =
+		record.visitedDistrictIds.filter(
+			id => index.byId.get(id)?.level !== 'district',
+		).length + (record.unmappedTownIds?.length || 0)
 	return (
 		<main className='travel-mode' aria-label='나의 여행 지도'>
 			<header className='travel-header'>
@@ -312,6 +359,16 @@ function TravelMap({
 					id='travel-map'
 					aria-label='지역을 선택하는 여행 지도'
 				/>
+				{(selected || parent) && (
+					<div
+						className='travel-region-floating'
+						role='status'
+						aria-atomic='true'
+					>
+						{selected && parent && <span>{parent.name}</span>}
+						<strong>{selected?.name || parent!.name}</strong>
+					</div>
+				)}
 				<div className='travel-map-controls'>
 					<button
 						className='travel-mode-button'
@@ -351,14 +408,10 @@ function TravelMap({
 			<section className='travel-card' aria-label='여행 지역과 방문 기록'>
 				<nav className='travel-breadcrumb' aria-label='여행 지역 단계'>
 					<button onClick={() => navigate([])}>대한민국</button>
-					{visiblePath.map((id, i) => (
+					{path.map((id, i) => (
 						<span key={id}>
 							<Icon name='chevron' className='small' />
-							<button
-								onClick={() =>
-									navigate(duplicate ? path : path.slice(0, i + 1))
-								}
-							>
+							<button onClick={() => navigate(path.slice(0, i + 1))}>
 								{index.byId.get(id)!.name}
 							</button>
 						</span>
@@ -366,15 +419,11 @@ function TravelMap({
 				</nav>
 				<div className='travel-progress'>
 					<div>
-						<h2>
-							{selected?.name ||
-								index.byId.get(visiblePath[visiblePath.length - 1])?.name ||
-								'대한민국'}
-						</h2>
+						<h2>{selected?.name || parent?.name || '대한민국'}</h2>
 						<p aria-live='polite'>
 							{selected
-								? `${statusLabel(selected)} · ${visiblePath.map(id => index.byId.get(id)!.name).join(' ')}`
-								: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 동네`}
+								? `${statusLabel(selected)} · ${path.map(id => index.byId.get(id)!.name).join(' ')}`
+								: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 시·군·구`}
 						</p>
 					</div>
 					{path.length > 0 && (
@@ -382,7 +431,7 @@ function TravelMap({
 							className='text-button'
 							onClick={() => {
 								if (selectedId) setSelectedId(null)
-								else navigate(duplicate ? [] : path.slice(0, -1))
+								else navigate(path.slice(0, -1))
 							}}
 						>
 							한 단계 위로
@@ -391,11 +440,11 @@ function TravelMap({
 				</div>
 				{selected ? (
 					<label className='travel-visited'>
-						<span>이 동네에 방문했어요</span>
+						<span>이 지역에 방문했어요</span>
 						<input
 							type='checkbox'
-							checked={record.visitedTownIds.includes(selected.id)}
-							disabled={!ready || readOnly}
+							checked={record.visitedDistrictIds.includes(selected.id)}
+							disabled={!ready || readOnly || loading || !!current?.error}
 							onChange={toggle}
 						/>
 						<span className='travel-check' aria-hidden='true'>
@@ -426,7 +475,10 @@ function TravelMap({
 				</div>
 				{(loading || current?.error) && (
 					<div className='travel-data-status' role='status'>
-						{current?.error || '지역 경계를 불러오고 있어요…'}
+						{current?.error ||
+							(viewportKey !== key
+								? `${parent?.name || '대한민국'} 지도로 이동하고 있어요…`
+								: '지역 경계를 불러오고 있어요…')}
 						{current?.error && (
 							<button
 								className='text-button'
