@@ -27,25 +27,60 @@ export type TravelIndex = {
 	totals: Map<string, number>
 }
 export type VisitState = 'none' | 'partial' | 'all'
-export const TRAVEL_COLORS = [
-	{ id: 'orange', name: '주황', fill: '#ef512e', soft: '#ffd8c7' },
-	{ id: 'red', name: '빨강', fill: '#d94b60', soft: '#f8d7de' },
-	{ id: 'amber', name: '노랑', fill: '#c88b16', soft: '#fae7ba' },
-	{ id: 'lime', name: '연두', fill: '#819d2c', soft: '#e8efc7' },
-	{ id: 'green', name: '초록', fill: '#2f9469', soft: '#cceadb' },
-	{ id: 'teal', name: '청록', fill: '#238e91', soft: '#cce9e9' },
-	{ id: 'sky', name: '하늘', fill: '#348bc7', soft: '#d2e9f7' },
-	{ id: 'blue', name: '파랑', fill: '#4e67c8', soft: '#dce2fa' },
-	{ id: 'violet', name: '보라', fill: '#8960bd', soft: '#e8dbf6' },
-	{ id: 'pink', name: '분홍', fill: '#ca64a1', soft: '#f5dced' },
+export const TRAVEL_PROVINCE_COLORS = [
+	{ id: '11', name: '서울 블루', fill: '#b6cff0', soft: '#e9f0fa' },
+	{ id: '21', name: '부산 페리윙클', fill: '#c0cbec', soft: '#edf0fa' },
+	{ id: '22', name: '대구 모브', fill: '#dfc7db', soft: '#f6eef5' },
+	{ id: '23', name: '인천 씨폼', fill: '#b9ded5', soft: '#eaf5f2' },
+	{ id: '24', name: '광주 샌드', fill: '#e5d99e', soft: '#f7f3e2' },
+	{ id: '25', name: '대전 라일락', fill: '#d9c5e4', soft: '#f3edf7' },
+	{ id: '26', name: '울산 피스타치오', fill: '#d7e5bb', soft: '#f2f7eb' },
+	{ id: '29', name: '세종 스카이', fill: '#b9e0ec', soft: '#eaf6fa' },
+	{ id: '31', name: '경기 라벤더', fill: '#d0c4ed', soft: '#f0edfa' },
+	{ id: '32', name: '강원 민트', fill: '#b8ddb7', soft: '#eaf5e9' },
+	{ id: '33', name: '충북 버터', fill: '#f0d69d', soft: '#fbf3e2' },
+	{ id: '34', name: '충남 피치', fill: '#f2c8ab', soft: '#fbefe6' },
+	{ id: '35', name: '전북 세이지', fill: '#cddda8', soft: '#f0f5e5' },
+	{ id: '36', name: '전남 아쿠아', fill: '#a9d8cd', soft: '#e5f3ef' },
+	{ id: '37', name: '경북 미스트', fill: '#b6d9e7', soft: '#e9f4f8' },
+	{ id: '38', name: '경남 애프리콧', fill: '#f1d5ac', soft: '#fbf2e6' },
+	{ id: '39', name: '제주 로즈', fill: '#ebcada', soft: '#f9eff4' },
 ] as const
-export type TravelColorId = (typeof TRAVEL_COLORS)[number]['id']
-export const DEFAULT_TRAVEL_COLOR: TravelColorId = 'orange'
-function isTravelColor(value: unknown): value is TravelColorId {
-	return TRAVEL_COLORS.some(color => color.id === value)
+export const TRAVEL_CUSTOM_COLOR = {
+	id: 'red',
+	name: '빨강 강조',
+	fill: '#d94b60',
+	soft: '#f8d7de',
+} as const
+export type TravelColorId =
+	(typeof TRAVEL_PROVINCE_COLORS)[number]['id'] | 'red' | 'default'
+export const DEFAULT_TRAVEL_COLOR: TravelColorId = 'default'
+// Keep previous preferences readable without rewriting or discarding saved records.
+const storedColorIds = [
+	'orange',
+	'red',
+	'amber',
+	'lime',
+	'green',
+	'teal',
+	'sky',
+	'blue',
+	'violet',
+	'pink',
+] as const
+type StoredTravelColorId = (typeof storedColorIds)[number]
+function isTravelColor(value: unknown): value is StoredTravelColorId {
+	return storedColorIds.includes(value as StoredTravelColorId)
 }
 export function travelColor(id: TravelColorId) {
-	return TRAVEL_COLORS.find(color => color.id === id) || TRAVEL_COLORS[0]
+	return id === 'red'
+		? TRAVEL_CUSTOM_COLOR
+		: TRAVEL_PROVINCE_COLORS.find(color => color.id === id) || {
+				id: 'default',
+				name: '기본 파스텔',
+				fill: '#d2dde4',
+				soft: '#f1f5f7',
+			}
 }
 export function travelZoomRange(fitZoom: number) {
 	const fitted = Math.max(4, Math.min(19, fitZoom))
@@ -154,7 +189,7 @@ export type TravelRecord = {
 	boundaryVersion: string
 	visitedDistrictIds: string[]
 	unmappedTownIds?: string[]
-	regionColors?: Record<string, TravelColorId>
+	regionColors?: Record<string, StoredTravelColorId>
 }
 export const TRAVEL_KEY = 'baro.travel.v2'
 export const LEGACY_TRAVEL_KEY = 'baro.travel.v1'
@@ -345,7 +380,7 @@ export function restoreTravelRecord(
 							Object.entries(v.regionColors).filter(
 								([id, color]) => validId(id) && isTravelColor(color),
 							),
-						) as Record<string, TravelColorId>)
+						) as Record<string, StoredTravelColorId>)
 					: {}
 			record = {
 				version: 2,
@@ -396,16 +431,12 @@ export function setTravelRegionColor(
 	record: TravelRecord,
 	index: TravelIndex,
 	id: string,
-	color: TravelColorId | null,
+	color: 'red' | null,
 ): TravelRecord {
 	if (record.boundaryVersion !== index.boundaryVersion)
 		throw new Error('경계 기준을 확인해주세요.')
 	const region = index.byId.get(id)
-	if (
-		!region ||
-		region.level === 'town' ||
-		(color !== null && !isTravelColor(color))
-	)
+	if (!region || region.level === 'town' || (color !== null && color !== 'red'))
 		throw new Error('지역과 색상을 확인해주세요.')
 	const colors = { ...record.regionColors }
 	if (color === null) delete colors[id]
@@ -420,26 +451,23 @@ export function travelRegionColor(
 	id: string,
 ): TravelColorId {
 	const explicit = record.regionColors?.[id]
-	if (isTravelColor(explicit)) return explicit
+	if (isTravelColor(explicit)) return 'red'
+	return travelRegionDefaultColor(record, index, id)
+}
+export function travelRegionDefaultColor(
+	record: TravelRecord,
+	index: TravelIndex,
+	id: string,
+): TravelColorId {
 	const region = index.byId.get(id)
 	if (region?.level === 'district') {
 		const inherited = region.parentId && record.regionColors?.[region.parentId]
-		return isTravelColor(inherited) ? inherited : DEFAULT_TRAVEL_COLOR
+		if (isTravelColor(inherited)) return 'red'
 	}
-	// Without a province default, summarize the most common visited district color.
-	const counts = new Map<TravelColorId, number>()
-	if (region?.level === 'province') {
-		for (const districtId of new Set(record.visitedDistrictIds)) {
-			const district = index.byId.get(districtId)
-			if (district?.level !== 'district' || district.parentId !== id) continue
-			const color = travelRegionColor(record, index, districtId)
-			counts.set(color, (counts.get(color) || 0) + 1)
-		}
-	}
-	return TRAVEL_COLORS.reduce<TravelColorId>(
-		(best, color) =>
-			(counts.get(color.id) || 0) > (counts.get(best) || 0) ? color.id : best,
-		DEFAULT_TRAVEL_COLOR,
+	const provinceId = region?.level === 'province' ? region.id : region?.parentId
+	return (
+		TRAVEL_PROVINCE_COLORS.find(color => color.id === provinceId)?.id ||
+		DEFAULT_TRAVEL_COLOR
 	)
 }
 function validRing(raw: unknown): boolean {

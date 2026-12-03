@@ -15,10 +15,11 @@ import {
 	canSelectTravelRegion,
 	travelZoomRange,
 	travelPinchZoom,
-	TRAVEL_COLORS,
+	TRAVEL_PROVINCE_COLORS,
+	travelColor,
+	travelRegionDefaultColor,
 	travelRegionColor,
 	setTravelRegionColor,
-	type TravelColorId,
 } from '../src/features/nearby/model/travel.ts'
 
 test('자동 맞춤 배율을 기준으로 수동 줌 범위를 제한하고 전체 한계를 넘지 않는다', () => {
@@ -143,36 +144,63 @@ const fixture = {
 		},
 	],
 }
-test('기존 방문은 주황으로 복원하고 10가지 지역 색상을 방문 여부와 독립적으로 저장한다', () => {
-	const index = parseTravelIndex(fixture)
+test('17개 시도는 서로 다른 파스텔 기본색이고 모든 시군구가 소속 시도 색상을 따른다', () => {
+	const index = officialIndex()
+	const record = restoreTravelRecord(null, index).record
+	assert.equal(TRAVEL_PROVINCE_COLORS.length, 17)
+	assert.equal(
+		new Set(TRAVEL_PROVINCE_COLORS.map(color => color.fill)).size,
+		17,
+	)
+	for (const province of index.children.get(null)!) {
+		assert.equal(travelRegionColor(record, index, province.id), province.id)
+		assert.ok(TRAVEL_PROVINCE_COLORS.some(color => color.id === province.id))
+		const rgb = travelColor(travelRegionColor(record, index, province.id))
+			.fill.match(/[a-f0-9]{2}/gi)!
+			.map(v => parseInt(v, 16))
+		assert.ok(Math.min(...rgb) >= 150)
+		for (const district of index.children.get(province.id)!)
+			assert.equal(travelRegionColor(record, index, district.id), province.id)
+	}
+	let next = toggleTravelVisit(record, index, '32060')
+	next = toggleTravelVisit(next, index, '11110')
+	assert.equal(travelRegionColor(next, index, '32'), '32')
+	assert.equal(travelRegionColor(next, index, '11'), '11')
+	assert.equal(travelRegionColor(next, index, '32060'), '32')
+})
+
+test('사용자 지정은 빨강만 허용하고 기본색 복귀·방문 기록·저장을 독립적으로 유지한다', () => {
+	const index = officialIndex()
 	const original = toggleTravelVisit(
 		restoreTravelRecord(null, index).record,
 		index,
-		'd1',
+		'32060',
 	)
-	assert.equal(TRAVEL_COLORS.length, 10)
-	assert.equal(new Set(TRAVEL_COLORS.map(color => color.id)).size, 10)
-	assert.equal(travelRegionColor(original, index, 'd1'), 'orange')
-	let next = setTravelRegionColor(original, index, 'p', 'blue')
-	assert.deepEqual(next.visitedDistrictIds, ['d1'])
-	assert.equal(travelRegionColor(next, index, 'd1'), 'blue')
-	assert.equal(travelRegionColor(next, index, 'd2'), 'blue')
-	next = setTravelRegionColor(next, index, 'd2', 'green')
-	assert.deepEqual(next.visitedDistrictIds, ['d1'])
-	next = toggleTravelVisit(next, index, 'd2')
-	assert.equal(travelRegionColor(next, index, 'd2'), 'green')
+	let next = setTravelRegionColor(original, index, '32', 'red')
+	assert.equal(travelRegionColor(next, index, '32060'), 'red')
+	assert.equal(travelRegionColor(next, index, '32010'), 'red')
+	assert.equal(travelRegionDefaultColor(next, index, '32'), '32')
+	next = setTravelRegionColor(next, index, '32060', 'red')
+	next = setTravelRegionColor(next, index, '32', null)
+	assert.equal(travelRegionColor(next, index, '32060'), 'red')
+	assert.equal(travelRegionDefaultColor(next, index, '32060'), '32')
+	assert.equal(travelRegionColor(next, index, '32010'), '32')
 	assert.deepEqual(
 		restoreTravelRecord(JSON.stringify(next), index).record,
 		next,
 	)
-	assert.equal(original.regionColors, undefined)
-	next = toggleTravelVisit(next, index, 'd2')
-	assert.equal(travelRegionColor(next, index, 'd2'), 'green')
-	next = setTravelRegionColor(next, index, 'd2', null)
-	assert.equal(travelRegionColor(next, index, 'd2'), 'blue')
-	next = setTravelRegionColor(next, index, 'p', null)
+	next = toggleTravelVisit(next, index, '32060')
+	assert.equal(travelRegionColor(next, index, '32060'), 'red')
+	next = setTravelRegionColor(next, index, '32060', null)
+	assert.equal(travelRegionColor(next, index, '32060'), '32')
 	assert.equal(next.regionColors, undefined)
-	assert.deepEqual(next.visitedDistrictIds, ['d1'])
+	assert.equal(original.regionColors, undefined)
+	assert.deepEqual(original.visitedDistrictIds, ['32060'])
+	assert.deepEqual(next.visitedDistrictIds, [])
+	for (const color of ['blue', 'green', '32', 'invalid'])
+		assert.throws(() =>
+			setTravelRegionColor(original, index, '32060', color as 'red'),
+		)
 })
 
 test('손상된 색상만 제외하고 기존 방문·미확인 기록·유효한 색상을 보존한다', () => {
@@ -214,12 +242,7 @@ test('손상된 색상만 제외하고 기존 방문·미확인 기록·유효�
 		setTravelRegionColor(result.record, index, 'missing', 'red'),
 	)
 	assert.throws(() =>
-		setTravelRegionColor(
-			result.record,
-			index,
-			'd1',
-			'invalid' as TravelColorId,
-		),
+		setTravelRegionColor(result.record, index, 'd1', 'invalid' as 'red'),
 	)
 	assert.throws(() =>
 		setTravelRegionColor(
@@ -231,20 +254,45 @@ test('손상된 색상만 제외하고 기존 방문·미확인 기록·유효�
 	)
 })
 
-test('시도 기본색이 없으면 방문 지역의 대표색을 표시하고 개별색과 시도 기본색을 구분한다', () => {
-	const index = parseTravelIndex(fixture)
-	let record = restoreTravelRecord(null, index).record
-	record = setTravelRegionColor(record, index, 'd2', 'blue')
-	assert.equal(travelRegionColor(record, index, 'p'), 'orange')
-	record = toggleTravelVisit(record, index, 'd2')
-	assert.equal(travelRegionColor(record, index, 'p'), 'blue')
-	record = toggleTravelVisit(record, index, 'd1')
-	record = setTravelRegionColor(record, index, 'd1', 'green')
-	assert.equal(travelRegionColor(record, index, 'p'), 'green')
-	record = setTravelRegionColor(record, index, 'p', 'violet')
-	assert.equal(travelRegionColor(record, index, 'p'), 'violet')
-	assert.equal(travelRegionColor(record, index, 'd1'), 'green')
-	assert.equal(travelRegionColor(record, index, 'd2'), 'blue')
+test('예전 10색 지정은 원본 값과 방문을 보존하며 화면에서 빨강 강조로 표시한다', () => {
+	const index = officialIndex()
+	for (const oldColor of [
+		'orange',
+		'red',
+		'amber',
+		'lime',
+		'green',
+		'teal',
+		'sky',
+		'blue',
+		'violet',
+		'pink',
+	]) {
+		const raw = JSON.stringify({
+			version: 2,
+			boundaryVersion: index.boundaryVersion,
+			visitedDistrictIds: ['11110'],
+			regionColors: { '11': oldColor, '32060': oldColor, future: oldColor },
+		})
+		const restored = restoreTravelRecord(raw, index)
+		assert.equal(restored.readOnly, false)
+		assert.equal(restored.migrated, false)
+		assert.equal(restored.record.regionColors?.['11'], oldColor)
+		assert.equal(restored.record.regionColors?.future, oldColor)
+		assert.deepEqual(restored.record.visitedDistrictIds, ['11110'])
+		assert.equal(travelRegionColor(restored.record, index, '11'), 'red')
+		assert.equal(travelRegionColor(restored.record, index, '11110'), 'red')
+		assert.equal(travelRegionColor(restored.record, index, '32060'), 'red')
+		assert.equal(travelRegionColor(restored.record, index, '32'), '32')
+		assert.equal(
+			travelRegionColor(
+				setTravelRegionColor(restored.record, index, '32060', null),
+				index,
+				'32060',
+			),
+			'32',
+		)
+	}
 })
 
 test('시군구만 방문 체크하고 상위 시도의 방문 시군구 수를 집계한다', () => {
@@ -539,10 +587,8 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		officialGeometry(index, region.id),
 	)
 	let record = restoreTravelRecord(null, index).record
-	record = setTravelRegionColor(record, index, '32', 'blue')
-	record = setTravelRegionColor(record, index, '32060', 'green')
-	record = setTravelRegionColor(record, index, '11', 'blue')
-	record = setTravelRegionColor(record, index, '11010', 'pink')
+	record = setTravelRegionColor(record, index, '32060', 'red')
+	record = setTravelRegionColor(record, index, '11', 'red')
 	for (const id of ['32060', '32010', '11010', '11110'])
 		record = toggleTravelVisit(record, index, id)
 	const layers = {
@@ -570,7 +616,7 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 	for (const id of ['11010', '11110']) {
 		const drawing = national.find(item => item.region.id === id)!
 		assert.equal(drawing.state, 'all')
-		assert.equal(drawing.color, id === '11010' ? 'pink' : 'blue')
+		assert.equal(drawing.color, 'red')
 		assert.equal(drawing.selectId, '11')
 		assert.equal(drawing.interactive, true)
 	}
@@ -578,7 +624,7 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 	for (const id of ['32060', '32010']) {
 		const drawing = national.find(item => item.region.id === id)!
 		assert.equal(drawing.state, 'all')
-		assert.equal(drawing.color, id === '32060' ? 'green' : 'blue')
+		assert.equal(drawing.color, id === '32060' ? 'red' : '32')
 		assert.equal(drawing.selectId, '32')
 		assert.equal(drawing.interactive, true)
 	}

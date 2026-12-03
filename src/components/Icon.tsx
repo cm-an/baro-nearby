@@ -1,6 +1,8 @@
 export type IconName =
 	| 'search'
 	| 'pin'
+	| 'eye'
+	| 'eye-off'
 	| 'locate'
 	| 'plus'
 	| 'close'

@@ -3,6 +3,8 @@ import {
 	travelPinchZoom,
 	travelZoomRange,
 	travelColor,
+	DEFAULT_TRAVEL_COLOR,
+	regionBounds,
 	type RegionDrawing,
 } from '../model/travel'
 import { readLocationPoint } from '../model/locations'
@@ -61,6 +63,11 @@ export async function createMap(
 	}[] = []
 	let origin: Marker | undefined
 	let summaryMarker: Marker | undefined
+	const travelPlaceMarkers = new Map<
+		string,
+		{ marker: Marker; pin: ReturnType<typeof createSavedLocationPin> }
+	>()
+	let selectTravelPlace: (id: string) => void = () => {}
 	let savedMarkers: {
 		location: SavedLocation
 		marker: Marker
@@ -68,11 +75,16 @@ export async function createMap(
 	}[] = []
 	let activePoint: Coordinate | null = null
 	const travelLayers = L.layerGroup().addTo(map)
+	let regionSurface: {
+		svg: SVGSVGElement
+		groups: SVGGElement[]
+		overlay: SVGOverlay
+		frame: string
+	} | null = null
 	const regionLayers = new Map<
 		string,
 		{
 			geometry: RegionDrawing['geometry']
-			overlay: SVGOverlay
 			path: SVGPathElement
 			interactive: boolean
 			selectId: string
@@ -205,8 +217,15 @@ export async function createMap(
 	observer.observe(container)
 	return {
 		provider: 'osm',
-		fitBounds(bounds, { animate = false, overview = false, onComplete } = {}) {
-			const [top, right, bottom, left] = travelPadding(container, overview)
+		fitBounds(
+			bounds,
+			{ animate = false, overview = false, summary = false, onComplete } = {},
+		) {
+			const [top, right, bottom, left] = travelPadding(
+				container,
+				overview,
+				summary,
+			)
 			const target = L.latLngBounds([
 				[bounds[1], bounds[0]],
 				[bounds[3], bounds[2]],
@@ -252,41 +271,107 @@ export async function createMap(
 			const ids = new Set(regions.map(item => item.region.id))
 			for (const [id, layer] of regionLayers) {
 				if (ids.has(id)) continue
-				travelLayers.removeLayer(layer.overlay)
+				layer.path.remove()
 				regionLayers.delete(id)
 			}
+			if (!regions.length) return
+			const provinces = regions.filter(item => item.region.level === 'province')
+			const [west, south, east, north] = regionBounds(
+				(provinces.length ? provinces : regions).map(item => item.region),
+			)
+			const lower = L.CRS.EPSG3857.project(L.latLng(south, west))
+			const upper = L.CRS.EPSG3857.project(L.latLng(north, east))
+			const frame = [west, south, east, north].join(',')
+			const frameChanged = regionSurface?.frame !== frame
+			if (!regionSurface) {
+				const svg = document.createElementNS(
+					'http://www.w3.org/2000/svg',
+					'svg',
+				)
+				svg.setAttribute('preserveAspectRatio', 'none')
+				svg.setAttribute('aria-hidden', 'true')
+				// Keep one vector surface throughout flyTo, rather than resizing and
+				// compositing hundreds of independent SVG surfaces on every zoom frame.
+				const groups = ['regions', 'outlines', 'selected'].map(order => {
+					const group = document.createElementNS(
+						'http://www.w3.org/2000/svg',
+						'g',
+					)
+					group.setAttribute('data-region-order', order)
+					svg.append(group)
+					return group
+				})
+				const overlay = L.svgOverlay(
+					svg,
+					[
+						[south, west],
+						[north, east],
+					],
+					{ className: 'travel-region-shape' },
+				)
+				regionSurface = { svg, groups, overlay, frame: '' }
+			}
+			if (frameChanged) {
+				regionSurface.svg.setAttribute(
+					'viewBox',
+					`0 0 ${upper.x - lower.x} ${upper.y - lower.y}`,
+				)
+				regionSurface.overlay.setBounds(
+					L.latLngBounds([
+						[south, west],
+						[north, east],
+					]),
+				)
+				regionSurface.frame = frame
+			}
+			if (!travelLayers.hasLayer(regionSurface.overlay))
+				regionSurface.overlay.addTo(travelLayers)
 			for (const item of regions) {
 				const style = regionStyle(item)
 				const id = item.region.id
 				let layer = regionLayers.get(id)
-				if (layer && layer.geometry !== item.geometry) {
-					travelLayers.removeLayer(layer.overlay)
-					regionLayers.delete(id)
-					layer = undefined
-				}
 				if (!layer) {
-					const [west, south, east, north] = item.region.bounds
-					const lower = L.CRS.EPSG3857.project(L.latLng(south, west))
-					const upper = L.CRS.EPSG3857.project(L.latLng(north, east))
-					const svg = document.createElementNS(
-						'http://www.w3.org/2000/svg',
-						'svg',
-					)
-					svg.setAttribute(
-						'viewBox',
-						`0 0 ${upper.x - lower.x} ${upper.y - lower.y}`,
-					)
-					svg.setAttribute('preserveAspectRatio', 'none')
-					svg.setAttribute('aria-hidden', 'true')
 					const path = document.createElementNS(
 						'http://www.w3.org/2000/svg',
 						'path',
 					)
+					path.setAttribute('fill-rule', 'evenodd')
+					path.setAttribute(
+						'class',
+						`travel-region-path${item.region.level === 'district' ? ' travel-region-detail' : ''}`,
+					)
+					path.addEventListener(
+						'animationend',
+						() => path.classList.remove('travel-region-detail'),
+						{ once: true },
+					)
+					path.setAttribute('vector-effect', 'non-scaling-stroke')
+					path.setAttribute('data-region-id', id)
+					path.setAttribute('data-region-level', item.region.level)
+					layer = {
+						geometry: item.geometry,
+						path,
+						interactive: item.interactive ?? !item.context,
+						selectId: item.selectId || id,
+					}
+					regionLayers.set(id, layer)
+					path.addEventListener('click', event => {
+						event.stopPropagation()
+						const current = regionLayers.get(id)
+						if (!regionDragged && current?.interactive)
+							selectRegion(current.selectId)
+					})
+				}
+				if (
+					frameChanged ||
+					layer.geometry !== item.geometry ||
+					!layer.path.hasAttribute('d')
+				) {
 					const parts =
 						item.geometry.type === 'Polygon'
 							? [item.geometry.coordinates]
 							: item.geometry.coordinates
-					path.setAttribute(
+					layer.path.setAttribute(
 						'd',
 						parts
 							.flatMap(part =>
@@ -304,40 +389,13 @@ export async function createMap(
 							)
 							.join(''),
 					)
-					path.setAttribute('fill-rule', 'evenodd')
-					path.setAttribute('class', 'travel-region-path')
-					path.setAttribute('vector-effect', 'non-scaling-stroke')
-					path.setAttribute('data-region-id', id)
-					path.setAttribute('data-region-level', item.region.level)
-					svg.append(path)
-					const overlay = L.svgOverlay(
-						svg,
-						[
-							[south, west],
-							[north, east],
-						],
-						{
-							className: `travel-region-shape${item.region.level === 'district' ? ' travel-region-detail' : ''}`,
-						},
-					).addTo(travelLayers)
-					layer = {
-						geometry: item.geometry,
-						overlay,
-						path,
-						interactive: item.interactive ?? !item.context,
-						selectId: item.selectId || id,
-					}
-					regionLayers.set(id, layer)
-					path.addEventListener('click', event => {
-						event.stopPropagation()
-						const current = regionLayers.get(id)
-						if (!regionDragged && current?.interactive)
-							selectRegion(current.selectId)
-					})
+					layer.geometry = item.geometry
 				}
 				layer.interactive = item.interactive ?? !item.context
 				layer.selectId = item.selectId || id
-				layer.overlay.setZIndex(item.selected ? 3 : item.outline ? 2 : 1)
+				const group =
+					regionSurface.groups[item.selected ? 2 : item.outline ? 1 : 0]
+				if (layer.path.parentNode !== group) group.append(layer.path)
 				layer.path.setAttribute('data-region-context', String(!!item.context))
 				layer.path.setAttribute('data-region-overview', String(!!item.overview))
 				layer.path.setAttribute('data-region-select-id', layer.selectId)
@@ -399,6 +457,50 @@ export async function createMap(
 					iconAnchor: [7, 7],
 				}),
 			}).addTo(map)
+		},
+		showTravelPlaces(locations, select, activeId) {
+			selectTravelPlace = select
+			const ids = new Set(locations.map(location => location.id))
+			for (const [id, item] of travelPlaceMarkers) {
+				if (!ids.has(id)) {
+					item.marker.remove()
+					travelPlaceMarkers.delete(id)
+				}
+			}
+			for (const location of locations) {
+				let item = travelPlaceMarkers.get(location.id)
+				if (!item) {
+					const pin = createSavedLocationPin(
+						location,
+						id => selectTravelPlace(id),
+						'travel',
+					)
+					L.DomEvent.disableClickPropagation(pin.root)
+					L.DomEvent.disableScrollPropagation(pin.root)
+					const marker = L.marker([location.lat, location.lng], {
+						icon: L.divIcon({
+							className: 'travel-place-overlay',
+							html: pin.root,
+							iconSize: [44, 44],
+							iconAnchor: [22, 42],
+						}),
+						keyboard: false,
+						bubblingMouseEvents: false,
+						zIndexOffset: 500,
+					}).addTo(map)
+					item = { marker, pin }
+					travelPlaceMarkers.set(location.id, item)
+				}
+				const active = location.id === activeId
+				item.marker.setLatLng([location.lat, location.lng])
+				item.marker.setZIndexOffset(active ? 1100 : 500)
+				item.pin.root.classList.toggle('active', active)
+				item.pin.button.setAttribute('aria-expanded', String(active))
+				item.pin.button.setAttribute(
+					'aria-label',
+					`${location.name} 여행 장소 요약 보기`,
+				)
+			}
 		},
 		showSavedLocations(locations, select) {
 			savedMarkers.forEach(item => item.marker.remove())
@@ -537,6 +639,7 @@ function selectionOffset(container: HTMLElement) {
 function travelPadding(
 	container: HTMLElement,
 	overview = false,
+	summary = false,
 ): [number, number, number, number] {
 	const drawer = container
 		.closest('.travel-mode')
@@ -556,6 +659,11 @@ function travelPadding(
 				18,
 			]
 		: [45, 76, 45, 45]
+	if (summary)
+		padding[0] = Math.max(
+			padding[0],
+			Math.min(300, container.clientHeight * 0.5),
+		)
 	if (overview) {
 		const horizontal = Math.max(padding[1], padding[3])
 		return [padding[0], horizontal, padding[2], horizontal]
@@ -563,7 +671,7 @@ function travelPadding(
 	return padding
 }
 function regionStyle(item: RegionDrawing) {
-	const color = travelColor(item.color || 'orange')
+	const color = travelColor(item.color || DEFAULT_TRAVEL_COLOR)
 	return {
 		color: item.selected ? '#182d3d' : '#a0b0bb',
 		weight: item.selected ? 3 : item.overview ? 0.65 : 1,
@@ -580,13 +688,25 @@ function regionStyle(item: RegionDrawing) {
 function createSavedLocationPin(
 	location: SavedLocation,
 	select: (id: string) => void,
+	variant: 'location' | 'travel' = 'location',
 ) {
 	const root = document.createElement('div')
-	root.className = 'saved-location-pin'
+	root.className =
+		variant === 'travel'
+			? 'saved-location-pin travel-place-pin'
+			: 'saved-location-pin'
 	const button = document.createElement('button')
 	button.type = 'button'
-	button.className = 'saved-location-star'
-	button.setAttribute('aria-label', `${location.name} 저장 위치 이름 보기`)
+	button.className =
+		variant === 'travel'
+			? 'saved-location-star travel-place-marker'
+			: 'saved-location-star'
+	button.setAttribute(
+		'aria-label',
+		variant === 'travel'
+			? `${location.name} 여행 장소 요약 보기`
+			: `${location.name} 저장 위치 이름 보기`,
+	)
 	button.setAttribute('aria-expanded', 'false')
 	const label = document.createElement('span')
 	label.id = `saved-location-name-${location.id}`
@@ -594,12 +714,18 @@ function createSavedLocationPin(
 	label.textContent = location.name
 	label.hidden = true
 	label.setAttribute('role', 'status')
-	button.setAttribute('aria-controls', label.id)
+	button.setAttribute(
+		'aria-controls',
+		variant === 'location' ? label.id : 'travel-place-summary',
+	)
 	const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
 	svg.classList.add('icon')
 	svg.setAttribute('aria-hidden', 'true')
 	const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
-	use.setAttribute('href', '/icons.svg#i-star')
+	use.setAttribute(
+		'href',
+		variant === 'travel' ? '/icons.svg#i-pin' : '/icons.svg#i-star',
+	)
 	svg.append(use)
 	button.append(svg)
 	button.addEventListener('click', () => select(location.id))

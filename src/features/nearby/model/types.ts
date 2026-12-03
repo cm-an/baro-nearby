@@ -63,6 +63,7 @@ export type MapController = {
 		options?: {
 			animate?: boolean
 			overview?: boolean
+			summary?: boolean
 			onComplete?: () => void
 		},
 	) => void
@@ -77,6 +78,11 @@ export type MapController = {
 	showSavedLocations: (
 		locations: SavedLocation[],
 		select: (id: string) => void,
+	) => void
+	showTravelPlaces?: (
+		locations: SavedLocation[],
+		select: (id: string) => void,
+		activeId: string | null,
 	) => void
 	selectSavedLocation: (id: string | null) => void
 	zoom: (delta: number) => void

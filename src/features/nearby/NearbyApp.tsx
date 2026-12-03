@@ -960,6 +960,7 @@ function NearbyContent({
 			</main>
 			{travel && (
 				<TravelMode
+					findLocations={map?.findLocations}
 					onClose={() => {
 						setTravel(false)
 						requestAnimationFrame(() =>

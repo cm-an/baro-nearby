@@ -9,8 +9,17 @@ import {
 	type CSSProperties,
 } from 'react'
 import { useForm } from 'react-hook-form'
+import { createPortal } from 'react-dom'
 import Icon from '@components/Icon'
 import { createMap } from '../maps/createMap'
+import { useTravelPlaces } from '../hooks/useTravelPlaces'
+import {
+	travelPlaceBounds,
+	travelPlaceDistrictIds,
+	withTravelPlaceVisits,
+} from '../model/travelPlaces'
+import TravelPlacesDialog from './TravelPlacesDialog'
+import { TravelPlaceSummary } from './MapPlaceSummary'
 import type { MapController } from '../model/types'
 import {
 	TRAVEL_KEY,
@@ -23,11 +32,12 @@ import {
 	KOREA_OVERVIEW_BOUNDS,
 	restoreTravelRecord,
 	toggleTravelVisit,
-	TRAVEL_COLORS,
+	TRAVEL_CUSTOM_COLOR,
+	DEFAULT_TRAVEL_COLOR,
 	travelColor,
 	travelRegionColor,
+	travelRegionDefaultColor,
 	setTravelRegionColor,
-	type TravelColorId,
 	visitCounts,
 	visitLabel,
 	visitState,
@@ -40,7 +50,11 @@ import {
 let volatileRecord: TravelRecord | null = null
 type TravelLayer = { key: string; features: RegionFeature[]; error?: string }
 
-export default function TravelMode({ onClose }: { onClose: () => void }) {
+type TravelProps = {
+	onClose: () => void
+	findLocations?: MapController['findLocations']
+}
+export default function TravelMode({ onClose, findLocations }: TravelProps) {
 	const [index, setIndex] = useState<TravelIndex | null>(null)
 	const [error, setError] = useState('')
 	const [attempt, setAttempt] = useState(0)
@@ -64,7 +78,14 @@ export default function TravelMode({ onClose }: { onClose: () => void }) {
 			controller.abort()
 		}
 	}, [attempt])
-	if (index) return <TravelMap index={index} onClose={onClose} />
+	if (index)
+		return (
+			<TravelMap
+				index={index}
+				onClose={onClose}
+				findLocations={findLocations}
+			/>
+		)
 	return (
 		<main className='travel-loading'>
 			<h1>나의 여행 지도</h1>
@@ -84,10 +105,23 @@ export default function TravelMode({ onClose }: { onClose: () => void }) {
 function TravelMap({
 	index,
 	onClose,
-}: {
-	index: TravelIndex
-	onClose: () => void
-}) {
+	findLocations,
+}: TravelProps & { index: TravelIndex }) {
+	const places = useTravelPlaces()
+	const [markersVisible, setMarkersVisible] = useState(true)
+	const [placeDialog, setPlaceDialog] = useState<{ id: string | null } | null>(
+		null,
+	)
+	const [focusedPlaceId, setFocusedPlaceId] = useState<string | null>(null)
+	const focusedPlace = places.items.find(item => item.id === focusedPlaceId)
+	const [summaryPlaceId, setSummaryPlaceId] = useState<string | null>(null)
+	const summaryPlace = places.items.find(item => item.id === summaryPlaceId)
+	const [summaryHost, setSummaryHost] = useState<HTMLDivElement | null>(null)
+	useEffect(() => {
+		const host = document.createElement('div')
+		host.className = 'map-summary-anchor'
+		setSummaryHost(host)
+	}, [])
 	const container = useRef<HTMLDivElement>(null)
 	const backButton = useRef<HTMLButtonElement>(null)
 	const drawer = useRef<HTMLElement>(null)
@@ -137,9 +171,23 @@ function TravelMap({
 	const parent = parentId ? index.byId.get(parentId)! : null
 	const selected = selectedId ? index.byId.get(selectedId) : undefined
 	const regions = index.children.get(parentId) || []
+	const placeDistrictIds = useMemo(
+		() =>
+			travelPlaceDistrictIds(
+				index,
+				[...Object.values(overview).flat(), ...(displayed?.features || [])],
+				places.items,
+			),
+		[index, overview, displayed, places.items],
+	)
+	const displayRecord = useMemo(
+		() => withTravelPlaceVisits(record, placeDistrictIds),
+		[record, placeDistrictIds],
+	)
+	const selectedHasPlace = !!selected && placeDistrictIds.includes(selected.id)
 	const counts = useMemo(
-		() => visitCounts(index, record.visitedDistrictIds),
-		[index, record],
+		() => visitCounts(index, displayRecord.visitedDistrictIds),
+		[index, displayRecord],
 	)
 	const provinces = index.children.get(null)!
 	const total = parent
@@ -150,8 +198,12 @@ function TravelMap({
 		: provinces.reduce((sum, p) => sum + (counts.get(p.id) || 0), 0)
 	const current = data?.key === key ? data : null
 	const loading = !current || (!current.error && displayed?.key !== key)
-	const events = useRef({ choose, clear: () => setSelectedId(null) })
-	events.current = { choose, clear: () => setSelectedId(null) }
+	function clearSelection() {
+		setSelectedId(null)
+		setSummaryPlaceId(null)
+	}
+	const events = useRef({ choose, openPlace, clear: clearSelection })
+	events.current = { choose, openPlace, clear: clearSelection }
 	useEffect(() => {
 		const media = window.matchMedia('(max-width: 700px)')
 		const update = () => setMobile(media.matches)
@@ -346,7 +398,7 @@ function TravelMap({
 	useEffect(() => {
 		if (!map) return
 		map.showRegions(
-			travelMapDrawings(index, record, {
+			travelMapDrawings(index, displayRecord, {
 				country,
 				overview: Object.values(overview).flat(),
 				active: displayed?.features || [],
@@ -366,7 +418,7 @@ function TravelMap({
 		parentId,
 		key,
 		loading,
-		record,
+		displayRecord,
 		overview,
 	])
 	useEffect(() => {
@@ -377,11 +429,14 @@ function TravelMap({
 		}
 		setViewportKey(null)
 		const element = container.current
-		const bounds = selected?.bounds || parent?.bounds || KOREA_OVERVIEW_BOUNDS
-		const overview = !selected && !parent
+		const bounds = focusedPlace
+			? travelPlaceBounds(focusedPlace)
+			: selected?.bounds || parent?.bounds || KOREA_OVERVIEW_BOUNDS
+		const overview = !focusedPlace && !selected && !parent
 		map.fitBounds(bounds, {
 			animate: fittedMap.current === map,
 			overview,
+			summary: !!focusedPlace,
 			onComplete,
 		})
 		fittedMap.current = map
@@ -392,26 +447,43 @@ function TravelMap({
 				return
 			width = element.clientWidth
 			height = element.clientHeight
-			map.fitBounds(bounds, { overview, onComplete })
+			map.fitBounds(bounds, { overview, summary: !!focusedPlace, onComplete })
 		})
 		observer.observe(element)
 		return () => {
 			active = false
 			observer.disconnect()
 		}
-	}, [map, parent, provinces, selected, key, fitAttempt])
+	}, [map, parent, provinces, selected, key, fitAttempt, focusedPlace])
+	useEffect(() => {
+		map?.showTravelPlaces?.(
+			markersVisible ? places.items : [],
+			id => events.current.openPlace(id),
+			summaryPlaceId,
+		)
+	}, [map, places.items, summaryPlaceId, markersVisible])
+	useEffect(() => {
+		map?.setSummary(
+			markersVisible && summaryPlace && summaryHost && !placeDialog
+				? { point: summaryPlace, content: summaryHost }
+				: null,
+		)
+	}, [map, summaryPlace, summaryHost, placeDialog, markersVisible])
 	useEffect(() => map?.onZoomChange?.(setZoomActions), [map])
 	function refit() {
 		setViewportKey(null)
 		setFitAttempt(value => value + 1)
 	}
 	function navigate(next: string[]) {
+		setFocusedPlaceId(null)
+		setSummaryPlaceId(null)
 		setPath(next)
 		setSelectedId(null)
 		refit()
 	}
 	function goUp() {
-		if (selectedId) setSelectedId(null)
+		if (focusedPlace) navigate([])
+		else if (selectedId) setSelectedId(null)
 		else {
 			navigate(path.slice(0, -1))
 			container.current?.focus({ preventScroll: true })
@@ -428,6 +500,8 @@ function TravelMap({
 			)
 				return
 			setSelectedId(id)
+			setFocusedPlaceId(null)
+			setSummaryPlaceId(null)
 			return
 		}
 		if (!country.some(feature => feature.properties.id === id)) return
@@ -442,11 +516,37 @@ function TravelMap({
 		)
 			setSelectedId(children[0].id)
 	}
+	function focusPlace(id: string) {
+		setMarkersVisible(true)
+		setPath([])
+		setSelectedId(null)
+		setFocusedPlaceId(id)
+		setSummaryPlaceId(id)
+		setDrawerOpen(false)
+		refit()
+	}
+	function openPlace(id: string) {
+		focusPlace(id)
+	}
+	function togglePlaceMarkers() {
+		if (markersVisible) setSummaryPlaceId(null)
+		setMarkersVisible(visible => !visible)
+	}
+	function clearPlaceSummary() {
+		setSummaryPlaceId(null)
+		container.current?.focus({ preventScroll: true })
+	}
+	function closePlaces() {
+		setPlaceDialog(null)
+		requestAnimationFrame(() =>
+			container.current?.focus({ preventScroll: true }),
+		)
+	}
 	function toggle() {
 		if (!selected || !ready || readOnly) return
 		saveRecord(toggleTravelVisit(record, index, selected.id))
 	}
-	function changeColor(color: TravelColorId | null) {
+	function changeColor(color: 'red' | null) {
 		const region = selected || parent
 		if (!region || !ready || readOnly || loading || current?.error) return
 		saveRecord(setTravelRegionColor(record, index, region.id, color))
@@ -491,8 +591,17 @@ function TravelMap({
 		: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 시·군·구`
 	const activeRegion = selected || parent
 	const activeColor = travelColor(
-		activeRegion ? travelRegionColor(record, index, activeRegion.id) : 'orange',
+		activeRegion
+			? travelRegionColor(displayRecord, index, activeRegion.id)
+			: DEFAULT_TRAVEL_COLOR,
 	)
+	const baseColor = travelColor(
+		activeRegion
+			? travelRegionDefaultColor(displayRecord, index, activeRegion.id)
+			: DEFAULT_TRAVEL_COLOR,
+	)
+	const hasCustomColor =
+		!!activeRegion && !!record.regionColors?.[activeRegion.id]
 	return (
 		<main className='travel-mode' aria-label='나의 여행 지도'>
 			<header className='travel-header'>
@@ -512,32 +621,45 @@ function TravelMap({
 					tabIndex={0}
 					aria-label='지역을 선택하는 여행 지도'
 					aria-busy={loading || viewportKey !== key}
+					onKeyDown={event => {
+						if (event.key === 'Escape') {
+							event.preventDefault()
+							clearSelection()
+							container.current?.focus({ preventScroll: true })
+						}
+					}}
 				/>
-				{path.length > 0 && (
+				{(path.length > 0 || focusedPlace) && (
 					<button
 						type='button'
 						className='travel-up-button'
 						aria-label={
-							selected && parent
+							!focusedPlace && selected && parent
 								? `${parent.name} 지도로 돌아가기`
 								: '대한민국 전체 지도로 돌아가기'
 						}
 						onClick={goUp}
 					>
 						<Icon name='chevron' />
-						<span>{backLabel}</span>
+						<span>{focusedPlace ? '전국' : backLabel}</span>
 					</button>
 				)}
-				{(selected || parent) && (
+				{(focusedPlace || selected || parent) && (
 					<button
 						type='button'
 						className='travel-region-floating'
-						aria-label={`${[parent?.name, selected?.name].filter(Boolean).join(' ')} 지도에 맞추기`}
+						aria-label={`${focusedPlace?.name || [parent?.name, selected?.name].filter(Boolean).join(' ')} 지도에 맞추기`}
 						title='현재 지역에 맞추기'
 						onClick={refit}
 					>
-						{selected && parent && <span>{parent.name}</span>}
-						<strong>{selected?.name || parent!.name}</strong>
+						{focusedPlace ? (
+							<span>기록한 장소</span>
+						) : (
+							selected && parent && <span>{parent.name}</span>
+						)}
+						<strong>
+							{focusedPlace?.name || selected?.name || parent!.name}
+						</strong>
 					</button>
 				)}
 				<div className='travel-map-controls'>
@@ -548,6 +670,27 @@ function TravelMap({
 					>
 						<Icon name='route' />
 						여행
+					</button>
+					<button
+						className='travel-mode-button travel-places-toggle'
+						aria-label='여행 장소 기록 열기'
+						disabled={!places.ready}
+						onClick={() => setPlaceDialog({ id: null })}
+					>
+						<Icon name='pin' />
+						장소
+					</button>
+					<button
+						type='button'
+						className='travel-mode-button'
+						aria-label='여행 장소 마커 표시'
+						aria-pressed={markersVisible}
+						aria-controls='travel-map'
+						title={markersVisible ? '마커 숨기기' : '마커 보이기'}
+						onClick={togglePlaceMarkers}
+					>
+						<Icon name={markersVisible ? 'eye' : 'eye-off'} />
+						마커
 					</button>
 					<button
 						className='map-control'
@@ -566,6 +709,11 @@ function TravelMap({
 						−
 					</button>
 				</div>
+				{places.warning && (
+					<p className='travel-place-storage-warning' role='status'>
+						{places.warning}
+					</p>
+				)}
 				{mapError && (
 					<div className='travel-map-error' role='alert'>
 						<p>{mapError}</p>
@@ -664,7 +812,11 @@ function TravelMap({
 					</div>
 					{selected ? (
 						<label className='travel-visited'>
-							<span>이 지역에 방문했어요</span>
+							<span>
+								{selectedHasPlace
+									? '마커를 지워도 방문 표시 유지'
+									: '이 지역에 방문했어요'}
+							</span>
 							<input
 								type='checkbox'
 								checked={record.visitedDistrictIds.includes(selected.id)}
@@ -680,6 +832,11 @@ function TravelMap({
 							지도에서 {nextLabel} 지역을 선택해 들어가 보세요.
 						</p>
 					)}
+					{selectedHasPlace && (
+						<p className='travel-instruction' role='status'>
+							저장한 여행 장소가 있어 자동으로 색칠돼요.
+						</p>
+					)}
 					{activeRegion && (
 						<div
 							className='travel-color-picker'
@@ -690,38 +847,45 @@ function TravelMap({
 								<span>
 									지도 색상 <strong>{activeColor.name}</strong>
 								</span>
-								{record.regionColors?.[activeRegion.id] && (
-									<button
-										type='button'
-										className='text-button'
-										disabled={!ready || readOnly || loading || !!current?.error}
-										onClick={() => changeColor(null)}
-									>
-										{selected ? '시·도 색상 따르기' : '자동 색상 사용'}
-									</button>
-								)}
 							</div>
 							<div className='travel-color-options'>
-								{TRAVEL_COLORS.map(color => (
-									<button
-										key={color.id}
-										type='button'
-										aria-label={`${color.name} 색상`}
-										aria-pressed={activeColor.id === color.id}
-										disabled={!ready || readOnly || loading || !!current?.error}
-										title={color.name}
-										onClick={() => changeColor(color.id)}
+								<button
+									type='button'
+									aria-label={selected ? '시·도 색상 따르기' : '기본 색상 사용'}
+									aria-pressed={!hasCustomColor}
+									disabled={!ready || readOnly || loading || !!current?.error}
+									onClick={() => changeColor(null)}
+								>
+									<span
+										className='travel-color-swatch'
+										style={{ background: baseColor.fill }}
+										aria-hidden='true'
 									>
-										<span style={{ background: color.fill }} aria-hidden='true'>
-											{activeColor.id === color.id ? '✓' : ''}
-										</span>
-									</button>
-								))}
+										{!hasCustomColor ? '✓' : ''}
+									</span>
+									<span>{selected ? '시·도 색상' : '기본 색상'}</span>
+								</button>
+								<button
+									type='button'
+									aria-label='빨강으로 강조'
+									aria-pressed={hasCustomColor}
+									disabled={!ready || readOnly || loading || !!current?.error}
+									onClick={() => changeColor('red')}
+								>
+									<span
+										className='travel-color-swatch'
+										style={{ background: TRAVEL_CUSTOM_COLOR.fill }}
+										aria-hidden='true'
+									>
+										{hasCustomColor ? '✓' : ''}
+									</span>
+									<span>빨강 강조</span>
+								</button>
 							</div>
 							<p>
 								{selected
-									? '방문 체크한 지역에 이 색상이 표시돼요.'
-									: '시·군·구의 기본색이에요. 개별 지정 색상은 유지돼요.'}
+									? '소속 시·도 색상을 따르거나, 이 지역만 빨강으로 강조해요.'
+									: '시·도마다 정해진 파스텔 기본색을 사용해요. 빨강 강조는 소속 시·군·구에도 적용돼요.'}
 							</p>
 						</div>
 					)}
@@ -813,6 +977,49 @@ function TravelMap({
 					</p>
 				</div>
 			</section>
+			{markersVisible &&
+				summaryPlace &&
+				summaryHost &&
+				!placeDialog &&
+				createPortal(
+					<TravelPlaceSummary
+						place={summaryPlace}
+						onClear={clearPlaceSummary}
+						onDetails={() => setPlaceDialog({ id: summaryPlace.id })}
+					/>,
+					summaryHost,
+				)}
+			{placeDialog && (
+				<TravelPlacesDialog
+					key={placeDialog.id || 'list'}
+					items={places.items}
+					initialId={placeDialog.id}
+					readOnly={places.readOnly}
+					warning={places.warning}
+					findLocations={findLocations}
+					onClose={closePlaces}
+					onSave={place => {
+						const error = places.save(place)
+						if (!error) {
+							closePlaces()
+							focusPlace(place.id)
+						}
+						return error
+					}}
+					onRemove={id => {
+						const error = places.remove(id)
+						if (!error) {
+							if (focusedPlaceId === id) setFocusedPlaceId(null)
+							if (summaryPlaceId === id) setSummaryPlaceId(null)
+						}
+						return error
+					}}
+					onShowMap={id => {
+						closePlaces()
+						focusPlace(id)
+					}}
+				/>
+			)}
 		</main>
 	)
 }

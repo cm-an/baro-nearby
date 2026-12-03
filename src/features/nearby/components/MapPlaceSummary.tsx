@@ -3,6 +3,7 @@ import SaveButton from '@components/SaveButton'
 import { formatDistance } from '../model/search'
 import type { Brand, Place } from '../model/types'
 import BrandMark from './BrandMark'
+import type { TravelPlace } from '../model/travelPlaces'
 
 export default function MapPlaceSummary({
 	place,
@@ -82,6 +83,68 @@ export default function MapPlaceSummary({
 						onClick={onToggleSaved}
 					/>
 				)}
+			</div>
+		</section>
+	)
+}
+
+export function TravelPlaceSummary({
+	place,
+	onDetails,
+	onClear,
+}: {
+	place: TravelPlace
+	onDetails: () => void
+	onClear: () => void
+}) {
+	return (
+		<section
+			id='travel-place-summary'
+			className='map-place-summary travel-place-summary'
+			aria-label={`${place.name} 여행 장소 요약`}
+			onKeyDown={event => {
+				if (event.key === 'Escape') {
+					event.preventDefault()
+					event.stopPropagation()
+					onClear()
+				}
+			}}
+		>
+			<div className='map-summary-heading'>
+				<span className='travel-summary-symbol'>
+					<Icon name='pin' />
+				</span>
+				<div className='map-summary-name'>
+					<p>기록한 여행 장소</p>
+					<h3 title={place.name}>{place.name}</h3>
+				</div>
+				<button
+					type='button'
+					className='map-summary-close'
+					aria-label='여행 장소 선택 해제'
+					onClick={onClear}
+				>
+					<Icon name='close' />
+				</button>
+			</div>
+			<div className='map-summary-body'>
+				<p className='map-summary-address' title={place.address}>
+					{place.address}
+				</p>
+				<p className='travel-summary-note'>
+					{place.note || '아직 남긴 메모가 없어요.'}
+				</p>
+			</div>
+			<div className='map-summary-actions'>
+				<button
+					type='button'
+					className='map-summary-details'
+					aria-haspopup='dialog'
+					aria-label={`${place.name} 여행 장소 자세히 보기`}
+					onClick={onDetails}
+				>
+					자세히 보기
+				</button>
 			</div>
 		</section>
 	)
