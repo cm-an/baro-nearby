@@ -3228,7 +3228,7 @@ input::placeholder {
 	justify-content: space-between;
 	align-items: center;
 	gap: 8px;
-	padding: 25px 22px 18px;
+	padding: 25px 18px 18px;
 	background: white;
 	z-index: 500;
 }
@@ -3536,14 +3536,37 @@ input::placeholder {
 .travel-exit {
 	display: inline-flex;
 	align-items: center;
-	gap: 3px;
-	font-size: 13px;
-	min-height: 44px;
+	justify-content: center;
+	gap: 8px;
+	min-width: 118px;
+	min-height: 48px;
+	padding: 10px 14px;
+	border: 1px solid var(--ink);
+	border-radius: 12px;
+	background: var(--ink);
+	color: white;
+	font-size: 15px;
+	font-weight: 750;
+	line-height: 1.3;
+	white-space: nowrap;
 	flex: none;
+}
+.travel-exit:hover {
+	background: #28495f;
+	border-color: #28495f;
+}
+.travel-exit:active {
+	background: #0e202e;
+}
+.travel-exit:focus-visible {
+	outline: 3px solid var(--accent);
+	outline-offset: 3px;
 }
 .travel-exit .icon {
 	transform: rotate(180deg);
-	width: 16px;
+	width: 20px;
+	height: 20px;
+	flex: none;
 }
 .travel-map-panel {
 	position: relative;
@@ -4279,7 +4302,7 @@ input::placeholder {
 	.travel-timeline {
 		position: absolute;
 		inset: 0;
-		top: calc(64px + env(safe-area-inset-top));
+		top: calc(68px + env(safe-area-inset-top));
 		padding: 22px 18px calc(24px + env(safe-area-inset-bottom));
 	}
 	.travel-timeline-layout {

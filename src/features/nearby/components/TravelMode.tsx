@@ -747,9 +747,15 @@ function TravelMap({
 						</button>
 					</div>
 				</div>
-				<button ref={backButton} className='travel-exit' onClick={onClose}>
+				<button
+					ref={backButton}
+					className='travel-exit'
+					aria-label='주변 매장으로 돌아가기'
+					title='주변 매장으로 돌아가기'
+					onClick={onClose}
+				>
 					<Icon name='chevron' />
-					주변 매장
+					<span>주변 매장</span>
 				</button>
 			</header>
 			<section
