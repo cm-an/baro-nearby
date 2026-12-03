@@ -101,6 +101,17 @@ export function travelPinchZoom(
 		Math.min(range.maxZoom, zoom - deltaPixels / (100 * Math.LN2)),
 	)
 }
+export function travelPinchShouldGoUp(
+	zoomDelta: number,
+	parentId: string | null,
+	selectedId: string | null,
+) {
+	return (
+		Number.isFinite(zoomDelta) &&
+		zoomDelta <= -0.6 &&
+		!!(parentId || selectedId)
+	)
+}
 export type RegionDrawing = {
 	region: Region
 	geometry: RegionGeometry

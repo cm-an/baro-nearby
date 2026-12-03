@@ -89,6 +89,7 @@ export type MapController = {
 	onZoomChange?: (
 		listener: (state: { canZoomIn: boolean; canZoomOut: boolean }) => void,
 	) => () => void
+	onPinchEnd?: (listener: (zoomDelta: number) => void) => () => void
 	findLocations?: (
 		query: string,
 		signal: AbortSignal,

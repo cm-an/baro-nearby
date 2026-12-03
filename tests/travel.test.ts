@@ -15,6 +15,7 @@ import {
 	canSelectTravelRegion,
 	travelZoomRange,
 	travelPinchZoom,
+	travelPinchShouldGoUp,
 	KOREA_PAN_BOUNDS,
 	KOREA_OVERVIEW_BOUNDS,
 	TRAVEL_PROVINCE_COLORS,
@@ -47,6 +48,23 @@ test('트랙패드 미세 핀치를 연속 배율로 반영하고 한계에서 �
 	assert.equal(travelPinchZoom(8, 10000, range), range.minZoom)
 	assert.ok(travelPinchZoom(range.maxZoom, 1, range) < range.maxZoom)
 	assert.ok(travelPinchZoom(range.minZoom, -1, range) > range.minZoom)
+})
+
+test('핀치 확대와 작은 축소는 선택한 지역이나 탐색 단계를 바꾸지 않는다', () => {
+	for (const delta of [0.01, 0.6, 3, -0.01, -0.59, NaN]) {
+		assert.equal(travelPinchShouldGoUp(delta, null, null), false)
+		assert.equal(travelPinchShouldGoUp(delta, '32', null), false)
+		assert.equal(travelPinchShouldGoUp(delta, '32', '32060'), false)
+	}
+})
+
+test('핀치 축소는 최소 줌에 막혀도 한 단계만 상위로 이동하고 전국에서는 멈춘다', () => {
+	assert.equal(travelPinchShouldGoUp(-0.6, '32', '32060'), true)
+	assert.equal(travelPinchShouldGoUp(-0.7, '32', null), true)
+	assert.equal(travelPinchShouldGoUp(-0.7, null, null), false)
+	assert.equal(travelPinchShouldGoUp(-3, '32', '32060'), true)
+	assert.equal(travelPinchShouldGoUp(-Infinity, '32', null), false)
+	assert.equal(travelPinchZoom(7, 100, { minZoom: 7, maxZoom: 10 }), 7)
 })
 
 test('시도 내부에서도 다른 시도로 이동하고 현재 단계 밖 시군구와 읍면동은 선택하지 않는다', () => {

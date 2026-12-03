@@ -106,6 +106,39 @@ export async function createMap(
 	})
 	let pinchFrame = 0
 	let pinchTarget: { zoom: number; point: Point } | null = null
+	let pinchGesture: {
+		source: 'wheel' | 'touch'
+		zoomDelta: number
+		startDistance?: number
+		ending: boolean
+	} | null = null
+	let gestureTimer: ReturnType<typeof setTimeout> | undefined
+	let gestureFrame = 0
+	let notifyPinchEnd: ((zoomDelta: number) => void) | undefined
+	function cancelGesture() {
+		clearTimeout(gestureTimer)
+		gestureTimer = undefined
+		cancelAnimationFrame(gestureFrame)
+		gestureFrame = 0
+		pinchGesture = null
+	}
+	function scheduleGestureCompletion() {
+		if (!pinchGesture?.ending || gestureFrame) return
+		gestureFrame = requestAnimationFrame(() => {
+			gestureFrame = 0
+			if (
+				!pinchGesture?.ending ||
+				pinchTarget ||
+				pinchFrame ||
+				container.classList.contains('leaflet-zoom-anim') ||
+				container.querySelector('.leaflet-pan-anim')
+			)
+				return
+			const { zoomDelta } = pinchGesture
+			pinchGesture = null
+			notifyPinchEnd?.(zoomDelta)
+		})
+	}
 	function schedulePinch() {
 		if (!pinchFrame && pinchTarget)
 			pinchFrame = requestAnimationFrame(() => {
@@ -115,14 +148,16 @@ export async function createMap(
 				map.setZoomAround(pinchTarget.point, pinchTarget.zoom, {
 					animate: false,
 				})
-				if (Math.abs(map.getZoom() - pinchTarget.zoom) < 0.000001)
+				if (Math.abs(map.getZoom() - pinchTarget.zoom) < 0.000001) {
 					pinchTarget = null
-				else
+					scheduleGestureCompletion()
+				} else
 					// A preceding button/wheel animation can still be finishing.
 					map.once('zoomend', schedulePinch)
 			})
 	}
 	function cancelPinch() {
+		cancelGesture()
 		cancelAnimationFrame(pinchFrame)
 		pinchFrame = 0
 		pinchTarget = null
@@ -142,6 +177,19 @@ export async function createMap(
 				: event.deltaMode === 2
 					? container.clientHeight
 					: 1
+		if (pinchGesture?.source !== 'wheel' || pinchGesture.ending) {
+			cancelGesture()
+			pinchGesture = { source: 'wheel', zoomDelta: 0, ending: false }
+		}
+		// Keep intent even at a zoom limit, so pinching out can leave a region.
+		pinchGesture.zoomDelta -= (event.deltaY * unit) / (100 * Math.LN2)
+		clearTimeout(gestureTimer)
+		gestureTimer = setTimeout(() => {
+			gestureTimer = undefined
+			if (pinchGesture?.source !== 'wheel') return
+			pinchGesture.ending = true
+			scheduleGestureCompletion()
+		}, 220)
 		pinchTarget = {
 			zoom: travelPinchZoom(
 				pinchTarget?.zoom ?? map.getZoom(),
@@ -154,6 +202,38 @@ export async function createMap(
 			point: map.mouseEventToContainerPoint(event),
 		}
 		schedulePinch()
+	}
+	const touchDistance = (event: TouchEvent) =>
+		Math.hypot(
+			event.touches[0].clientX - event.touches[1].clientX,
+			event.touches[0].clientY - event.touches[1].clientY,
+		)
+	const onPinchTouchStart = (event: TouchEvent) => {
+		cancelGesture()
+		if (event.touches.length !== 2) return
+		const distance = touchDistance(event)
+		if (!distance) return
+		pinchGesture = {
+			source: 'touch',
+			startDistance: distance,
+			zoomDelta: 0,
+			ending: false,
+		}
+	}
+	const onPinchTouchMove = (event: TouchEvent) => {
+		if (pinchGesture?.source !== 'touch' || pinchGesture.ending) return
+		if (event.touches.length !== 2) return cancelGesture()
+		const distance = touchDistance(event)
+		if (distance > 0)
+			pinchGesture.zoomDelta = Math.log2(distance / pinchGesture.startDistance!)
+	}
+	const onPinchTouchEnd = (event: TouchEvent) => {
+		if (pinchGesture?.source !== 'touch') return
+		if (event.type === 'touchcancel') return cancelGesture()
+		if (event.touches.length < 2) {
+			pinchGesture.ending = true
+			scheduleGestureCompletion()
+		}
 	}
 	let finishView: (() => void) | null = null
 	const cancelView = () => {
@@ -190,6 +270,23 @@ export async function createMap(
 			capture: true,
 			passive: false,
 		})
+		container.addEventListener('touchstart', onPinchTouchStart, {
+			capture: true,
+			passive: true,
+		})
+		document.addEventListener('touchmove', onPinchTouchMove, {
+			capture: true,
+			passive: true,
+		})
+		document.addEventListener('touchend', onPinchTouchEnd, {
+			capture: true,
+			passive: true,
+		})
+		document.addEventListener('touchcancel', onPinchTouchEnd, {
+			capture: true,
+			passive: true,
+		})
+		map.on('zoomend moveend', scheduleGestureCompletion)
 	}
 	const applyZoomRange = (range: ReturnType<typeof travelZoomRange>) => {
 		const zoom = Math.max(range.minZoom, Math.min(range.maxZoom, map.getZoom()))
@@ -455,6 +552,13 @@ export async function createMap(
 				map.off('zoomend zoomlevelschange', notify)
 			}
 		},
+		onPinchEnd(listener) {
+			notifyPinchEnd = listener
+			return () => {
+				if (notifyPinchEnd === listener) notifyPinchEnd = undefined
+				cancelGesture()
+			}
+		},
 		setOrigin(p, gps) {
 			origin?.remove()
 			origin = L.marker([p.lat, p.lng], {
@@ -625,6 +729,10 @@ export async function createMap(
 		destroy() {
 			cancelView()
 			container.removeEventListener('wheel', onPinchWheel, true)
+			container.removeEventListener('touchstart', onPinchTouchStart, true)
+			document.removeEventListener('touchmove', onPinchTouchMove, true)
+			document.removeEventListener('touchend', onPinchTouchEnd, true)
+			document.removeEventListener('touchcancel', onPinchTouchEnd, true)
 			for (const event of interactionEvents)
 				container.removeEventListener(event, settleOnInteraction, true)
 			observer.disconnect()

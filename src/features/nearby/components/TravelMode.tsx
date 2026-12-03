@@ -37,6 +37,7 @@ import {
 	loadTravelOverview,
 	travelMapDrawings,
 	canSelectTravelRegion,
+	travelPinchShouldGoUp,
 	KOREA_OVERVIEW_BOUNDS,
 	restoreTravelRecord,
 	toggleTravelVisit,
@@ -269,8 +270,18 @@ function TravelMap({
 		setSelectedId(null)
 		setSummaryPlaceId(null)
 	}
-	const events = useRef({ choose, openPlace, clear: clearSelection })
-	events.current = { choose, openPlace, clear: clearSelection }
+	const events = useRef({
+		choose,
+		openPlace,
+		clear: clearSelection,
+		pinch: handlePinch,
+	})
+	events.current = {
+		choose,
+		openPlace,
+		clear: clearSelection,
+		pinch: handlePinch,
+	}
 	useEffect(() => {
 		const media = window.matchMedia('(max-width: 700px)')
 		const update = () => setMobile(media.matches)
@@ -553,9 +564,31 @@ function TravelMap({
 		)
 	}, [map, summaryPlace, summaryHost, placeDialog, markersVisible, travelView])
 	useEffect(() => map?.onZoomChange?.(setZoomActions), [map])
+	useEffect(
+		() => map?.onPinchEnd?.(zoomDelta => events.current.pinch(zoomDelta)),
+		[map],
+	)
+	function handlePinch(zoomDelta: number) {
+		if (
+			travelView !== 'map' ||
+			placeDialog ||
+			focusedPlace ||
+			filterViewBounds ||
+			loading ||
+			viewportKey !== key
+		)
+			return
+		if (travelPinchShouldGoUp(zoomDelta, parentId, selectedId)) goUp()
+	}
 	function refit() {
 		setViewportKey(null)
 		setFitAttempt(value => value + 1)
+	}
+	function refitRegion() {
+		setFilterViewBounds(null)
+		setFocusedPlaceId(null)
+		setSummaryPlaceId(null)
+		refit()
 	}
 	function navigate(next: string[]) {
 		setFilterViewBounds(null)
@@ -840,6 +873,18 @@ function TravelMap({
 					>
 						<Icon name={markersVisible ? 'eye' : 'eye-off'} />
 						마커
+					</button>
+					<button
+						type='button'
+						className='travel-mode-button'
+						aria-label={`${regionTitle}${activeRegion ? '' : ' 전체'} 지도로 다시 맞추기`}
+						aria-controls='travel-map'
+						title={`${regionTitle}에 맞추기`}
+						disabled={!map}
+						onClick={refitRegion}
+					>
+						<Icon name='locate' />
+						맞춤
 					</button>
 					<button
 						className='map-control'
