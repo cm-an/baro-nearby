@@ -154,6 +154,7 @@ function TravelMap({
 			() => {},
 			() => events.current.clear(),
 			controller.signal,
+			{ plain: true },
 		)
 			.then(value => {
 				if (controller.signal.aborted) return value.destroy()

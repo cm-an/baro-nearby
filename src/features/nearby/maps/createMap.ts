@@ -22,24 +22,29 @@ export async function createMap(
 	onMove: () => void,
 	onClear: () => void,
 	signal: AbortSignal,
+	options: { plain?: boolean } = {},
 ): Promise<MapController> {
 	const key = process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY
-	if (key)
+	if (key && !options.plain)
 		return createKakaoMap(container, center, onMove, onClear, signal, key)
 	const L = await import('leaflet')
 	signal.throwIfAborted()
 	const map = L.map(container, {
 		zoomControl: false,
-		minZoom: 6,
+		minZoom: options.plain ? 4 : 6,
 		maxZoom: 19,
+		zoomSnap: options.plain ? 0.25 : 1,
+		attributionControl: !options.plain,
 	}).setView([center.lat, center.lng], 15)
-	L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-		attribution:
-			'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
-		maxZoom: 19,
-		keepBuffer: 1,
-	}).addTo(map)
-	map.attributionControl.setPrefix(false)
+	if (!options.plain) {
+		L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+			attribution:
+				'&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>',
+			maxZoom: 19,
+			keepBuffer: 1,
+		}).addTo(map)
+		map.attributionControl.setPrefix(false)
+	}
 	map.on('dragend', onMove)
 	map.on('click', onClear)
 	let markers: {
@@ -124,10 +129,15 @@ export async function createMap(
 					{ ...style, bubblingMouseEvents: false },
 				).addTo(travelLayers)
 				polygon.on('click', () => select(item.region.id))
-				const tooltip = document.createElement('span')
-				tooltip.textContent = item.region.name
-				polygon.bindTooltip(tooltip, { sticky: true })
-				if (item.region.level === 'province') {
+				if (!options.plain) {
+					const tooltip = document.createElement('span')
+					tooltip.textContent = item.region.name
+					polygon.bindTooltip(tooltip, { sticky: true })
+				}
+				if (
+					item.region.level === 'province' ||
+					(options.plain && (!regions.some(r => r.selected) || item.selected))
+				) {
 					const label = regionLabel(item.region.name, () =>
 						select(item.region.id),
 					)
@@ -306,17 +316,16 @@ function travelPadding(
 }
 function regionStyle(item: RegionDrawing) {
 	return {
-		color: item.selected ? '#182d3d' : '#697c84',
+		color: item.selected ? '#182d3d' : '#a0b0bb',
 		weight: item.selected ? 3 : 1,
 		opacity: 0.9,
 		fillColor:
 			item.state === 'all'
 				? '#ef512e'
 				: item.state === 'partial'
-					? '#f7ad8f'
+					? '#ffd8c7'
 					: '#ffffff',
-		fillOpacity:
-			item.state === 'all' ? 0.72 : item.state === 'partial' ? 0.65 : 0.45,
+		fillOpacity: 1,
 	}
 }
 function arrangeRegionLabels(labels: HTMLElement[], container: HTMLElement) {
