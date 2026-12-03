@@ -11,7 +11,28 @@ import {
 	regionBounds,
 	loadTravelGeometry,
 	canSelectTravelRegion,
+	travelZoomRange,
+	travelPinchZoom,
 } from '../src/features/nearby/model/travel.ts'
+
+test('자동 맞춤 배율을 기준으로 수동 줌 범위를 제한하고 전체 한계를 넘지 않는다', () => {
+	assert.deepEqual(travelZoomRange(7.25), { minZoom: 6.25, maxZoom: 9.25 })
+	assert.deepEqual(travelZoomRange(4), { minZoom: 4, maxZoom: 6 })
+	assert.deepEqual(travelZoomRange(18.5), { minZoom: 17.5, maxZoom: 19 })
+	assert.deepEqual(travelZoomRange(19), { minZoom: 18, maxZoom: 19 })
+})
+
+test('트랙패드 미세 핀치를 연속 배율로 반영하고 한계에서 반대 방향으로 즉시 움직인다', () => {
+	const range = travelZoomRange(8)
+	const small = travelPinchZoom(8, -1, range)
+	assert.ok(small > 8 && small < 8.25)
+	assert.ok(Math.abs(travelPinchZoom(small, 1, range) - 8) < 0.000001)
+	assert.equal(travelPinchZoom(8, -100 * Math.LN2, range), 9)
+	assert.equal(travelPinchZoom(8, -10000, range), range.maxZoom)
+	assert.equal(travelPinchZoom(8, 10000, range), range.minZoom)
+	assert.ok(travelPinchZoom(range.maxZoom, 1, range) < range.maxZoom)
+	assert.ok(travelPinchZoom(range.minZoom, -1, range) > range.minZoom)
+})
 
 test('시도 내부에서도 다른 시도로 이동하고 현재 단계 밖 시군구와 읍면동은 선택하지 않는다', () => {
 	const index = parseTravelIndex(

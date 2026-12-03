@@ -81,6 +81,11 @@ function TravelMap({
 	const fittedMap = useRef<MapController | null>(null)
 	const [mapError, setMapError] = useState('')
 	const [mapAttempt, setMapAttempt] = useState(0)
+	const [fitAttempt, setFitAttempt] = useState(0)
+	const [zoomActions, setZoomActions] = useState({
+		canZoomIn: true,
+		canZoomOut: true,
+	})
 	const [path, setPath] = useState<string[]>([])
 	const [selectedId, setSelectedId] = useState<string | null>(null)
 	const [data, setData] = useState<TravelLayer | null>(null)
@@ -283,10 +288,23 @@ function TravelMap({
 			active = false
 			observer.disconnect()
 		}
-	}, [map, parent, provinces, selected, key])
+	}, [map, parent, provinces, selected, key, fitAttempt])
+	useEffect(() => map?.onZoomChange?.(setZoomActions), [map])
+	function refit() {
+		setViewportKey(null)
+		setFitAttempt(value => value + 1)
+	}
 	function navigate(next: string[]) {
 		setPath(next)
 		setSelectedId(null)
+		refit()
+	}
+	function goUp() {
+		if (selectedId) setSelectedId(null)
+		else {
+			navigate(path.slice(0, -1))
+			container.current?.focus({ preventScroll: true })
+		}
 	}
 	function choose(id: string) {
 		const region = index.byId.get(id)
@@ -329,6 +347,14 @@ function TravelMap({
 		}
 	}
 	const nextLabel = !parent ? '시·도' : '시·군·구'
+	const backLabel =
+		selected && parent
+			? parent.name
+					.replace(/^충청/, '충')
+					.replace(/^경상/, '경')
+					.replace(/^전라/, '전')
+					.replace(/(특별자치[시도]|특별시|광역시|도)$/, '')
+			: '전국'
 	const statusLabel = (region: Region) =>
 		region.level === 'district'
 			? counts.get(region.id)
@@ -357,17 +383,36 @@ function TravelMap({
 				<div
 					ref={container}
 					id='travel-map'
+					tabIndex={0}
 					aria-label='지역을 선택하는 여행 지도'
+					aria-busy={loading || viewportKey !== key}
 				/>
+				{path.length > 0 && (
+					<button
+						type='button'
+						className='travel-up-button'
+						aria-label={
+							selected && parent
+								? `${parent.name} 지도로 돌아가기`
+								: '대한민국 전체 지도로 돌아가기'
+						}
+						onClick={goUp}
+					>
+						<Icon name='chevron' />
+						<span>{backLabel}</span>
+					</button>
+				)}
 				{(selected || parent) && (
-					<div
+					<button
+						type='button'
 						className='travel-region-floating'
-						role='status'
-						aria-atomic='true'
+						aria-label={`${[parent?.name, selected?.name].filter(Boolean).join(' ')} 지도에 맞추기`}
+						title='현재 지역에 맞추기'
+						onClick={refit}
 					>
 						{selected && parent && <span>{parent.name}</span>}
 						<strong>{selected?.name || parent!.name}</strong>
-					</div>
+					</button>
 				)}
 				<div className='travel-map-controls'>
 					<button
@@ -381,6 +426,7 @@ function TravelMap({
 					<button
 						className='map-control'
 						aria-label='여행 지도 확대'
+						disabled={!map || !zoomActions.canZoomIn}
 						onClick={() => map?.zoom(1)}
 					>
 						<Icon name='plus' />
@@ -388,6 +434,7 @@ function TravelMap({
 					<button
 						className='map-control minus'
 						aria-label='여행 지도 축소'
+						disabled={!map || !zoomActions.canZoomOut}
 						onClick={() => map?.zoom(-1)}
 					>
 						−
@@ -426,17 +473,6 @@ function TravelMap({
 								: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 시·군·구`}
 						</p>
 					</div>
-					{path.length > 0 && (
-						<button
-							className='text-button'
-							onClick={() => {
-								if (selectedId) setSelectedId(null)
-								else navigate(path.slice(0, -1))
-							}}
-						>
-							한 단계 위로
-						</button>
-					)}
 				</div>
 				{selected ? (
 					<label className='travel-visited'>

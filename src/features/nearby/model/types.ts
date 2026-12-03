@@ -76,6 +76,9 @@ export type MapController = {
 	) => void
 	selectSavedLocation: (id: string | null) => void
 	zoom: (delta: number) => void
+	onZoomChange?: (
+		listener: (state: { canZoomIn: boolean; canZoomOut: boolean }) => void,
+	) => () => void
 	findLocations?: (
 		query: string,
 		signal: AbortSignal,

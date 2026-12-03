@@ -1,5 +1,9 @@
-import type { Marker, SVGOverlay } from 'leaflet'
-import type { RegionDrawing } from '../model/travel'
+import type { Marker, Point, SVGOverlay } from 'leaflet'
+import {
+	travelPinchZoom,
+	travelZoomRange,
+	type RegionDrawing,
+} from '../model/travel'
 import { readLocationPoint } from '../model/locations'
 import {
 	buildOverpassQuery,
@@ -33,7 +37,8 @@ export async function createMap(
 		zoomControl: false,
 		minZoom: options.plain ? 4 : 6,
 		maxZoom: 19,
-		zoomSnap: options.plain ? 0.25 : 1,
+		zoomSnap: options.plain ? 0 : 1,
+		bounceAtZoomLimits: !options.plain,
 		attributionControl: !options.plain,
 	}).setView([center.lat, center.lng], 15)
 	if (!options.plain) {
@@ -72,11 +77,103 @@ export async function createMap(
 		}
 	>()
 	let selectRegion: (id: string) => void = () => {}
+	let regionDragged = false
+	map.on('dragstart', () => {
+		regionDragged = true
+	})
+	let pinchFrame = 0
+	let pinchTarget: { zoom: number; point: Point } | null = null
+	function schedulePinch() {
+		if (!pinchFrame && pinchTarget)
+			pinchFrame = requestAnimationFrame(() => {
+				pinchFrame = 0
+				if (!pinchTarget) return
+				map.off('zoomend', schedulePinch)
+				map.setZoomAround(pinchTarget.point, pinchTarget.zoom, {
+					animate: false,
+				})
+				if (Math.abs(map.getZoom() - pinchTarget.zoom) < 0.000001)
+					pinchTarget = null
+				else
+					// A preceding button/wheel animation can still be finishing.
+					map.once('zoomend', schedulePinch)
+			})
+	}
+	function cancelPinch() {
+		cancelAnimationFrame(pinchFrame)
+		pinchFrame = 0
+		pinchTarget = null
+		map.off('zoomend', schedulePinch)
+	}
+	const onPinchWheel = (event: WheelEvent) => {
+		if (!event.ctrlKey) return
+		// Chromium delivers trackpad pinch as Ctrl+wheel. Bypass wheel snapping
+		// and repeated CSS zoom animations; apply accumulated input once per frame.
+		event.preventDefault()
+		event.stopImmediatePropagation()
+		if (!event.deltaY) return
+		regionDragged = true
+		const unit =
+			event.deltaMode === 1
+				? 16
+				: event.deltaMode === 2
+					? container.clientHeight
+					: 1
+		pinchTarget = {
+			zoom: travelPinchZoom(
+				pinchTarget?.zoom ?? map.getZoom(),
+				event.deltaY * unit,
+				{
+					minZoom: map.getMinZoom(),
+					maxZoom: map.getMaxZoom(),
+				},
+			),
+			point: map.mouseEventToContainerPoint(event),
+		}
+		schedulePinch()
+	}
 	let finishView: (() => void) | null = null
 	const cancelView = () => {
+		cancelPinch()
 		if (finishView) map.off('moveend', finishView)
 		finishView = null
 		map.stop()
+	}
+	const finishManualView = () => {
+		const complete = finishView
+		cancelView()
+		complete?.()
+	}
+	const settleOnInteraction = (event: Event) => {
+		if (event.type !== 'wheel' || !(event as WheelEvent).ctrlKey) cancelPinch()
+		if (event.type === 'pointerdown' || event.type === 'touchstart')
+			regionDragged = false
+		if (finishView) finishManualView()
+	}
+	const interactionEvents = [
+		'pointerdown',
+		'touchstart',
+		'wheel',
+		'dblclick',
+		'keydown',
+	] as const
+	if (options.plain) {
+		for (const event of interactionEvents)
+			container.addEventListener(event, settleOnInteraction, {
+				capture: true,
+				passive: true,
+			})
+		container.addEventListener('wheel', onPinchWheel, {
+			capture: true,
+			passive: false,
+		})
+	}
+	const applyZoomRange = (range: ReturnType<typeof travelZoomRange>) => {
+		const zoom = Math.max(range.minZoom, Math.min(range.maxZoom, map.getZoom()))
+		if (Math.abs(zoom - map.getZoom()) > 0.000001)
+			map.setZoom(zoom, { animate: false })
+		map.setMinZoom(range.minZoom)
+		map.setMaxZoom(range.maxZoom)
 	}
 	const icon = (brand: Brand) =>
 		L.divIcon({
@@ -117,19 +214,35 @@ export async function createMap(
 				paddingBottomRight: L.point(right, bottom),
 			}
 			cancelView()
+			// Widen the previous region's limits before calculating the next fit.
+			if (options.plain) {
+				map.setMinZoom(4)
+				map.setMaxZoom(19)
+			}
+			const range = options.plain
+				? travelZoomRange(
+						map.getBoundsZoom(
+							target,
+							false,
+							padding.paddingTopLeft.add(padding.paddingBottomRight),
+						),
+					)
+				: null
+			const complete = () => {
+				finishView = null
+				if (range) applyZoomRange(range)
+				onComplete?.()
+			}
 			if (
 				animate &&
 				!window.matchMedia('(prefers-reduced-motion: reduce)').matches
 			) {
-				finishView = () => {
-					finishView = null
-					onComplete?.()
-				}
+				finishView = complete
 				map.once('moveend', finishView)
 				map.flyToBounds(target, { ...padding, animate: true, duration: 0.65 })
 			} else {
 				map.fitBounds(target, { ...padding, animate: false })
-				onComplete?.()
+				complete()
 			}
 		},
 		showRegions(regions, select) {
@@ -214,7 +327,8 @@ export async function createMap(
 					regionLayers.set(id, layer)
 					path.addEventListener('click', event => {
 						event.stopPropagation()
-						if (regionLayers.get(id)?.interactive) selectRegion(id)
+						if (!regionDragged && regionLayers.get(id)?.interactive)
+							selectRegion(id)
 					})
 				}
 				layer.interactive = item.interactive ?? !item.context
@@ -234,14 +348,33 @@ export async function createMap(
 		},
 		zoom: delta => {
 			// Manual zoom ends a pending navigation at the user's new view.
-			const complete = finishView
-			cancelView()
-			complete?.()
+			finishManualView()
 			map.setZoom(map.getZoom() + delta, {
 				animate:
 					!options.plain ||
 					!window.matchMedia('(prefers-reduced-motion: reduce)').matches,
 			})
+		},
+		onZoomChange(listener) {
+			let previous: { canZoomIn: boolean; canZoomOut: boolean } | undefined
+			const notify = () => {
+				const next = {
+					canZoomIn: map.getZoom() < map.getMaxZoom() - 0.000001,
+					canZoomOut: map.getZoom() > map.getMinZoom() + 0.000001,
+				}
+				if (
+					previous?.canZoomIn === next.canZoomIn &&
+					previous.canZoomOut === next.canZoomOut
+				)
+					return
+				previous = next
+				listener(next)
+			}
+			map.on('zoomend zoomlevelschange', notify)
+			notify()
+			return () => {
+				map.off('zoomend zoomlevelschange', notify)
+			}
 		},
 		setOrigin(p, gps) {
 			origin?.remove()
@@ -368,6 +501,9 @@ export async function createMap(
 		},
 		destroy() {
 			cancelView()
+			container.removeEventListener('wheel', onPinchWheel, true)
+			for (const event of interactionEvents)
+				container.removeEventListener(event, settleOnInteraction, true)
 			observer.disconnect()
 			map.remove()
 		},

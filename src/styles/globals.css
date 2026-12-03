@@ -3263,6 +3263,34 @@ input::placeholder {
 	isolation: isolate;
 	background: #eaf0ee;
 }
+.travel-up-button {
+	position: absolute;
+	top: 22px;
+	left: 22px;
+	z-index: 450;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	min-height: 48px;
+	min-width: 76px;
+	padding: 0 12px;
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	background: white;
+	color: var(--ink);
+	box-shadow: 0 4px 18px #182d3d14;
+	font-size: 14px;
+	font-weight: 750;
+}
+.travel-up-button:hover {
+	background: var(--canvas);
+}
+.travel-up-button .icon {
+	width: 18px;
+	height: 18px;
+	transform: rotate(180deg);
+}
 .travel-region-floating {
 	position: absolute;
 	top: 22px;
@@ -3272,6 +3300,8 @@ input::placeholder {
 	display: flex;
 	flex-direction: column;
 	gap: 3px;
+	justify-content: center;
+	min-height: 48px;
 	max-width: calc(100% - 176px);
 	padding: 10px 18px;
 	border: 1px solid var(--line);
@@ -3279,7 +3309,15 @@ input::placeholder {
 	background: #fffffff2;
 	box-shadow: 0 4px 18px #182d3d14;
 	text-align: center;
-	pointer-events: none;
+}
+.travel-region-floating:hover {
+	background: var(--canvas);
+}
+.travel-region-floating:active {
+	background: var(--accent-soft);
+}
+.travel-map-controls .map-control:disabled {
+	opacity: 0.45;
 }
 .travel-region-floating strong {
 	font-size: 16px;
@@ -3365,11 +3403,6 @@ input::placeholder {
 	font-size: 13px;
 	color: var(--muted);
 	margin-top: 4px;
-}
-.travel-progress .text-button {
-	min-height: 44px;
-	flex: none;
-	font-size: 12px;
 }
 .travel-instruction {
 	font-size: 14px;
@@ -3555,6 +3588,10 @@ input::placeholder {
 		top: calc(78px + env(safe-area-inset-top));
 		max-width: calc(100% - 156px);
 		padding: 9px 14px;
+	}
+	.travel-up-button {
+		top: calc(78px + env(safe-area-inset-top));
+		left: 12px;
 	}
 	.travel-card {
 		position: absolute;

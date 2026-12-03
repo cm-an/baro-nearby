@@ -25,6 +25,20 @@ export type TravelIndex = {
 	totals: Map<string, number>
 }
 export type VisitState = 'none' | 'partial' | 'all'
+export function travelZoomRange(fitZoom: number) {
+	const fitted = Math.max(4, Math.min(19, fitZoom))
+	return { minZoom: Math.max(4, fitted - 1), maxZoom: Math.min(19, fitted + 2) }
+}
+export function travelPinchZoom(
+	zoom: number,
+	deltaPixels: number,
+	range: { minZoom: number; maxZoom: number },
+) {
+	return Math.max(
+		range.minZoom,
+		Math.min(range.maxZoom, zoom - deltaPixels / (100 * Math.LN2)),
+	)
+}
 export type RegionDrawing = {
 	region: Region
 	geometry: RegionGeometry
