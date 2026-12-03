@@ -15,10 +15,18 @@ import { createMap } from '../maps/createMap'
 import { useTravelPlaces } from '../hooks/useTravelPlaces'
 import {
 	travelPlaceBounds,
-	travelPlaceDistrictIds,
+	travelPlacesBounds,
+	travelPlaceDistrictMap,
+	filterTravelPlaces,
+	travelTimelineEntries,
+	type TravelPlace,
+	EMPTY_TRAVEL_PLACE_FILTERS,
+	UNMATCHED_TRAVEL_REGION,
+	type TravelPlaceFilters,
 	withTravelPlaceVisits,
 } from '../model/travelPlaces'
 import TravelPlacesDialog from './TravelPlacesDialog'
+import TravelTimeline from './TravelTimeline'
 import { TravelPlaceSummary } from './MapPlaceSummary'
 import type { MapController } from '../model/types'
 import {
@@ -45,6 +53,7 @@ import {
 	type RegionFeature,
 	type TravelIndex,
 	type TravelRecord,
+	type Bounds,
 } from '../model/travel'
 
 let volatileRecord: TravelRecord | null = null
@@ -108,14 +117,21 @@ function TravelMap({
 	findLocations,
 }: TravelProps & { index: TravelIndex }) {
 	const places = useTravelPlaces()
+	const [travelView, setTravelView] = useState<'map' | 'timeline'>('map')
+	const [timelineOnly, setTimelineOnly] = useState(false)
+	const [summaryVisitId, setSummaryVisitId] = useState<string | undefined>()
 	const [markersVisible, setMarkersVisible] = useState(true)
-	const [placeDialog, setPlaceDialog] = useState<{ id: string | null } | null>(
-		null,
+	const [placeFilters, setPlaceFilters] = useState<TravelPlaceFilters>(
+		EMPTY_TRAVEL_PLACE_FILTERS,
 	)
+	const [filterViewBounds, setFilterViewBounds] = useState<Bounds | null>(null)
+	const [placeDialog, setPlaceDialog] = useState<{
+		id: string | null
+		visitId?: string
+	} | null>(null)
 	const [focusedPlaceId, setFocusedPlaceId] = useState<string | null>(null)
 	const focusedPlace = places.items.find(item => item.id === focusedPlaceId)
 	const [summaryPlaceId, setSummaryPlaceId] = useState<string | null>(null)
-	const summaryPlace = places.items.find(item => item.id === summaryPlaceId)
 	const [summaryHost, setSummaryHost] = useState<HTMLDivElement | null>(null)
 	useEffect(() => {
 		const host = document.createElement('div')
@@ -171,15 +187,66 @@ function TravelMap({
 	const parent = parentId ? index.byId.get(parentId)! : null
 	const selected = selectedId ? index.byId.get(selectedId) : undefined
 	const regions = index.children.get(parentId) || []
-	const placeDistrictIds = useMemo(
+	const placeDistricts = useMemo(
 		() =>
-			travelPlaceDistrictIds(
+			travelPlaceDistrictMap(
 				index,
 				[...Object.values(overview).flat(), ...(displayed?.features || [])],
 				places.items,
 			),
 		[index, overview, displayed, places.items],
 	)
+	const placeDistrictIds = useMemo(
+		() => [...new Set(placeDistricts.values())],
+		[placeDistricts],
+	)
+	const matchedPlaces = useMemo(
+		() => filterTravelPlaces(places.items, index, placeDistricts, placeFilters),
+		[places.items, index, placeDistricts, placeFilters],
+	)
+	const filteredPlaces = useMemo(
+		() =>
+			timelineOnly
+				? [
+						...new Map(
+							travelTimelineEntries(matchedPlaces, placeFilters.query).map(
+								entry => [entry.place.id, entry.place],
+							),
+						).values(),
+					]
+				: matchedPlaces,
+		[matchedPlaces, timelineOnly, placeFilters.query],
+	)
+	const hasPlaceFilters = !!(
+		timelineOnly ||
+		placeFilters.query.trim() ||
+		placeFilters.provinceId ||
+		placeFilters.districtId
+	)
+	const placeFilterLabel = [
+		timelineOnly ? '방문 기록' : '',
+		placeFilters.query.trim(),
+		placeFilters.provinceId === UNMATCHED_TRAVEL_REGION
+			? '지역 미확인'
+			: index.byId.get(placeFilters.provinceId)?.name,
+		index.byId.get(placeFilters.districtId)?.name,
+	]
+		.filter(Boolean)
+		.join(' · ')
+	const summaryPlace = filteredPlaces.find(item => item.id === summaryPlaceId)
+	const visibleFocusedPlace = filteredPlaces.some(
+		item => item.id === focusedPlaceId,
+	)
+		? focusedPlace
+		: undefined
+	useEffect(() => {
+		if (
+			summaryPlaceId &&
+			!filteredPlaces.some(item => item.id === summaryPlaceId)
+		)
+			setSummaryPlaceId(null)
+	}, [filteredPlaces, summaryPlaceId])
+	// Filtering markers never removes the visits derived from all saved places.
 	const displayRecord = useMemo(
 		() => withTravelPlaceVisits(record, placeDistrictIds),
 		[record, placeDistrictIds],
@@ -431,8 +498,11 @@ function TravelMap({
 		const element = container.current
 		const bounds = focusedPlace
 			? travelPlaceBounds(focusedPlace)
-			: selected?.bounds || parent?.bounds || KOREA_OVERVIEW_BOUNDS
-		const overview = !focusedPlace && !selected && !parent
+			: filterViewBounds ||
+				selected?.bounds ||
+				parent?.bounds ||
+				KOREA_OVERVIEW_BOUNDS
+		const overview = !focusedPlace && !filterViewBounds && !selected && !parent
 		map.fitBounds(bounds, {
 			animate: fittedMap.current === map,
 			overview,
@@ -454,27 +524,41 @@ function TravelMap({
 			active = false
 			observer.disconnect()
 		}
-	}, [map, parent, provinces, selected, key, fitAttempt, focusedPlace])
+	}, [
+		map,
+		parent,
+		provinces,
+		selected,
+		key,
+		fitAttempt,
+		focusedPlace,
+		filterViewBounds,
+	])
 	useEffect(() => {
 		map?.showTravelPlaces?.(
-			markersVisible ? places.items : [],
+			markersVisible ? filteredPlaces : [],
 			id => events.current.openPlace(id),
 			summaryPlaceId,
 		)
-	}, [map, places.items, summaryPlaceId, markersVisible])
+	}, [map, filteredPlaces, summaryPlaceId, markersVisible])
 	useEffect(() => {
 		map?.setSummary(
-			markersVisible && summaryPlace && summaryHost && !placeDialog
+			travelView === 'map' &&
+				markersVisible &&
+				summaryPlace &&
+				summaryHost &&
+				!placeDialog
 				? { point: summaryPlace, content: summaryHost }
 				: null,
 		)
-	}, [map, summaryPlace, summaryHost, placeDialog, markersVisible])
+	}, [map, summaryPlace, summaryHost, placeDialog, markersVisible, travelView])
 	useEffect(() => map?.onZoomChange?.(setZoomActions), [map])
 	function refit() {
 		setViewportKey(null)
 		setFitAttempt(value => value + 1)
 	}
 	function navigate(next: string[]) {
+		setFilterViewBounds(null)
 		setFocusedPlaceId(null)
 		setSummaryPlaceId(null)
 		setPath(next)
@@ -482,7 +566,7 @@ function TravelMap({
 		refit()
 	}
 	function goUp() {
-		if (focusedPlace) navigate([])
+		if (focusedPlace || filterViewBounds) navigate([])
 		else if (selectedId) setSelectedId(null)
 		else {
 			navigate(path.slice(0, -1))
@@ -500,6 +584,7 @@ function TravelMap({
 			)
 				return
 			setSelectedId(id)
+			setFilterViewBounds(null)
 			setFocusedPlaceId(null)
 			setSummaryPlaceId(null)
 			return
@@ -516,7 +601,10 @@ function TravelMap({
 		)
 			setSelectedId(children[0].id)
 	}
-	function focusPlace(id: string) {
+	function focusPlace(id: string, visitId?: string) {
+		setTravelView('map')
+		setSummaryVisitId(visitId)
+		setFilterViewBounds(null)
 		setMarkersVisible(true)
 		setPath([])
 		setSelectedId(null)
@@ -532,6 +620,27 @@ function TravelMap({
 		if (markersVisible) setSummaryPlaceId(null)
 		setMarkersVisible(visible => !visible)
 	}
+	function showFilteredPlaces() {
+		showPlacesOnMap(filteredPlaces)
+	}
+	function changePlaceFilters(filters: TravelPlaceFilters) {
+		setPlaceFilters(filters)
+		setTimelineOnly(false)
+	}
+	function showPlacesOnMap(items: TravelPlace[]) {
+		const bounds = travelPlacesBounds(items)
+		if (!bounds) return
+		setTravelView('map')
+		setFilterViewBounds(bounds)
+		setMarkersVisible(true)
+		setFocusedPlaceId(null)
+		setSummaryPlaceId(null)
+		setPath([])
+		setSelectedId(null)
+		setDrawerOpen(false)
+		closePlaces()
+		refit()
+	}
 	function clearPlaceSummary() {
 		setSummaryPlaceId(null)
 		container.current?.focus({ preventScroll: true })
@@ -539,7 +648,10 @@ function TravelMap({
 	function closePlaces() {
 		setPlaceDialog(null)
 		requestAnimationFrame(() =>
-			container.current?.focus({ preventScroll: true }),
+			(travelView === 'map'
+				? container.current
+				: document.getElementById('travel-view-timeline')
+			)?.focus({ preventScroll: true }),
 		)
 	}
 	function toggle() {
@@ -603,18 +715,49 @@ function TravelMap({
 	const hasCustomColor =
 		!!activeRegion && !!record.regionColors?.[activeRegion.id]
 	return (
-		<main className='travel-mode' aria-label='나의 여행 지도'>
+		<main
+			className='travel-mode'
+			data-view={travelView}
+			aria-label='나의 여행 지도'
+		>
 			<header className='travel-header'>
 				<div>
 					<span className='travel-brand'>바로여기</span>
-					<h1>나의 여행 지도</h1>
+					<h1 className='sr-only'>
+						나의 여행 {travelView === 'map' ? '지도' : '타임라인'}
+					</h1>
+					<div
+						className='travel-view-switch'
+						role='group'
+						aria-label='여행 보기 방식'
+					>
+						<button
+							id='travel-view-map'
+							aria-pressed={travelView === 'map'}
+							onClick={() => setTravelView('map')}
+						>
+							여행 지도
+						</button>
+						<button
+							id='travel-view-timeline'
+							aria-pressed={travelView === 'timeline'}
+							onClick={() => setTravelView('timeline')}
+						>
+							타임라인
+						</button>
+					</div>
 				</div>
 				<button ref={backButton} className='travel-exit' onClick={onClose}>
 					<Icon name='chevron' />
 					주변 매장
 				</button>
 			</header>
-			<section className='travel-map-panel' aria-label='대한민국 여행 지도'>
+			<section
+				className='travel-map-panel'
+				aria-label='대한민국 여행 지도'
+				inert={travelView !== 'map'}
+				aria-hidden={travelView !== 'map'}
+			>
 				<div
 					ref={container}
 					id='travel-map'
@@ -629,7 +772,7 @@ function TravelMap({
 						}
 					}}
 				/>
-				{(path.length > 0 || focusedPlace) && (
+				{(path.length > 0 || focusedPlace || filterViewBounds) && (
 					<button
 						type='button'
 						className='travel-up-button'
@@ -644,21 +787,21 @@ function TravelMap({
 						<span>{focusedPlace ? '전국' : backLabel}</span>
 					</button>
 				)}
-				{(focusedPlace || selected || parent) && (
+				{(visibleFocusedPlace || selected || parent) && (
 					<button
 						type='button'
 						className='travel-region-floating'
-						aria-label={`${focusedPlace?.name || [parent?.name, selected?.name].filter(Boolean).join(' ')} 지도에 맞추기`}
+						aria-label={`${visibleFocusedPlace?.name || [parent?.name, selected?.name].filter(Boolean).join(' ')} 지도에 맞추기`}
 						title='현재 지역에 맞추기'
 						onClick={refit}
 					>
-						{focusedPlace ? (
+						{visibleFocusedPlace ? (
 							<span>기록한 장소</span>
 						) : (
 							selected && parent && <span>{parent.name}</span>
 						)}
 						<strong>
-							{focusedPlace?.name || selected?.name || parent!.name}
+							{visibleFocusedPlace?.name || selected?.name || parent!.name}
 						</strong>
 					</button>
 				)}
@@ -709,6 +852,24 @@ function TravelMap({
 						−
 					</button>
 				</div>
+				{hasPlaceFilters && (
+					<div
+						className='travel-place-filter-bar'
+						aria-label='지도에 적용된 장소 검색·필터'
+						style={places.warning ? { bottom: 170 } : undefined}
+					>
+						<Icon name='search' />
+						<span title={placeFilterLabel}>{placeFilterLabel}</span>
+						<strong>{filteredPlaces.length}곳</strong>
+						<button
+							type='button'
+							aria-label='장소 검색·필터 초기화'
+							onClick={() => changePlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)}
+						>
+							해제
+						</button>
+					</div>
+				)}
 				{places.warning && (
 					<p className='travel-place-storage-warning' role='status'>
 						{places.warning}
@@ -729,6 +890,8 @@ function TravelMap({
 			<section
 				ref={drawer}
 				className='travel-card'
+				inert={travelView !== 'map'}
+				aria-hidden={travelView !== 'map'}
 				style={
 					{
 						'--travel-visit-color': activeColor.fill,
@@ -977,13 +1140,35 @@ function TravelMap({
 					</p>
 				</div>
 			</section>
-			{markersVisible &&
+			{travelView === 'timeline' && (
+				<TravelTimeline
+					items={places.items}
+					filteredItems={matchedPlaces}
+					index={index}
+					filters={placeFilters}
+					regionsLoading={overviewLoading}
+					regionsError={!!overviewError}
+					readOnly={places.readOnly}
+					mobile={mobile}
+					onFiltersChange={changePlaceFilters}
+					onShowResults={items => {
+						setTimelineOnly(true)
+						showPlacesOnMap(items)
+					}}
+					onOpenPlace={focusPlace}
+					onEditVisit={(id, visitId) => setPlaceDialog({ id, visitId })}
+					onOpenPlaces={() => setPlaceDialog({ id: null })}
+				/>
+			)}
+			{travelView === 'map' &&
+				markersVisible &&
 				summaryPlace &&
 				summaryHost &&
 				!placeDialog &&
 				createPortal(
 					<TravelPlaceSummary
 						place={summaryPlace}
+						visit={summaryPlace.visits?.find(v => v.id === summaryVisitId)}
 						onClear={clearPlaceSummary}
 						onDetails={() => setPlaceDialog({ id: summaryPlace.id })}
 					/>,
@@ -991,16 +1176,30 @@ function TravelMap({
 				)}
 			{placeDialog && (
 				<TravelPlacesDialog
-					key={placeDialog.id || 'list'}
+					key={`${placeDialog.id || 'list'}-${placeDialog.visitId || ''}`}
 					items={places.items}
+					filteredItems={filteredPlaces}
+					index={index}
+					filters={placeFilters}
+					regionsLoading={overviewLoading}
+					regionsError={!!overviewError}
+					onFiltersChange={changePlaceFilters}
+					onShowResults={showFilteredPlaces}
 					initialId={placeDialog.id}
+					initialVisitId={placeDialog.visitId}
 					readOnly={places.readOnly}
 					warning={places.warning}
+					timelineDefault={places.timelineDefault}
+					onTimelineDefaultChange={places.setTimelineDefault}
 					findLocations={findLocations}
+					onSaveVisit={places.saveVisit}
+					onRemoveVisit={places.removeVisit}
 					onClose={closePlaces}
-					onSave={place => {
-						const error = places.save(place)
+					onSave={(place, initialVisit) => {
+						const error = places.save(place, initialVisit)
 						if (!error) {
+							setPlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
+							setTimelineOnly(false)
 							closePlaces()
 							focusPlace(place.id)
 						}
@@ -1015,6 +1214,7 @@ function TravelMap({
 						return error
 					}}
 					onShowMap={id => {
+						changePlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
 						closePlaces()
 						focusPlace(id)
 					}}

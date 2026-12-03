@@ -5,17 +5,26 @@ import {
 	restoreTravelPlaces,
 	serializeTravelPlaces,
 	TRAVEL_PLACES_KEY,
-	upsertTravelPlace,
+	upsertTravelPlaceWithVisit,
+	TRAVEL_PLACE_PREFERENCES_KEY,
+	restoreTravelTimelinePreference,
+	serializeTravelTimelinePreference,
+	upsertTravelVisit,
+	removeTravelVisit,
 	type TravelPlace,
+	type TravelVisit,
 } from '../model/travelPlaces'
 
 let volatilePlaces: TravelPlace[] | null = null
+let volatileTimelinePreference: boolean | null = null
 
 export function useTravelPlaces() {
 	const [items, setItems] = useState<TravelPlace[]>([])
 	const [ready, setReady] = useState(false)
 	const [readOnly, setReadOnly] = useState(false)
 	const [warning, setWarning] = useState('')
+	const [timelineDefault, setTimelineDefaultValue] = useState(false)
+	const [preferenceWarning, setPreferenceWarning] = useState('')
 	const current = useRef(items)
 	useEffect(() => {
 		try {
@@ -34,6 +43,20 @@ export function useTravelPlaces() {
 			setWarning('기기에 저장할 수 없어 이번 방문에서만 유지돼요.')
 		}
 		setItems(current.current)
+		try {
+			setTimelineDefaultValue(
+				volatileTimelinePreference ??
+					restoreTravelTimelinePreference(
+						localStorage.getItem(TRAVEL_PLACE_PREFERENCES_KEY),
+					),
+			)
+		} catch {
+			setTimelineDefaultValue(volatileTimelinePreference ?? false)
+		}
+		if (volatileTimelinePreference !== null)
+			setPreferenceWarning(
+				'타임라인 체크 설정을 기기에 저장하지 못해 이번 방문에서만 유지돼요.',
+			)
 		setReady(true)
 	}, [])
 	function persist(next: TravelPlace[]) {
@@ -59,12 +82,56 @@ export function useTravelPlaces() {
 		items,
 		ready,
 		readOnly,
-		warning,
-		save(value: TravelPlace): string | null {
+		warning: [warning, preferenceWarning].filter(Boolean).join(' '),
+		timelineDefault,
+		setTimelineDefault(value: boolean) {
+			if (!ready || readOnly) return
+			setTimelineDefaultValue(value)
+			try {
+				localStorage.setItem(
+					TRAVEL_PLACE_PREFERENCES_KEY,
+					serializeTravelTimelinePreference(value),
+				)
+				volatileTimelinePreference = null
+				setPreferenceWarning('')
+			} catch {
+				volatileTimelinePreference = value
+				setPreferenceWarning(
+					'타임라인 체크 설정을 기기에 저장하지 못해 이번 방문에서만 유지돼요.',
+				)
+			}
+		},
+		saveVisit(placeId: string, visit: TravelVisit): string | null {
 			const error = writable()
 			if (error) return error
 			try {
-				persist(upsertTravelPlace(current.current, value))
+				persist(upsertTravelVisit(current.current, placeId, visit))
+				return null
+			} catch (error) {
+				return error instanceof Error
+					? error.message
+					: '방문 기록을 확인해주세요.'
+			}
+		},
+		removeVisit(placeId: string, visitId: string): string | null {
+			const error = writable()
+			if (error) return error
+			try {
+				persist(removeTravelVisit(current.current, placeId, visitId))
+				return null
+			} catch (error) {
+				return error instanceof Error
+					? error.message
+					: '방문 기록을 확인해주세요.'
+			}
+		},
+		save(value: TravelPlace, initialVisit?: TravelVisit): string | null {
+			const error = writable()
+			if (error) return error
+			try {
+				persist(
+					upsertTravelPlaceWithVisit(current.current, value, initialVisit),
+				)
 				return null
 			} catch (error) {
 				return error instanceof Error

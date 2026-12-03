@@ -7,10 +7,164 @@ import type {
 	TravelRecord,
 } from './travel.ts'
 
-export type TravelPlace = SavedLocation & { note: string }
+export type TravelVisit = {
+	id: string
+	date: string
+	note: string
+	inTimeline?: boolean
+}
+export type TravelPlace = SavedLocation & {
+	note: string
+	visits?: TravelVisit[]
+}
 export const TRAVEL_PLACES_KEY = 'baro.travel-places.v1'
+export const TRAVEL_PLACE_PREFERENCES_KEY = 'baro.travel-place-preferences.v1'
 export const MAX_TRAVEL_PLACES = 200
 export const MAX_TRAVEL_PLACE_NOTE = 1000
+export const MAX_TRAVEL_VISITS = 100
+export type TravelPlaceFilters = {
+	query: string
+	provinceId: string
+	districtId: string
+}
+export const EMPTY_TRAVEL_PLACE_FILTERS: TravelPlaceFilters = {
+	query: '',
+	provinceId: '',
+	districtId: '',
+}
+export const UNMATCHED_TRAVEL_REGION = 'unmatched'
+
+export function restoreTravelTimelinePreference(raw: string | null): boolean {
+	try {
+		const value: unknown = JSON.parse(raw || 'null')
+		return (
+			!!value &&
+			typeof value === 'object' &&
+			'version' in value &&
+			value.version === 1 &&
+			'inTimeline' in value &&
+			value.inTimeline === true
+		)
+	} catch {
+		return false
+	}
+}
+
+export function serializeTravelTimelinePreference(inTimeline: boolean): string {
+	return JSON.stringify({ version: 1, inTimeline })
+}
+
+const validId = (id: unknown): id is string =>
+	typeof id === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/i.test(id)
+const validNote = (note: unknown): note is string =>
+	typeof note === 'string' &&
+	note.length <= MAX_TRAVEL_PLACE_NOTE &&
+	!/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(note)
+
+export function isTravelDate(value: unknown): value is string {
+	if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+		return false
+	const [year, month, day] = value.split('-').map(Number)
+	const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)
+	const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+	return (
+		year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= days[month - 1]
+	)
+}
+
+export function todayTravelDate(now = new Date()): string {
+	return [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+		.map((part, i) => String(part).padStart(i === 0 ? 4 : 2, '0'))
+		.join('-')
+}
+
+export function formatTravelVisitDate(date: string): string {
+	return new Intl.DateTimeFormat('ko-KR', {
+		year: 'numeric',
+		month: 'long',
+		day: 'numeric',
+		weekday: 'short',
+	}).format(new Date(`${date}T12:00:00`))
+}
+
+function readTravelVisit(value: unknown): TravelVisit | null {
+	const v = value as Partial<TravelVisit> | null
+	if (
+		!v ||
+		!validId(v.id) ||
+		!isTravelDate(v.date) ||
+		!validNote(v.note) ||
+		(v.inTimeline !== undefined && typeof v.inTimeline !== 'boolean')
+	)
+		return null
+	return {
+		id: v.id,
+		date: v.date,
+		note: v.note.trim(),
+		...(v.inTimeline !== undefined ? { inTimeline: v.inTimeline } : {}),
+	}
+}
+
+function matchesTravelQuery(fields: string[], query: string): boolean {
+	const normalize = (value: string) =>
+		value.normalize('NFKC').toLowerCase().trim()
+	const words = normalize(query).split(/\s+/).filter(Boolean)
+	const normalized = fields.map(normalize)
+	return words.every(word => normalized.some(field => field.includes(word)))
+}
+
+export function travelTimelineEntries(items: TravelPlace[], query = '') {
+	return items
+		.flatMap(place =>
+			(place.visits || [])
+				.filter(
+					visit =>
+						visit.inTimeline !== false &&
+						matchesTravelQuery(
+							[place.name, place.address, place.note, visit.note],
+							query,
+						),
+				)
+				.map(visit => ({ place, visit })),
+		)
+		.sort((a, b) => b.visit.date.localeCompare(a.visit.date))
+}
+
+export function latestTravelVisit(place: TravelPlace): TravelVisit | undefined {
+	return sortedTravelVisits(place)[0]
+}
+
+export function sortedTravelVisits(place: TravelPlace): TravelVisit[] {
+	return [...(place.visits || [])].sort((a, b) => b.date.localeCompare(a.date))
+}
+
+export function filterTravelPlaces(
+	items: TravelPlace[],
+	index: Pick<TravelIndex, 'byId'>,
+	districts: ReadonlyMap<string, string>,
+	filters: TravelPlaceFilters,
+): TravelPlace[] {
+	return items.filter(place => {
+		const district = districts.get(place.id)
+		if (filters.provinceId === UNMATCHED_TRAVEL_REGION) {
+			if (district) return false
+		} else if (
+			filters.provinceId &&
+			index.byId.get(district || '')?.parentId !== filters.provinceId
+		)
+			return false
+		if (filters.districtId && district !== filters.districtId) return false
+		return matchesTravelQuery(
+			[
+				place.name,
+				place.address,
+				place.note,
+				...(place.visits || []).map(v => v.note),
+			],
+			filters.query,
+		)
+	})
+}
 
 function readTravelPlace(value: unknown): TravelPlace | null {
 	const point = readLocationPoint(value)
@@ -19,14 +173,23 @@ function readTravelPlace(value: unknown): TravelPlace | null {
 		!point ||
 		!point.address ||
 		point.name.length > 80 ||
-		typeof v?.id !== 'string' ||
-		!/^[a-z0-9][a-z0-9-]{0,79}$/i.test(v.id) ||
-		typeof v.note !== 'string' ||
-		v.note.length > MAX_TRAVEL_PLACE_NOTE ||
-		/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v.note)
+		!validId(v?.id) ||
+		!validNote(v?.note)
 	)
 		return null
-	return { ...point, id: v.id, note: v.note.trim() }
+	const item: TravelPlace = { ...point, id: v.id, note: v.note.trim() }
+	if (v.visits !== undefined) {
+		if (!Array.isArray(v.visits) || v.visits.length > MAX_TRAVEL_VISITS)
+			return null
+		const visits = v.visits.map(readTravelVisit)
+		if (
+			visits.some(visit => !visit) ||
+			new Set(visits.map(v => v?.id)).size !== visits.length
+		)
+			return null
+		item.visits = visits as TravelVisit[]
+	}
+	return item
 }
 
 export function restoreTravelPlaces(raw: string | null): {
@@ -50,7 +213,12 @@ export function restoreTravelPlaces(raw: string | null): {
 		const items: TravelPlace[] = []
 		let damaged = false
 		for (const value of data.items) {
-			const item = readTravelPlace(value)
+			let item = readTravelPlace(value)
+			if (!item && value && typeof value === 'object' && 'visits' in value) {
+				// A damaged visit must not hide an otherwise valid saved location.
+				item = readTravelPlace({ ...value, visits: undefined })
+				damaged = true
+			}
 			if (!item || items.some(saved => saved.id === item.id)) damaged = true
 			else items.push(item)
 		}
@@ -75,7 +243,11 @@ export function upsertTravelPlace(
 	items: TravelPlace[],
 	value: TravelPlace,
 ): TravelPlace[] {
-	const item = readTravelPlace(value)
+	const previous = items.find(saved => saved.id === value.id)
+	const item = readTravelPlace({
+		...value,
+		visits: value.visits === undefined ? previous?.visits : value.visits,
+	})
 	if (!item)
 		throw new Error(
 			'검색 결과에서 주소를 선택하고 이름 80글자·메모 1,000글자 이내로 입력해주세요.',
@@ -86,6 +258,60 @@ export function upsertTravelPlace(
 	return exists
 		? items.map(saved => (saved.id === item.id ? item : saved))
 		: [...items, item]
+}
+
+export function upsertTravelVisit(
+	items: TravelPlace[],
+	placeId: string,
+	value: TravelVisit,
+	today = todayTravelDate(),
+): TravelPlace[] {
+	const place = items.find(item => item.id === placeId)
+	if (!place) throw new Error('장소 기록을 찾을 수 없어요.')
+	const visits = place.visits || []
+	const previous = visits.find(v => v.id === value.id)
+	const visit = readTravelVisit({
+		...value,
+		inTimeline:
+			value.inTimeline === undefined ? previous?.inTimeline : value.inTimeline,
+	})
+	if (!visit || visit.date > today)
+		throw new Error(
+			'오늘 또는 이전 날짜를 선택하고 메모는 1,000글자 이내로 입력해주세요.',
+		)
+	const exists = visits.some(v => v.id === visit.id)
+	if (!exists && visits.length >= MAX_TRAVEL_VISITS)
+		throw new Error('한 장소에 방문 기록을 최대 100개까지 저장할 수 있어요.')
+	return upsertTravelPlace(items, {
+		...place,
+		visits: exists
+			? visits.map(v => (v.id === visit.id ? visit : v))
+			: [...visits, visit],
+	})
+}
+
+export function removeTravelVisit(
+	items: TravelPlace[],
+	placeId: string,
+	visitId: string,
+): TravelPlace[] {
+	const place = items.find(item => item.id === placeId)
+	if (!place) throw new Error('장소 기록을 찾을 수 없어요.')
+	return upsertTravelPlace(items, {
+		...place,
+		visits: (place.visits || []).filter(v => v.id !== visitId),
+	})
+}
+
+// Compute both changes before the hook persists anything, including validation failures.
+export function upsertTravelPlaceWithVisit(
+	items: TravelPlace[],
+	value: TravelPlace,
+	visit?: TravelVisit,
+	today = todayTravelDate(),
+): TravelPlace[] {
+	const next = upsertTravelPlace(items, value)
+	return visit ? upsertTravelVisit(next, value.id, visit, today) : next
 }
 
 export function serializeTravelPlaces(items: TravelPlace[]) {
@@ -109,11 +335,49 @@ export function travelPlaceBounds(place: TravelPlace): Bounds {
 	]
 }
 
+export function travelPlacesBounds(places: TravelPlace[]): Bounds | null {
+	if (!places.length) return null
+	const bounds = places.map(travelPlaceBounds)
+	return [
+		Math.min(...bounds.map(b => b[0])),
+		Math.min(...bounds.map(b => b[1])),
+		Math.max(...bounds.map(b => b[2])),
+		Math.max(...bounds.map(b => b[3])),
+	]
+}
+
 export function travelPlaceDistrictIds(
 	index: Pick<TravelIndex, 'byId'>,
 	features: RegionFeature[],
 	places: Pick<TravelPlace, 'lat' | 'lng'>[],
 ): string[] {
+	return [
+		...new Set(
+			findTravelPlaceDistricts(index, features, places).filter(
+				(id): id is string => id !== null,
+			),
+		),
+	]
+}
+
+export function travelPlaceDistrictMap(
+	index: Pick<TravelIndex, 'byId'>,
+	features: RegionFeature[],
+	places: TravelPlace[],
+): Map<string, string> {
+	const districts = findTravelPlaceDistricts(index, features, places)
+	return new Map(
+		places.flatMap((place, i) =>
+			districts[i] ? [[place.id, districts[i]!]] : [],
+		),
+	)
+}
+
+function findTravelPlaceDistricts(
+	index: Pick<TravelIndex, 'byId'>,
+	features: RegionFeature[],
+	places: Pick<TravelPlace, 'lat' | 'lng'>[],
+): (string | null)[] {
 	const districts = [
 		...new Map(
 			features.map(feature => [feature.properties.id, feature]),
@@ -123,9 +387,13 @@ export function travelPlaceDistrictIds(
 			feature => index.byId.get(feature.properties.id)?.level === 'district',
 		)
 		.sort((a, b) => a.properties.id.localeCompare(b.properties.id))
-	const ids = new Set<string>()
+	const matches: (string | null)[] = []
 	for (const place of places) {
-		if (!Number.isFinite(place.lat) || !Number.isFinite(place.lng)) continue
+		let matched: string | null = null
+		if (!Number.isFinite(place.lat) || !Number.isFinite(place.lng)) {
+			matches.push(null)
+			continue
+		}
 		for (const feature of districts) {
 			const [west, south, east, north] = index.byId.get(
 				feature.properties.id,
@@ -150,12 +418,13 @@ export function travelPlaceDistrictIds(
 							.some(hole => ringPosition(hole, place.lng, place.lat) > 0),
 				)
 			) {
-				ids.add(feature.properties.id)
+				matched = feature.properties.id
 				break
 			}
 		}
+		matches.push(matched)
 	}
-	return [...ids]
+	return matches
 }
 
 // Derive the displayed visits without persisting automatic marks into manual records.

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
@@ -8,45 +8,76 @@ import type { LocationPoint, MapController } from '../model/types'
 import {
 	MAX_TRAVEL_PLACES,
 	MAX_TRAVEL_PLACE_NOTE,
+	MAX_TRAVEL_VISITS,
+	todayTravelDate,
+	isTravelDate,
+	formatTravelVisitDate,
+	sortedTravelVisits,
+	EMPTY_TRAVEL_PLACE_FILTERS,
+	UNMATCHED_TRAVEL_REGION,
+	type TravelPlaceFilters,
 	type TravelPlace,
+	type TravelVisit,
 } from '../model/travelPlaces'
+import type { TravelIndex } from '../model/travel'
 
 type Props = {
 	items: TravelPlace[]
+	filteredItems: TravelPlace[]
+	index: TravelIndex
+	filters: TravelPlaceFilters
+	regionsLoading: boolean
+	regionsError: boolean
+	onFiltersChange: (filters: TravelPlaceFilters) => void
+	onShowResults: () => void
 	initialId: string | null
+	initialVisitId?: string
 	readOnly: boolean
 	warning: string
+	timelineDefault: boolean
+	onTimelineDefaultChange: (checked: boolean) => void
 	findLocations?: MapController['findLocations']
-	onSave: (place: TravelPlace) => string | null
+	onSave: (place: TravelPlace, initialVisit?: TravelVisit) => string | null
 	onRemove: (id: string) => string | null
+	onSaveVisit: (placeId: string, visit: TravelVisit) => string | null
+	onRemoveVisit: (placeId: string, visitId: string) => string | null
 	onShowMap: (id: string) => void
 	onClose: () => void
 }
 
 export default function TravelPlacesDialog(props: Props) {
-	const [view, setView] = useState<'list' | 'detail' | 'edit'>(
-		props.initialId ? 'detail' : 'list',
+	const [view, setView] = useState<'list' | 'detail' | 'edit' | 'visit'>(
+		props.initialVisitId ? 'visit' : props.initialId ? 'detail' : 'list',
 	)
 	const [id, setId] = useState(props.initialId)
+	const [visitId, setVisitId] = useState<string | undefined>(
+		props.initialVisitId,
+	)
+	const [deleteVisitId, setDeleteVisitId] = useState<string | null>(null)
 	const [confirmDelete, setConfirmDelete] = useState(false)
 	const [message, setMessage] = useState('')
 	const [copied, setCopied] = useState('')
 	const item = props.items.find(place => place.id === id)
+	const visit = item?.visits?.find(v => v.id === visitId)
 	const title =
-		view === 'edit'
-			? item
-				? '장소 기록 수정'
-				: '주소·메모 추가'
-			: view === 'detail' && item
-				? item.name
-				: '기록한 장소'
+		view === 'visit'
+			? visit
+				? '방문 기록 수정'
+				: '방문 기록 추가'
+			: view === 'edit'
+				? item
+					? '장소 기록 수정'
+					: '주소·메모 추가'
+				: view === 'detail' && item
+					? item.name
+					: '기록한 장소'
 	return (
 		<Modal
 			title={title}
 			kicker='나의 여행 지도'
 			className='travel-places-dialog place-details-dialog'
 			onClose={props.onClose}
-			footer='주소와 메모는 이 브라우저에만 보관돼요.'
+			footer='장소와 방문 기록은 이 브라우저에만 보관돼요.'
 		>
 			<div className='location-dialog-content travel-places-content'>
 				{props.warning && (
@@ -54,13 +85,31 @@ export default function TravelPlacesDialog(props: Props) {
 						{props.warning}
 					</p>
 				)}
-				{view === 'edit' ? (
+				{view === 'visit' && item ? (
+					<TravelVisitEditor
+						key={visitId || 'new-visit'}
+						place={item}
+						initial={visit}
+						readOnly={props.readOnly}
+						onSave={value => {
+							const error = props.onSaveVisit(item.id, value)
+							if (!error) {
+								setView('detail')
+								setVisitId(undefined)
+							}
+							return error
+						}}
+						onBack={() => setView('detail')}
+					/>
+				) : view === 'edit' ? (
 					<TravelPlaceEditor
 						key={id || 'new'}
 						initial={item}
 						findLocations={props.findLocations}
 						readOnly={props.readOnly}
 						onSave={props.onSave}
+						timelineDefault={props.timelineDefault}
+						onTimelineDefaultChange={props.onTimelineDefaultChange}
 						onBack={() => setView(item ? 'detail' : 'list')}
 					/>
 				) : view === 'detail' && item ? (
@@ -104,10 +153,97 @@ export default function TravelPlacesDialog(props: Props) {
 								</dd>
 							</div>
 						</dl>
-						<section className='travel-entry-note' aria-label='여행 장소 메모'>
-							<h3>내 메모</h3>
-							<p>{item.note || '아직 남긴 메모가 없어요.'}</p>
-						</section>
+						{item.note.trim() && (
+							<section
+								className='travel-entry-note'
+								aria-label='여행 장소 메모'
+							>
+								<h3>내 메모</h3>
+								<p>{item.note}</p>
+							</section>
+						)}
+						<button
+							className='travel-entry-secondary travel-add-visit'
+							disabled={
+								props.readOnly ||
+								(item.visits?.length || 0) >= MAX_TRAVEL_VISITS
+							}
+							onClick={() => {
+								setVisitId(undefined)
+								setView('visit')
+							}}
+						>
+							<Icon name='plus' /> 방문 기록 추가
+						</button>
+						{!!item.visits?.length && (
+							<section className='travel-visit-history' aria-label='방문 기록'>
+								<h3>
+									방문 기록 <span>{item.visits.length}회</span>
+								</h3>
+								<ul>
+									{sortedTravelVisits(item).map(visit => (
+										<li key={visit.id}>
+											<time dateTime={visit.date}>
+												{formatTravelVisitDate(visit.date)}
+											</time>
+											{visit.note && <p>{visit.note}</p>}
+											{visit.inTimeline === false && (
+												<span className='travel-visit-visibility'>
+													타임라인에서 숨김
+												</span>
+											)}
+											{deleteVisitId === visit.id ? (
+												<div
+													className='location-delete-confirm'
+													role='group'
+													aria-label='방문 기록 삭제 확인'
+												>
+													<p>이 방문 기록만 삭제할까요?</p>
+													<button
+														disabled={props.readOnly}
+														onClick={() => {
+															const error = props.onRemoveVisit(
+																item.id,
+																visit.id,
+															)
+															if (error) setMessage(error)
+															else setDeleteVisitId(null)
+														}}
+													>
+														방문 기록 삭제하기
+													</button>
+													<button onClick={() => setDeleteVisitId(null)}>
+														취소
+													</button>
+												</div>
+											) : (
+												<div className='travel-visit-actions'>
+													<button
+														className='text-button'
+														disabled={props.readOnly}
+														aria-label={`${visit.date} 방문 기록 수정`}
+														onClick={() => {
+															setVisitId(visit.id)
+															setView('visit')
+														}}
+													>
+														수정
+													</button>
+													<button
+														className='text-button location-delete'
+														disabled={props.readOnly}
+														aria-label={`${visit.date} 방문 기록 삭제`}
+														onClick={() => setDeleteVisitId(visit.id)}
+													>
+														삭제
+													</button>
+												</div>
+											)}
+										</li>
+									))}
+								</ul>
+							</section>
+						)}
 						<div className='travel-entry-actions'>
 							<button
 								className='location-save-button'
@@ -138,7 +274,7 @@ export default function TravelPlacesDialog(props: Props) {
 								role='group'
 								aria-label='여행 장소 삭제 확인'
 							>
-								<p>이 장소의 주소와 메모를 삭제할까요?</p>
+								<p>이 장소와 연결된 메모·방문 기록을 모두 삭제할까요?</p>
 								<button
 									onClick={() => {
 										const error = props.onRemove(item.id)
@@ -163,32 +299,27 @@ export default function TravelPlacesDialog(props: Props) {
 					</>
 				) : (
 					<>
-						<p className='travel-places-intro'>
-							기억하고 싶은 장소에 주소와 메모를 남겨보세요. 지도 마커를 누르면
-							기록을 다시 볼 수 있어요.
-						</p>
-						<button
-							className='location-save-button'
-							disabled={
-								props.readOnly || props.items.length >= MAX_TRAVEL_PLACES
-							}
-							onClick={() => {
-								setId(null)
-								setView('edit')
-							}}
-						>
-							<Icon name='plus' />
-							주소·메모 추가
-						</button>
-						<div className='location-section-heading'>
+						<div className='travel-places-toolbar'>
 							<h3>저장한 장소</h3>
-							<span>
-								{props.items.length} / {MAX_TRAVEL_PLACES}
-							</span>
+							<button
+								className='text-button travel-add-place'
+								aria-label='주소·메모 추가'
+								disabled={
+									props.readOnly || props.items.length >= MAX_TRAVEL_PLACES
+								}
+								onClick={() => {
+									setId(null)
+									setView('edit')
+								}}
+							>
+								<Icon name='plus' />
+								추가
+							</button>
 						</div>
-						{props.items.length ? (
+						<TravelPlaceSearch {...props} />
+						{props.filteredItems.length ? (
 							<ul className='travel-place-list'>
-								{props.items.map(place => (
+								{props.filteredItems.map(place => (
 									<li key={place.id}>
 										<button
 											onClick={() => {
@@ -216,9 +347,9 @@ export default function TravelPlacesDialog(props: Props) {
 							</ul>
 						) : (
 							<p className='travel-places-empty'>
-								아직 기록한 장소가 없어요.
-								<br />
-								주소를 검색하고 첫 메모를 남겨보세요.
+								{props.items.length
+									? '조건에 맞는 장소가 없어요. 검색어나 지역을 바꿔보세요.'
+									: '아직 기록한 장소가 없어요. 주소를 검색하고 첫 메모를 남겨보세요.'}
 							</p>
 						)}
 					</>
@@ -228,20 +359,267 @@ export default function TravelPlacesDialog(props: Props) {
 	)
 }
 
+type SearchProps = Pick<
+	Props,
+	| 'items'
+	| 'filteredItems'
+	| 'index'
+	| 'filters'
+	| 'regionsLoading'
+	| 'regionsError'
+	| 'onFiltersChange'
+	| 'onShowResults'
+>
+
+export function TravelPlaceSearch(props: SearchProps) {
+	const inputId = useId()
+	const form = useForm<TravelPlaceFilters>({ defaultValues: props.filters })
+	useEffect(() => {
+		const current = form.getValues()
+		if (
+			current.query !== props.filters.query ||
+			current.provinceId !== props.filters.provinceId ||
+			current.districtId !== props.filters.districtId
+		)
+			form.reset(props.filters)
+	}, [props.filters, form])
+	const provinces = props.index.children.get(null) || []
+	const districts = props.index.children.get(props.filters.provinceId) || []
+	const active = !!(
+		props.filters.query.trim() ||
+		props.filters.provinceId ||
+		props.filters.districtId
+	)
+	return (
+		<form
+			className='travel-place-search'
+			role='search'
+			aria-label='저장한 여행 장소 검색·필터'
+			onSubmit={form.handleSubmit(props.onShowResults)}
+		>
+			<label htmlFor={`${inputId}-query`}>저장한 장소 검색</label>
+			<div className='location-search-input'>
+				<Icon name='search' />
+				<input
+					id={`${inputId}-query`}
+					type='search'
+					placeholder='이름·주소·메모 검색'
+					maxLength={100}
+					autoComplete='off'
+					enterKeyHint='search'
+					{...form.register('query', {
+						onChange: event =>
+							props.onFiltersChange({
+								...props.filters,
+								query: event.target.value,
+							}),
+					})}
+				/>
+			</div>
+			<div className='travel-place-region-filters'>
+				<label htmlFor={`${inputId}-province`}>
+					시·도
+					<select
+						id={`${inputId}-province`}
+						{...form.register('provinceId', {
+							onChange: event =>
+								props.onFiltersChange({
+									...props.filters,
+									provinceId: event.target.value,
+									districtId: '',
+								}),
+						})}
+					>
+						<option value=''>전체 지역</option>
+						{provinces.map(region => (
+							<option key={region.id} value={region.id}>
+								{region.name}
+							</option>
+						))}
+						<option value={UNMATCHED_TRAVEL_REGION}>지역 미확인</option>
+					</select>
+				</label>
+				<label htmlFor={`${inputId}-district`}>
+					시·군·구
+					<select
+						id={`${inputId}-district`}
+						disabled={!districts.length}
+						{...form.register('districtId', {
+							onChange: event =>
+								props.onFiltersChange({
+									...props.filters,
+									districtId: event.target.value,
+								}),
+						})}
+					>
+						<option value=''>전체 시·군·구</option>
+						{districts.map(region => (
+							<option key={region.id} value={region.id}>
+								{region.name}
+							</option>
+						))}
+					</select>
+				</label>
+			</div>
+			<div className='travel-place-search-status'>
+				<p role='status'>
+					검색 결과 <strong>{props.filteredItems.length}곳</strong> / 전체{' '}
+					{props.items.length}곳
+				</p>
+				<button
+					type='button'
+					className='text-button'
+					disabled={!active}
+					onClick={() => props.onFiltersChange(EMPTY_TRAVEL_PLACE_FILTERS)}
+				>
+					초기화
+				</button>
+			</div>
+			{(props.regionsLoading || props.regionsError) && (
+				<p className='location-help' role='status'>
+					{props.regionsLoading
+						? '지역 정보를 확인 중이에요. 확인된 장소부터 지역 필터에 반영돼요.'
+						: '일부 지역 정보를 확인하지 못했어요. 지역 미확인에서도 장소를 볼 수 있어요.'}
+				</p>
+			)}
+			<button
+				className='location-save-button'
+				type='submit'
+				disabled={!props.filteredItems.length}
+			>
+				지도에서 {props.filteredItems.length}곳 보기
+			</button>
+		</form>
+	)
+}
+
+function TravelVisitEditor({
+	place,
+	initial,
+	readOnly,
+	onSave,
+	onBack,
+}: {
+	place: TravelPlace
+	initial?: TravelVisit
+	readOnly: boolean
+	onSave: (visit: TravelVisit) => string | null
+	onBack: () => void
+}) {
+	const [id] = useState(() => initial?.id || crypto.randomUUID())
+	const [message, setMessage] = useState('')
+	const inputId = useId()
+	const today = todayTravelDate()
+	const form = useForm<{ date: string; note: string; inTimeline: boolean }>({
+		defaultValues: {
+			date: initial?.date || '',
+			note: initial?.note || '',
+			inTimeline: initial?.inTimeline !== false,
+		},
+	})
+	return (
+		<form
+			className='travel-visit-editor'
+			noValidate
+			onSubmit={form.handleSubmit(value => {
+				setMessage(onSave({ ...value, id }) || '')
+			})}
+		>
+			<button
+				type='button'
+				className='text-button travel-entry-back'
+				onClick={onBack}
+			>
+				<Icon name='chevron' />
+				장소 상세
+			</button>
+			<p className='travel-visit-place-name'>{place.name}</p>
+			<label htmlFor={`${inputId}-date`}>방문 날짜</label>
+			<div className='travel-visit-date-input'>
+				<input
+					id={`${inputId}-date`}
+					type='date'
+					max={today}
+					aria-invalid={!!form.formState.errors.date}
+					aria-describedby={
+						form.formState.errors.date ? `${inputId}-date-error` : undefined
+					}
+					{...form.register('date', {
+						required: '방문 날짜를 선택해주세요.',
+						validate: date =>
+							(isTravelDate(date) && date <= todayTravelDate()) ||
+							'오늘 또는 이전 날짜를 선택해주세요.',
+					})}
+				/>
+				<button
+					type='button'
+					className='travel-entry-secondary'
+					onClick={() =>
+						form.setValue('date', todayTravelDate(), {
+							shouldValidate: true,
+							shouldDirty: true,
+						})
+					}
+				>
+					오늘
+				</button>
+			</div>
+			{form.formState.errors.date && (
+				<p className='location-error' id={`${inputId}-date-error`} role='alert'>
+					{form.formState.errors.date.message}
+				</p>
+			)}
+			<label className='travel-timeline-choice'>
+				<input
+					type='checkbox'
+					disabled={readOnly}
+					{...form.register('inTimeline')}
+				/>
+				<span>타임라인에 추가</span>
+			</label>
+			<label htmlFor={`${inputId}-note`}>이번 방문 메모 (선택)</label>
+			<textarea
+				id={`${inputId}-note`}
+				rows={4}
+				maxLength={MAX_TRAVEL_PLACE_NOTE}
+				placeholder='이번에 기억하고 싶은 일을 남겨보세요.'
+				{...form.register('note', { maxLength: MAX_TRAVEL_PLACE_NOTE })}
+			/>
+			{message && (
+				<p className='location-error' role='alert'>
+					{message}
+				</p>
+			)}
+			<button
+				type='submit'
+				className='location-save-button'
+				disabled={readOnly}
+			>
+				{initial ? '방문 기록 수정' : '방문 기록 저장'}
+			</button>
+		</form>
+	)
+}
+
 function TravelPlaceEditor({
 	initial,
 	findLocations,
 	readOnly,
 	onSave,
 	onBack,
+	timelineDefault,
+	onTimelineDefaultChange,
 }: {
 	initial?: TravelPlace
 	findLocations?: MapController['findLocations']
 	readOnly: boolean
 	onSave: Props['onSave']
 	onBack: () => void
+	timelineDefault: boolean
+	onTimelineDefaultChange: Props['onTimelineDefaultChange']
 }) {
 	const [id] = useState(() => initial?.id || crypto.randomUUID())
+	const [firstVisitId] = useState(() => crypto.randomUUID())
 	const [point, setPoint] = useState<LocationPoint | null>(initial || null)
 	const [results, setResults] = useState<LocationPoint[]>([])
 	const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>(
@@ -253,9 +631,19 @@ function TravelPlaceEditor({
 		defaultValues: { query: initial?.address || '' },
 	})
 	const form = useForm({
-		defaultValues: { name: initial?.name || '', note: initial?.note || '' },
+		defaultValues: {
+			name: initial?.name || '',
+			note: initial?.note || '',
+			date: '',
+			inTimeline: timelineDefault,
+		},
 	})
 	const note = form.watch('note')
+	const date = form.watch('date')
+	useEffect(() => {
+		if (!initial && !form.getFieldState('inTimeline').isDirty)
+			form.setValue('inTimeline', timelineDefault)
+	}, [timelineDefault, initial, form])
 	useEffect(() => () => pending.current?.abort(), [])
 	function cancelSearch() {
 		pending.current?.abort()
@@ -393,14 +781,20 @@ function TravelPlaceEditor({
 			)}
 			<form
 				className='location-name-form travel-entry-form'
-				onSubmit={form.handleSubmit(({ name, note }) => {
+				noValidate
+				onSubmit={form.handleSubmit(({ name, note, date, inTimeline }) => {
 					if (!point || readOnly) return
-					const error = onSave({
-						...point,
-						id,
-						name: name.trim() || point.name.slice(0, 80),
-						note,
-					})
+					const error = onSave(
+						{
+							...point,
+							id,
+							name: name.trim() || point.name.slice(0, 80),
+							note,
+						},
+						!initial && date
+							? { id: firstVisitId, date, note: '', inTimeline }
+							: undefined,
+					)
 					if (error) setMessage(error)
 				})}
 			>
@@ -415,6 +809,85 @@ function TravelPlaceEditor({
 					disabled={readOnly}
 					{...form.register('name', { maxLength: 80 })}
 				/>
+				{!initial && (
+					<>
+						<label htmlFor='travel-place-date'>
+							방문 날짜 <span className='travel-field-optional'>(선택)</span>
+						</label>
+						<div className='travel-visit-date-input'>
+							<input
+								id='travel-place-date'
+								type='date'
+								max={todayTravelDate()}
+								disabled={readOnly}
+								aria-invalid={!!form.formState.errors.date}
+								aria-describedby={
+									form.formState.errors.date
+										? 'travel-place-date-error'
+										: undefined
+								}
+								{...form.register('date', {
+									validate: value =>
+										!value ||
+										(isTravelDate(value) && value <= todayTravelDate()) ||
+										'오늘 또는 이전 날짜를 선택해주세요.',
+								})}
+							/>
+							<button
+								type='button'
+								className='travel-entry-secondary'
+								disabled={readOnly}
+								onClick={() =>
+									form.setValue('date', todayTravelDate(), {
+										shouldValidate: true,
+										shouldDirty: true,
+									})
+								}
+							>
+								오늘
+							</button>
+							<button
+								type='button'
+								className='text-button'
+								disabled={readOnly || !date}
+								onClick={() =>
+									form.setValue('date', '', {
+										shouldValidate: true,
+										shouldDirty: true,
+									})
+								}
+							>
+								날짜 지우기
+							</button>
+						</div>
+						{form.formState.errors.date && (
+							<p
+								className='location-error'
+								id='travel-place-date-error'
+								role='alert'
+							>
+								{form.formState.errors.date.message}
+							</p>
+						)}
+						<label className='travel-timeline-choice'>
+							<input
+								type='checkbox'
+								disabled={readOnly || !date}
+								aria-describedby='travel-place-timeline-help'
+								{...form.register('inTimeline', {
+									onChange: event =>
+										onTimelineDefaultChange(event.target.checked),
+								})}
+							/>
+							<span>타임라인에 추가</span>
+						</label>
+						<p id='travel-place-timeline-help' className='location-help'>
+							{date
+								? '마지막 체크 상태를 다음 장소 추가에도 사용해요.'
+								: '방문 날짜를 선택하면 사용할 수 있어요. 마지막 체크 상태는 유지돼요.'}
+						</p>
+					</>
+				)}
 				<label htmlFor='travel-place-note'>
 					내 메모 <span className='travel-field-optional'>(선택)</span>
 				</label>

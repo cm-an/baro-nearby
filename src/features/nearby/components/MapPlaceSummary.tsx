@@ -3,7 +3,12 @@ import SaveButton from '@components/SaveButton'
 import { formatDistance } from '../model/search'
 import type { Brand, Place } from '../model/types'
 import BrandMark from './BrandMark'
-import type { TravelPlace } from '../model/travelPlaces'
+import {
+	formatTravelVisitDate,
+	latestTravelVisit,
+	type TravelPlace,
+	type TravelVisit,
+} from '../model/travelPlaces'
 
 export default function MapPlaceSummary({
 	place,
@@ -90,13 +95,17 @@ export default function MapPlaceSummary({
 
 export function TravelPlaceSummary({
 	place,
+	visit,
 	onDetails,
 	onClear,
 }: {
 	place: TravelPlace
+	visit?: TravelVisit
 	onDetails: () => void
 	onClear: () => void
 }) {
+	const shownVisit = visit || latestTravelVisit(place)
+	const note = visit ? visit.note : place.note
 	return (
 		<section
 			id='travel-place-summary'
@@ -131,9 +140,15 @@ export function TravelPlaceSummary({
 				<p className='map-summary-address' title={place.address}>
 					{place.address}
 				</p>
-				<p className='travel-summary-note'>
-					{place.note || '아직 남긴 메모가 없어요.'}
-				</p>
+				{shownVisit && (
+					<p className='travel-summary-date'>
+						{visit ? '방문' : '최근 방문'}{' '}
+						<time dateTime={shownVisit.date}>
+							{formatTravelVisitDate(shownVisit.date)}
+						</time>
+					</p>
+				)}
+				{note.trim() && <p className='travel-summary-note'>{note}</p>}
 			</div>
 			<div className='map-summary-actions'>
 				<button
