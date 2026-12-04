@@ -6,6 +6,7 @@ import {
 	parseTravelGeometry,
 	restoreTravelRecord,
 	toggleTravelVisit,
+	markTravelVisit,
 	visitCounts,
 	visitState,
 	regionBounds,
@@ -236,6 +237,46 @@ test('사용자 지정은 빨강만 허용하고 기본색 복귀·방문 기록
 		assert.throws(() =>
 			setTravelRegionColor(original, index, '32060', color as 'red'),
 		)
+})
+
+test('지도 방문 버튼은 선택한 시군구만 기본색으로 저장하고 반복 실행해도 방문을 해제하지 않는다', () => {
+	const index = officialIndex()
+	const original = {
+		...restoreTravelRecord(null, index).record,
+		visitedDistrictIds: ['11110', 'unknown'],
+		regionColors: { '32060': 'red' as const, '11110': 'red' as const },
+	}
+	const next = markTravelVisit(original, index, '32060')
+	assert.deepEqual(next.visitedDistrictIds, ['11110', 'unknown', '32060'])
+	assert.deepEqual(next.regionColors, { '11110': 'red' })
+	assert.equal(travelRegionColor(next, index, '32060'), '32')
+	assert.equal(visitCounts(index, next.visitedDistrictIds).get('32'), 1)
+	assert.deepEqual(markTravelVisit(next, index, '32060'), next)
+	assert.deepEqual(
+		restoreTravelRecord(JSON.stringify(next), index).record,
+		next,
+	)
+	assert.deepEqual(original.visitedDistrictIds, ['11110', 'unknown'])
+	assert.equal(original.regionColors['32060'], 'red')
+})
+
+test('지도 방문은 시도 색상 설정과 다른 기록을 유지하며 시도 전체·알 수 없는 지역·다른 경계 기준은 거절한다', () => {
+	const index = officialIndex()
+	const original = setTravelRegionColor(
+		restoreTravelRecord(null, index).record,
+		index,
+		'32',
+		'red',
+	)
+	const next = markTravelVisit(original, index, '32060')
+	assert.deepEqual(next.visitedDistrictIds, ['32060'])
+	assert.deepEqual(next.regionColors, { '32': 'red' })
+	assert.equal(travelRegionColor(next, index, '32060'), 'red')
+	for (const id of ['32', 'missing'])
+		assert.throws(() => markTravelVisit(next, index, id))
+	assert.throws(() =>
+		markTravelVisit({ ...next, boundaryVersion: 'old' }, index, '32060'),
+	)
 })
 
 test('손상된 색상만 제외하고 기존 방문·미확인 기록·유효한 색상을 보존한다', () => {

@@ -3216,6 +3216,26 @@ input::placeholder {
 	color: white;
 	border-color: var(--accent);
 }
+.travel-visit-button:not(:disabled) {
+	border-color: var(--ink);
+}
+.travel-visit-button:disabled {
+	opacity: 0.5;
+}
+.travel-visit-button[data-saved='true'] {
+	background: var(--travel-visit-soft);
+	opacity: 1;
+}
+.travel-visit-icon {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 50%;
+	background: var(--travel-visit-color);
+	font-size: 19px;
+	line-height: 1;
+}
 .travel-mode {
 	position: relative;
 	height: 100dvh;

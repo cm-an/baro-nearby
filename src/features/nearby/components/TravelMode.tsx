@@ -44,6 +44,7 @@ import {
 	KOREA_OVERVIEW_BOUNDS,
 	restoreTravelRecord,
 	toggleTravelVisit,
+	markTravelVisit,
 	TRAVEL_CUSTOM_COLOR,
 	DEFAULT_TRAVEL_COLOR,
 	travelColor,
@@ -720,6 +721,10 @@ function TravelMap({
 		if (!selected || !ready || readOnly) return
 		saveRecord(toggleTravelVisit(record, index, selected.id))
 	}
+	function quickVisit() {
+		if (!selected || !ready || readOnly || loading || current?.error) return
+		saveRecord(markTravelVisit(record, index, selected.id))
+	}
 	function changeColor(color: 'red' | null) {
 		const region = selected || parent
 		if (!region || !ready || readOnly || loading || current?.error) return
@@ -780,6 +785,10 @@ function TravelMap({
 	)
 	const hasCustomColor =
 		!!activeRegion && !!record.regionColors?.[activeRegion.id]
+	const quickVisitSaved =
+		!!selected &&
+		record.visitedDistrictIds.includes(selected.id) &&
+		!hasCustomColor
 	return (
 		<main
 			className='travel-mode'
@@ -898,6 +907,45 @@ function TravelMap({
 					>
 						<Icon name='route' />
 						여행
+					</button>
+					<button
+						type='button'
+						className='travel-mode-button travel-visit-button'
+						data-saved={quickVisitSaved}
+						style={
+							{
+								'--travel-visit-color': baseColor.fill,
+								'--travel-visit-soft': baseColor.soft,
+							} as CSSProperties
+						}
+						aria-label={
+							selected
+								? quickVisitSaved
+									? `${selected.name} 방문 기록됨`
+									: `${selected.name} 기본 색상으로 방문 기록`
+								: '시·군·구를 선택한 뒤 방문 기록'
+						}
+						title={
+							selected
+								? `${selected.name} 방문 표시 · ${baseColor.name}`
+								: '먼저 시·군·구를 선택해주세요'
+						}
+						disabled={
+							!selected ||
+							!ready ||
+							readOnly ||
+							loading ||
+							!!current?.error ||
+							quickVisitSaved
+						}
+						onClick={quickVisit}
+					>
+						<span className='travel-visit-icon' aria-hidden='true'>
+							{quickVisitSaved ? '✓' : '+'}
+						</span>
+						<span aria-live='polite'>
+							{quickVisitSaved ? '방문함' : '방문'}
+						</span>
 					</button>
 					<button
 						className='travel-mode-button travel-places-toggle'
