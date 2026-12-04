@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next'
 import type { ReactNode } from 'react'
 import 'leaflet/dist/leaflet.css'
 import '@styles/globals.css'
+import { AuthProvider } from '../features/account/AuthProvider'
 
 export const metadata: Metadata = {
 	title: '바로여기 — 내 주변, 한 번에',
@@ -21,7 +22,9 @@ export const viewport: Viewport = {
 export default function Layout({ children }: { children: ReactNode }) {
 	return (
 		<html lang='ko'>
-			<body>{children}</body>
+			<body>
+				<AuthProvider>{children}</AuthProvider>
+			</body>
 		</html>
 	)
 }

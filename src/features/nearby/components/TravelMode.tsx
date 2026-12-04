@@ -13,6 +13,9 @@ import { createPortal } from 'react-dom'
 import Icon from '@components/Icon'
 import { createMap } from '../maps/createMap'
 import { useTravelPlaces } from '../hooks/useTravelPlaces'
+import { useAccountTravel } from '../hooks/useAccountTravel'
+import { useAuth } from '../../account/AuthProvider'
+import TravelAccount from '../../account/TravelAccount'
 import {
 	travelPlaceBounds,
 	travelPlacesBounds,
@@ -65,6 +68,7 @@ type TravelProps = {
 	findLocations?: MapController['findLocations']
 }
 export default function TravelMode({ onClose, findLocations }: TravelProps) {
+	const auth = useAuth()
 	const [index, setIndex] = useState<TravelIndex | null>(null)
 	const [error, setError] = useState('')
 	const [attempt, setAttempt] = useState(0)
@@ -88,9 +92,10 @@ export default function TravelMode({ onClose, findLocations }: TravelProps) {
 			controller.abort()
 		}
 	}, [attempt])
-	if (index)
+	if (index && auth.ready)
 		return (
 			<TravelMap
+				key={auth.user?.id || 'guest'}
 				index={index}
 				onClose={onClose}
 				findLocations={findLocations}
@@ -117,7 +122,25 @@ function TravelMap({
 	onClose,
 	findLocations,
 }: TravelProps & { index: TravelIndex }) {
-	const places = useTravelPlaces()
+	const guestPlaces = useTravelPlaces()
+	const account = useAccountTravel(index)
+	const { auth, store, state: cloud } = account
+	const places =
+		auth.user && store
+			? {
+					...guestPlaces,
+					items: cloud.items,
+					ready: !cloud.loading || cloud.items.length > 0,
+					readOnly: !cloud.connected || cloud.loading || cloud.busy,
+					warning: cloud.loading
+						? '계정의 최신 여행 기록을 확인하고 있어요.'
+						: cloud.error || cloud.notice,
+					save: store.savePlace,
+					remove: store.removePlace,
+					saveVisit: store.saveVisit,
+					removeVisit: store.removeVisit,
+				}
+			: guestPlaces
 	const [travelView, setTravelView] = useState<'map' | 'timeline'>('map')
 	const [timelineOnly, setTimelineOnly] = useState(false)
 	const [summaryVisitId, setSummaryVisitId] = useState<string | undefined>()
@@ -174,14 +197,22 @@ function TravelMap({
 	const [overviewAttempt, setOverviewAttempt] = useState(0)
 	const [viewportKey, setViewportKey] = useState<string | null>(null)
 	const [attempt, setAttempt] = useState(0)
-	const [record, setRecord] = useState<TravelRecord>({
+	const [guestRecord, setGuestRecord] = useState<TravelRecord>({
 		version: 2,
 		boundaryVersion: index.boundaryVersion,
 		visitedDistrictIds: [],
 	})
-	const [ready, setReady] = useState(false)
-	const [readOnly, setReadOnly] = useState(false)
-	const [storageWarning, setStorageWarning] = useState('')
+	const [guestReady, setGuestReady] = useState(false)
+	const [guestReadOnly, setGuestReadOnly] = useState(false)
+	const [guestStorageWarning, setGuestStorageWarning] = useState('')
+	const record = auth.user ? cloud.record : guestRecord
+	const ready = auth.user ? cloud.connected : guestReady
+	const readOnly = auth.user
+		? !cloud.connected || cloud.loading || cloud.busy
+		: guestReadOnly
+	const storageWarning = auth.user
+		? cloud.error || cloud.notice
+		: guestStorageWarning
 	const form = useForm<{ region: string }>({ defaultValues: { region: '' } })
 	const parentId = path[path.length - 1] || null
 	const key = parentId || 'korea'
@@ -343,11 +374,11 @@ function TravelMap({
 	useEffect(() => {
 		backButton.current?.focus({ preventScroll: true })
 		if (volatileRecord?.boundaryVersion === index.boundaryVersion) {
-			setRecord(volatileRecord)
-			setStorageWarning(
+			setGuestRecord(volatileRecord)
+			setGuestStorageWarning(
 				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
 			)
-			setReady(true)
+			setGuestReady(true)
 			return
 		}
 		try {
@@ -357,20 +388,20 @@ function TravelMap({
 				index,
 				saved === null ? localStorage.getItem(LEGACY_TRAVEL_KEY) : null,
 			)
-			setRecord(restored.record)
-			setReadOnly(restored.readOnly)
-			setStorageWarning(restored.warning)
+			setGuestRecord(restored.record)
+			setGuestReadOnly(restored.readOnly)
+			setGuestStorageWarning(restored.warning)
 			if (restored.migrated) {
 				volatileRecord = restored.record
 				localStorage.setItem(TRAVEL_KEY, JSON.stringify(restored.record))
 				volatileRecord = null
 			}
 		} catch {
-			setStorageWarning(
+			setGuestStorageWarning(
 				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
 			)
 		}
-		setReady(true)
+		setGuestReady(true)
 	}, [index.boundaryVersion])
 	useEffect(() => {
 		const controller = new AbortController()
@@ -695,14 +726,18 @@ function TravelMap({
 		saveRecord(setTravelRegionColor(record, index, region.id, color))
 	}
 	function saveRecord(next: TravelRecord) {
-		setRecord(next)
+		if (auth.user && store) {
+			void store.saveRecord(next)
+			return
+		}
+		setGuestRecord(next)
 		try {
 			localStorage.setItem(TRAVEL_KEY, JSON.stringify(next))
 			volatileRecord = null
-			setStorageWarning('')
+			setGuestStorageWarning('')
 		} catch {
 			volatileRecord = next
-			setStorageWarning(
+			setGuestStorageWarning(
 				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
 			)
 		}
@@ -753,7 +788,20 @@ function TravelMap({
 		>
 			<header className='travel-header'>
 				<div>
-					<span className='travel-brand'>바로여기</span>
+					<div className='travel-account-row'>
+						<span className='travel-brand'>바로여기</span>
+						<TravelAccount
+							cloud={cloud}
+							store={store}
+							guest={{ items: guestPlaces.items, record: guestRecord }}
+							guestReadOnly={
+								guestPlaces.readOnly ||
+								guestReadOnly ||
+								!guestPlaces.ready ||
+								!guestReady
+							}
+						/>
+					</div>
 					<h1 className='sr-only'>
 						나의 여행 {travelView === 'map' ? '지도' : '타임라인'}
 					</h1>
@@ -1177,7 +1225,8 @@ function TravelMap({
 						</p>
 					)}
 					<p className='travel-source'>
-						SGIS {index.source.date} 기준 · 이 브라우저에 저장
+						SGIS {index.source.date} 기준 ·{' '}
+						{auth.user ? '계정 여행 기록' : '이 브라우저에 저장'}
 						<br />
 						<a
 							href='/travel/SOURCE.md'
@@ -1237,6 +1286,8 @@ function TravelMap({
 					initialId={placeDialog.id}
 					initialVisitId={placeDialog.visitId}
 					readOnly={places.readOnly}
+					accountStorage={!!auth.user}
+					onRetrySync={store ? () => void store.refresh() : undefined}
 					warning={places.warning}
 					timelineDefault={places.timelineDefault}
 					onTimelineDefaultChange={places.setTimelineDefault}
@@ -1244,8 +1295,8 @@ function TravelMap({
 					onSaveVisit={places.saveVisit}
 					onRemoveVisit={places.removeVisit}
 					onClose={closePlaces}
-					onSave={(place, initialVisit) => {
-						const error = places.save(place, initialVisit)
+					onSave={async (place, initialVisit) => {
+						const error = await places.save(place, initialVisit)
 						if (!error) {
 							setPlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
 							setTimelineOnly(false)
@@ -1254,8 +1305,8 @@ function TravelMap({
 						}
 						return error
 					}}
-					onRemove={id => {
-						const error = places.remove(id)
+					onRemove={async id => {
+						const error = await places.remove(id)
 						if (!error) {
 							if (focusedPlaceId === id) setFocusedPlaceId(null)
 							if (summaryPlaceId === id) setSummaryPlaceId(null)

@@ -1,6 +1,6 @@
 {
 	"name": "baro-nearby",
-	"version": "2.9.1",
+	"version": "2.10.0",
 	"private": true,
 	"type": "module",
 	"packageManager": "pnpm@10.14.0",
@@ -19,6 +19,7 @@
 		"format": "prettier --write ."
 	},
 	"dependencies": {
+		"@supabase/supabase-js": "2.120.0",
 		"leaflet": "1.9.4",
 		"next": "16.4.5",
 		"react": "19.3.1",

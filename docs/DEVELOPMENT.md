@@ -8,7 +8,7 @@
 
 제품 버전은 `package.json`과 `docs/releases/vMAJOR.MINOR.PATCH.md`에 동일하게 기록한다. 여행 지도 도입 전은 `1.x.x`, 첫 여행 지도 도입은 `2.0.0`, 이후 릴리스는 `2.x.x`다. 새 기능·사용 흐름 개선은 MINOR, 오류·정렬 수정은 PATCH를 올린다.
 
-현재 버전은 `2.9.1`이며 Sites 배포 #46에 대응한다. 제품 버전과 Sites의 순번은 [릴리스 목록](releases/README.md)에서 함께 확인한다. 공개 배포 파일의 갱신은 사용자가 명시적으로 요청할 때만 진행한다.
+이번 배포 대상 버전은 `2.10.0`이다. 현재 공개 버전은 `2.9.1` / Sites #46이며 배포 성공 후 실제 Sites 번호를 기록한다. 제품 버전과 Sites의 순번은 [릴리스 목록](releases/README.md)에서 함께 확인한다. 공개 배포 파일의 갱신은 사용자가 명시적으로 요청할 때만 진행한다.
 
 ## 실행
 
@@ -46,7 +46,7 @@ pnpm build:sites
 
 API·DB 마이그레이션·Swagger·백엔드 테스트는 별도 저장소 [baro-nearby-backend](https://github.com/cm-an/baro-nearby-backend)에서 관리한다. 로컬 체크아웃은 같은 상위 폴더의 `../baro-nearby-backend`다. 실행·설정·원격 적용 절차는 [백엔드 개발 가이드](https://github.com/cm-an/baro-nearby-backend/blob/main/docs/DEVELOPMENT.md)를 따른다.
 
-현재 프론트엔드는 localStorage를 유지하며 백엔드 API 호출·로그인·기기 간 동기화는 아직 연결하지 않았다. 두 저장소는 독립적으로 실행·검증하고, 배포는 명시적인 사용자 요청 때만 진행한다.
+프론트엔드는 로그인 시 여행 기록을 Edge API로 저장하고, 비로그인 시 기존 localStorage를 유지한다. 실제 로그인·저장·두 탭 간 동기화 검증을 마쳤다. 두 저장소는 독립적으로 실행·검증하고, 배포는 명시적인 사용자 요청 때만 진행한다.
 
 ## 구조
 
@@ -107,7 +107,7 @@ API·DB 마이그레이션·Swagger·백엔드 테스트는 별도 저장소 [ba
 
 ## 개인정보와 저장
 
-즐겨찾기 목록과 순서를 해당 브라우저의 localStorage에 저장한다. `baro.favorites.v4`에는 브랜드 ID·복구용 브랜드 정보·명시적으로 저장한 검색어 또는 사용자가 선택한 매장의 제공자·ID·이름·주소·좌표·전화번호·업종과 선택적으로 입력한 메모·태그를 보관한다. v3 매장·검색어, v2 검색어 및 v1 브랜드 목록은 순서와 빈 목록을 유지해 이전하며 원본은 보존한다. 저장 공간을 사용할 수 없으면 이번 방문에서만 유지됨을 안내한다. 위치 권한은 내 위치 버튼을 눌렀을 때만 요청한다. GPS는 사용자가 위치 버튼을 눌렀을 때만 조회하며 검색 이력 전체를 수집하지 않는다. 마지막 검색의 브랜드·검색어·카테고리·위치·반경 한 세트는 `baro.search.v1`에, 집·회사 등 명시적으로 저장한 위치 목록은 `baro.locations.v1`에 보관한다. 주소·장소 검색과 지도·매장 검색 시 필요한 검색어·좌표는 카카오에 전달되지만 집·회사 같은 사용자 지정 위치 이름은 주소 검색에 전송하지 않는다. 서버 DB·로그인·추적 도구는 없다.
+즐겨찾기 목록과 순서를 해당 브라우저의 localStorage에 저장한다. `baro.favorites.v4`에는 브랜드 ID·복구용 브랜드 정보·명시적으로 저장한 검색어 또는 사용자가 선택한 매장의 제공자·ID·이름·주소·좌표·전화번호·업종과 선택적으로 입력한 메모·태그를 보관한다. v3 매장·검색어, v2 검색어 및 v1 브랜드 목록은 순서와 빈 목록을 유지해 이전하며 원본은 보존한다. 저장 공간을 사용할 수 없으면 이번 방문에서만 유지됨을 안내한다. 위치 권한은 내 위치 버튼을 눌렀을 때만 요청한다. GPS는 사용자가 위치 버튼을 눌렀을 때만 조회하며 검색 이력 전체를 수집하지 않는다. 마지막 검색의 브랜드·검색어·카테고리·위치·반경 한 세트는 `baro.search.v1`에, 집·회사 등 명시적으로 저장한 위치 목록은 `baro.locations.v1`에 보관한다. 주소·장소 검색과 지도·매장 검색 시 필요한 검색어·좌표는 카카오에 전달되지만 집·회사 같은 사용자 지정 위치 이름은 주소 검색에 전송하지 않는다. 여행 기록은 로그인한 경우 Supabase에 계정별로 저장한다. 비로그인 기록은 브라우저에 남으며 명시적으로 가져오기를 선택해야 계정에 합쳐진다. 별도의 추적 도구는 사용하지 않는다.
 
 GitHub의 Next.js 소스를 기준으로 로컬 개발과 개인 Sites 배포를 관리한다. 사이트 방문에는 ChatGPT 로그인이 필요 없으며, 편집·배포·접근 설정은 소유자의 개인 계정에서 관리한다.
 
@@ -150,3 +150,41 @@ GS25는 공식 브랜드 페이지의 스크립트(`index.87b4dae6.js`, 모듈 3
 ## 기능 상세
 
 여행 지도·방문 기록·타임라인, 즐겨찾기·메모·태그, 저장 위치·검색 조합·브랜드 묶음의 현재 동작과 저장 규칙은 [PRD](PRD.md)에 정리한다. 각 릴리스의 변경 사항과 당시 검증은 [배포 기록](releases/README.md)을 참고한다.
+
+## 카카오 로그인·여행 기록 계정 저장
+
+제품 2.10.0부터 공식 SDK 2.120.0을 사용하며 백엔드는 이미 배포된 `travel-api` 0.1.0의 장소·방문·지역 API를 호출한다. 이번 기능을 위해 원격 테이블이나 함수를 바꾸지 않는다.
+
+### 프론트엔드 설정
+
+무시되는 `.env.local`에 `NEXT_PUBLIC_SUPABASE_URL`과 `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`를 설정한다. publishable key 또는 기존 anon key만 사용한다. REST/관리자/서비스 역할/Client Secret은 프론트엔드에 넣지 않는다. 필요 시 `NEXT_PUBLIC_TRAVEL_API_URL`로 API 기본 주소를 바꿀 수 있으며 기본은 Supabase 프로젝트의 `/functions/v1/travel-api`다. 기존 카카오 지도용 JavaScript 키 설정은 유지한다. 환경 파일과 실제 키는 Git에 넣지 않는다.
+
+개발 서버는 `pnpm dev`, 확인 주소는 <http://localhost:3400/?mode=travel>다. SDK 세션 복원·갱신은 브라우저에서 처리하며 별도의 Next 서버 콜백이나 SSR 쿠키 처리를 추가하지 않는다. 정적 배포 빌드에서도 이 공개 환경 변수가 필요하다.
+
+### 카카오·Supabase 설정 (사용자 직접 입력)
+
+1. 기존 바로여기 카카오 앱에서 카카오 로그인을 활성화하고 REST API 키의 로그인 Redirect URI에 `https://wedgjqzdfvegvtwfwbng.supabase.co/auth/v1/callback`을 등록한다. 로컬 프론트엔드에서도 호스팅 Supabase를 사용하므로 이 콜백 주소를 사용한다. 카카오맵 JavaScript SDK 도메인 등록과는 별도다.
+2. 카카오 Login Client Secret을 활성화한다. 새 인증 정보 발급·입력·저장은 사용자가 직접 한다. REST API 키와 Client Secret을 Supabase **Authentication → Sign In / Providers → Kakao**에 입력하고 제공자를 활성화한다. 이메일 동의 없이 닉네임만 요청하므로 **Allow users without an email**을 켠다.
+3. Supabase **Authentication → URL Configuration**의 Site URL은 실제 프론트엔드 주소로 설정하고, Redirect URLs에는 `http://localhost:3400/?mode=travel`과 `https://baro-nearby.c-morris.chatgpt.site/?mode=travel`을 등록한다. 개발 중에는 localhost 경로 범위만 추가 허용할 수 있으며 다른 호스트까지 허용하지 않는다.
+4. 로컬 여행 화면의 로그인 버튼에서 실제 카카오 로그인·복귀·세션 복원을 확인한다. 실제 동의·새 로그인 자격증명 입력은 사용자에게 맡긴다. 공개 앱에는 명시적인 배포 요청 후 반영한다.
+
+공식 자료: [카카오 로그인](https://supabase.com/docs/guides/auth/social-sign-in/auth-kakao) · [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow) · [Redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls).
+
+카카오 권한 지정은 `options.queryParams: { scope: 'profile_nickname' }`을 사용한다. 현재 Supabase Kakao 제공자의 `options.scopes`는 기본 `account_email`, `profile_image`, `profile_nickname`에 추가되므로 닉네임만 지정해도 이메일·사진 권한을 요청한다. 2026-12-04 실제 로그인에서 `KOE205`로 이 동작을 확인하고, 공식 SDK의 제공자 쿼리 매개변수로 `scope`를 지정해 닉네임만 표시되는 동의 화면까지 확인했다. `Allow users without an email`은 이메일 없는 로그인 결과를 허용하는 설정이며 요청 권한을 줄이지 않는다. [Supabase 제공자 구현](https://github.com/supabase/auth/blob/master/internal/api/provider/kakao.go) · [인가 요청 매개변수 전달](https://github.com/supabase/auth/blob/master/internal/api/external.go).
+
+### 동기화와 보관
+
+- 로그인 전에는 기존 `baro.travel-places.v1`, `baro.travel.v2`와 이전 키 복원 규칙을 유지한다. 로그인만으로 원본을 업로드하거나 다른 계정 기록과 섞지 않는다.
+- 로그인 후에는 장소·방문·지역 상태를 Edge API로 읽고 서버 확인 후 개별 변경을 반영한다. 목록은 100개씩 최대 200개를 읽고 방문 조회 동시 요청은 4개로 제한한다. 계정별 `baro.travel-account.v1.<userId>` 캐시는 조회용이며 서버에 전체 업로드하지 않는다.
+- ‘지금 동기화’와 여행 화면 재진입·화면 활성화·온라인 복귀로 다른 기기의 변경을 읽는다. 별도의 실시간 구독·주기적 전체 폴링·오프라인 쓰기 큐는 제공하지 않는다. 동일 항목 동시 수정은 마지막 서버 저장을 따른다.
+- 서버 연결 실패 시 해당 계정 캐시를 읽기 전용으로 표시하고 재시도를 제공한다. 입력 폼은 저장이 끝나기 전에 닫지 않는다. 장소와 첫 방문 중 일부만 저장되면 같은 ID로 다시 저장해 중복 생성을 방지한다.
+- 게스트 가져오기는 계정 확인 후 별도 선택한다. `baro.travel-import.v1.<userId>`에 충돌 ID 매핑과 완료 상태를 보관해 재시도를 이어간다. 기존 게스트 키는 덮어쓰지 않는다. 미지원/손상 형식·한도 초과·이관되지 않은 지역은 원본을 보존하고 중단한다. 이전 수동 지정색은 현재 지도 규칙과 동일하게 빨강으로 옮긴다.
+- 로그아웃은 현재 기기의 Supabase 세션·계정 캐시를 정리하고 게스트 기록으로 전환한다. 다른 기기의 세션·계정 서버 기록은 유지한다. 프로필 이름은 표시용이며 권한은 백엔드 Auth/RLS가 검증한다.
+
+### 검증 범위
+
+모의 Edge API를 사용하는 기능 테스트에서 두 클라이언트 동기화·계정 격리·캐시·가져오기·부분 실패 재시도·삭제 후 부활 방지·전환 중 취소·동시 요청 한도를 확인한다. 실제 카카오 제공자 설정 및 실제 사용자 토큰을 사용한 다중 기기 검증과 구분한다. 브라우저의 실제 개인 기록을 테스트 데이터로 업로드하지 않는다.
+
+2026-12-04 로컬 검증: `pnpm check:types`, `pnpm test`(110/110), `pnpm build`, `pnpm build:sites` 통과. 데스크톱과 모바일 320px·390px에서 로그인 버튼을 확인했고, 390px 로그인 창은 가로 넘침 없이 화면 전체 너비로 표시된다. 카카오 제공자 비활성 시 연결 준비 안내를 표시한다.
+
+제공자 설정 후 실제 카카오 로그인·로컬 여행 화면 복귀·새로고침 후 세션 복원을 확인했다. 공개 장소인 서울시청을 명시적으로 이름 붙인 테스트 기록으로 만들어 장소·메모·방문 날짜·타임라인을 실제 Edge API에 저장했다. 독립된 두 탭에서 장소 메모와 방문 메모를 각각 수정하고 ‘지금 동기화’ 및 새로고침으로 상대 탭의 변경을 조회했다. 브라우저 오류 로그는 없었으며 기존 게스트 기록은 가져오지 않았다. 이 검증은 같은 브라우저의 두 탭에서 진행했고, 별도 휴대폰·다른 브라우저·실제 사용자 간 격리·만료 후 세션 갱신은 실환경 검증에 포함하지 않았다. 테스트 장소 1곳과 연결된 방문 기록은 사용자 승인 후 삭제하고 새로고침 후 장소·타임라인 0건을 확인했다. 공개 배포 결과는 릴리스 문서에 기록한다.

@@ -21,6 +21,8 @@ import {
 } from '../model/travelPlaces'
 import type { TravelIndex } from '../model/travel'
 
+type SaveResult = string | null | Promise<string | null>
+
 type Props = {
 	items: TravelPlace[]
 	filteredItems: TravelPlace[]
@@ -34,13 +36,15 @@ type Props = {
 	initialVisitId?: string
 	readOnly: boolean
 	warning: string
+	accountStorage?: boolean
+	onRetrySync?: () => void
 	timelineDefault: boolean
 	onTimelineDefaultChange: (checked: boolean) => void
 	findLocations?: MapController['findLocations']
-	onSave: (place: TravelPlace, initialVisit?: TravelVisit) => string | null
-	onRemove: (id: string) => string | null
-	onSaveVisit: (placeId: string, visit: TravelVisit) => string | null
-	onRemoveVisit: (placeId: string, visitId: string) => string | null
+	onSave: (place: TravelPlace, initialVisit?: TravelVisit) => SaveResult
+	onRemove: (id: string) => SaveResult
+	onSaveVisit: (placeId: string, visit: TravelVisit) => SaveResult
+	onRemoveVisit: (placeId: string, visitId: string) => SaveResult
 	onShowMap: (id: string) => void
 	onClose: () => void
 }
@@ -77,13 +81,26 @@ export default function TravelPlacesDialog(props: Props) {
 			kicker='나의 여행 지도'
 			className='travel-places-dialog place-details-dialog'
 			onClose={props.onClose}
-			footer='장소와 방문 기록은 이 브라우저에만 보관돼요.'
+			footer={
+				props.accountStorage
+					? '장소와 방문 기록을 내 계정에 저장해요.'
+					: '장소와 방문 기록은 이 브라우저에만 보관돼요.'
+			}
 		>
 			<div className='location-dialog-content travel-places-content'>
 				{props.warning && (
-					<p className='travel-warning' role='status'>
-						{props.warning}
-					</p>
+					<div className='travel-warning' role='status'>
+						<p>{props.warning}</p>
+						{props.onRetrySync && (
+							<button
+								type='button'
+								className='text-button'
+								onClick={props.onRetrySync}
+							>
+								동기화 다시 시도
+							</button>
+						)}
+					</div>
 				)}
 				{view === 'visit' && item ? (
 					<TravelVisitEditor
@@ -91,8 +108,8 @@ export default function TravelPlacesDialog(props: Props) {
 						place={item}
 						initial={visit}
 						readOnly={props.readOnly}
-						onSave={value => {
-							const error = props.onSaveVisit(item.id, value)
+						onSave={async value => {
+							const error = await props.onSaveVisit(item.id, value)
 							if (!error) {
 								setView('detail')
 								setVisitId(undefined)
@@ -201,8 +218,8 @@ export default function TravelPlacesDialog(props: Props) {
 													<p>이 방문 기록만 삭제할까요?</p>
 													<button
 														disabled={props.readOnly}
-														onClick={() => {
-															const error = props.onRemoveVisit(
+														onClick={async () => {
+															const error = await props.onRemoveVisit(
 																item.id,
 																visit.id,
 															)
@@ -276,8 +293,9 @@ export default function TravelPlacesDialog(props: Props) {
 							>
 								<p>이 장소와 연결된 메모·방문 기록을 모두 삭제할까요?</p>
 								<button
-									onClick={() => {
-										const error = props.onRemove(item.id)
+									disabled={props.readOnly}
+									onClick={async () => {
+										const error = await props.onRemove(item.id)
 										if (error) setMessage(error)
 										else {
 											setView('list')
@@ -503,7 +521,7 @@ function TravelVisitEditor({
 	place: TravelPlace
 	initial?: TravelVisit
 	readOnly: boolean
-	onSave: (visit: TravelVisit) => string | null
+	onSave: (visit: TravelVisit) => SaveResult
 	onBack: () => void
 }) {
 	const [id] = useState(() => initial?.id || crypto.randomUUID())
@@ -521,8 +539,8 @@ function TravelVisitEditor({
 		<form
 			className='travel-visit-editor'
 			noValidate
-			onSubmit={form.handleSubmit(value => {
-				setMessage(onSave({ ...value, id }) || '')
+			onSubmit={form.handleSubmit(async value => {
+				setMessage((await onSave({ ...value, id })) || '')
 			})}
 		>
 			<button
@@ -572,7 +590,7 @@ function TravelVisitEditor({
 			<label className='travel-timeline-choice'>
 				<input
 					type='checkbox'
-					disabled={readOnly}
+					disabled={readOnly || form.formState.isSubmitting}
 					{...form.register('inTimeline')}
 				/>
 				<span>타임라인에 추가</span>
@@ -593,7 +611,7 @@ function TravelVisitEditor({
 			<button
 				type='submit'
 				className='location-save-button'
-				disabled={readOnly}
+				disabled={readOnly || form.formState.isSubmitting}
 			>
 				{initial ? '방문 기록 수정' : '방문 기록 저장'}
 			</button>
@@ -782,21 +800,23 @@ function TravelPlaceEditor({
 			<form
 				className='location-name-form travel-entry-form'
 				noValidate
-				onSubmit={form.handleSubmit(({ name, note, date, inTimeline }) => {
-					if (!point || readOnly) return
-					const error = onSave(
-						{
-							...point,
-							id,
-							name: name.trim() || point.name.slice(0, 80),
-							note,
-						},
-						!initial && date
-							? { id: firstVisitId, date, note: '', inTimeline }
-							: undefined,
-					)
-					if (error) setMessage(error)
-				})}
+				onSubmit={form.handleSubmit(
+					async ({ name, note, date, inTimeline }) => {
+						if (!point || readOnly) return
+						const error = await onSave(
+							{
+								...point,
+								id,
+								name: name.trim() || point.name.slice(0, 80),
+								note,
+							},
+							!initial && date
+								? { id: firstVisitId, date, note: '', inTimeline }
+								: undefined,
+						)
+						if (error) setMessage(error)
+					},
+				)}
 			>
 				<label htmlFor='travel-place-name'>
 					장소 이름 <span className='travel-field-optional'>(선택)</span>
@@ -806,7 +826,7 @@ function TravelPlaceEditor({
 					autoFocus={!!initial}
 					maxLength={80}
 					placeholder='비워두면 검색한 장소 이름을 사용해요'
-					disabled={readOnly}
+					disabled={readOnly || form.formState.isSubmitting}
 					{...form.register('name', { maxLength: 80 })}
 				/>
 				{!initial && (
@@ -819,7 +839,7 @@ function TravelPlaceEditor({
 								id='travel-place-date'
 								type='date'
 								max={todayTravelDate()}
-								disabled={readOnly}
+								disabled={readOnly || form.formState.isSubmitting}
 								aria-invalid={!!form.formState.errors.date}
 								aria-describedby={
 									form.formState.errors.date
@@ -836,7 +856,7 @@ function TravelPlaceEditor({
 							<button
 								type='button'
 								className='travel-entry-secondary'
-								disabled={readOnly}
+								disabled={readOnly || form.formState.isSubmitting}
 								onClick={() =>
 									form.setValue('date', todayTravelDate(), {
 										shouldValidate: true,
@@ -896,7 +916,7 @@ function TravelPlaceEditor({
 					rows={5}
 					maxLength={MAX_TRAVEL_PLACE_NOTE}
 					placeholder='방문했을 때 기억하고 싶은 내용을 남겨보세요.'
-					disabled={readOnly}
+					disabled={readOnly || form.formState.isSubmitting}
 					{...form.register('note', { maxLength: MAX_TRAVEL_PLACE_NOTE })}
 				/>
 				<p className='travel-entry-note-count'>

@@ -112,6 +112,10 @@ function NearbyContent({
 	)
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
 	const [travel, setTravel] = useState(false)
+	useEffect(() => {
+		if (new URLSearchParams(window.location.search).get('mode') === 'travel')
+			setTravel(true)
+	}, [])
 	const [favoriteSection, setFavoriteSection] = useState<
 		'searches' | 'places' | 'shortcuts' | 'groups'
 	>(group ? 'groups' : 'searches')

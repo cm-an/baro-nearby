@@ -1,0 +1,681 @@
+import {
+	restoreTravelPlaces,
+	serializeTravelPlaces,
+	type TravelPlace,
+	type TravelVisit,
+} from './travelPlaces.ts'
+import {
+	restoreTravelRecord,
+	type TravelIndex,
+	type TravelRecord,
+} from './travel.ts'
+
+export class TravelApiError extends Error {
+	status: number
+	constructor(status: number, message: string) {
+		super(message)
+		this.status = status
+	}
+}
+export type TravelApi = {
+	request<T>(
+		path: string,
+		method?: string,
+		body?: unknown,
+		signal?: AbortSignal,
+	): Promise<T>
+}
+export function createTravelApiClient(
+	base: string,
+	publicKey: string,
+	getToken: () => Promise<string>,
+	fetcher: typeof fetch = fetch,
+): TravelApi {
+	return {
+		async request<T>(
+			path: string,
+			method = 'GET',
+			body?: unknown,
+			signal?: AbortSignal,
+		): Promise<T> {
+			const token = await getToken()
+			signal?.throwIfAborted()
+			const response = await fetcher(`${base.replace(/\/$/, '')}${path}`, {
+				method,
+				headers: {
+					apikey: publicKey,
+					authorization: `Bearer ${token}`,
+					...(body === undefined ? {} : { 'content-type': 'application/json' }),
+				},
+				body: body === undefined ? undefined : JSON.stringify(body),
+				signal: signal
+					? AbortSignal.any([signal, AbortSignal.timeout(20000)])
+					: AbortSignal.timeout(20000),
+				cache: 'no-store',
+			})
+			signal?.throwIfAborted()
+			if (response.status === 204) return undefined as T
+			const value = await response.json().catch(() => null)
+			if (!response.ok)
+				throw new TravelApiError(
+					response.status,
+					response.status === 401
+						? '로그인이 만료됐어요. 다시 로그인해주세요.'
+						: response.status === 404
+							? '다른 기기에서 기록이 삭제됐을 수 있어요. 다시 동기화해주세요.'
+							: typeof value?.error?.message === 'string'
+								? value.error.message.slice(0, 300)
+								: '계정에 저장하지 못했어요. 다시 시도해주세요.',
+				)
+			return value as T
+		},
+	}
+}
+type RegionRow = { regionId: string; visited: boolean; color: 'red' | null }
+type Page = {
+	data: TravelPlace[]
+	pagination: { total: number; offset: number; limit: number }
+}
+type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>
+export type CloudSnapshot = { items: TravelPlace[]; record: TravelRecord }
+export type CloudState = CloudSnapshot & {
+	loading: boolean
+	busy: boolean
+	connected: boolean
+	error: string
+	notice: string
+	lastSyncedAt: number | null
+	progress: string
+	imported: boolean
+}
+const cloudKey = (owner: string) => `baro.travel-account.v1.${owner}`
+const importKey = (owner: string) => `baro.travel-import.v1.${owner}`
+const placeBody = (p: TravelPlace) => ({
+	name: p.name,
+	address: p.address,
+	lat: p.lat,
+	lng: p.lng,
+	note: p.note,
+})
+const visitBody = (v: TravelVisit) => ({
+	date: v.date,
+	note: v.note,
+	inTimeline: v.inTimeline !== false,
+})
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const regionValue = (record: TravelRecord, id: string) => ({
+	visited: record.visitedDistrictIds.includes(id),
+	color: record.regionColors?.[id] ? ('red' as const) : null,
+})
+
+export function validateCloudSnapshot(
+	value: CloudSnapshot,
+	index: TravelIndex,
+): CloudSnapshot {
+	const places = restoreTravelPlaces(serializeTravelPlaces(value.items))
+	const region = restoreTravelRecord(JSON.stringify(value.record), index)
+	if (places.readOnly || region.readOnly)
+		throw new Error(
+			'계정 기록 형식을 확인하지 못했어요. 원본을 유지한 채 다시 동기화해주세요.',
+		)
+	return { items: places.items, record: region.record }
+}
+export function readAccountCache(
+	storage: Storage,
+	owner: string,
+	index: TravelIndex,
+): (CloudSnapshot & { fetchedAt: number | null }) | null {
+	try {
+		const raw = JSON.parse(storage.getItem(cloudKey(owner)) || 'null')
+		if (raw?.version !== 1 || raw.owner !== owner) return null
+		return {
+			...validateCloudSnapshot(raw, index),
+			fetchedAt: typeof raw.fetchedAt === 'number' ? raw.fetchedAt : null,
+		}
+	} catch {
+		return null
+	}
+}
+export async function fetchCloudSnapshot(
+	api: TravelApi,
+	index: TravelIndex,
+	signal: AbortSignal,
+	progress: (text: string) => void = () => {},
+): Promise<CloudSnapshot> {
+	const items: TravelPlace[] = []
+	let total: number | undefined
+	for (let offset = 0; offset < 200; offset += 100) {
+		const page = await api.request<Page>(
+			`/places?limit=100&offset=${offset}`,
+			'GET',
+			undefined,
+			signal,
+		)
+		if (
+			!Array.isArray(page.data) ||
+			!Number.isInteger(page.pagination?.total) ||
+			page.pagination.total > 200 ||
+			page.pagination.total < 0 ||
+			(total !== undefined && total !== page.pagination.total)
+		)
+			throw new Error('다른 기기에서 기록이 변경됐어요. 다시 동기화해주세요.')
+		total = page.pagination.total
+		items.push(...page.data)
+		if (items.length >= total) break
+	}
+	if (
+		items.length !== total ||
+		new Set(items.map(p => p.id)).size !== items.length
+	)
+		throw new Error('기록 목록이 변경됐어요. 다시 동기화해주세요.')
+	let next = 0,
+		done = 0
+	const visitsController = new AbortController()
+	const visitsSignal = AbortSignal.any([signal, visitsController.signal])
+	try {
+		await Promise.all(
+			Array.from({ length: Math.min(4, items.length) }, async () => {
+				while (next < items.length) {
+					const item = items[next++]
+					const result = await api.request<{ data: TravelVisit[] }>(
+						`/places/${encodeURIComponent(item.id)}/visits`,
+						'GET',
+						undefined,
+						visitsSignal,
+					)
+					item.visits = result.data
+					progress(`장소 ${++done}/${items.length}곳 확인 중`)
+				}
+			}),
+		)
+	} catch (error) {
+		visitsController.abort()
+		throw error
+	}
+	const { data: regions } = await api.request<{ data: RegionRow[] }>(
+		'/regions',
+		'GET',
+		undefined,
+		signal,
+	)
+	if (
+		!Array.isArray(regions) ||
+		regions.some(
+			r =>
+				!/^\d{2}(\d{3})?$/.test(r.regionId) ||
+				typeof r.visited !== 'boolean' ||
+				(r.color !== null && r.color !== 'red'),
+		)
+	)
+		throw new Error('지역 기록을 확인하지 못했어요.')
+	return validateCloudSnapshot(
+		{
+			items,
+			record: {
+				version: 2,
+				boundaryVersion: index.boundaryVersion,
+				visitedDistrictIds: regions.filter(r => r.visited).map(r => r.regionId),
+				regionColors: Object.fromEntries(
+					regions.filter(r => r.color).map(r => [r.regionId, 'red']),
+				),
+			},
+		},
+		index,
+	)
+}
+
+// Server-confirmed writes only. A failed request never becomes an offline upload queue.
+export class AccountTravelStore {
+	private state: CloudState
+	private listeners = new Set<() => void>()
+	private controller = new AbortController()
+	private active = true
+	private epoch = 0
+	private owner: string
+	private index: TravelIndex
+	private api: TravelApi
+	private storage: Storage
+	constructor(
+		owner: string,
+		index: TravelIndex,
+		api: TravelApi,
+		storage: Storage,
+	) {
+		this.owner = owner
+		this.index = index
+		this.api = api
+		this.storage = storage
+		const cache = readAccountCache(storage, owner, index)
+		let imported = false
+		try {
+			const value = JSON.parse(storage.getItem(importKey(owner)) || 'null')
+			imported =
+				value?.version === 1 &&
+				value.owner === owner &&
+				value.completed === true
+		} catch {}
+		this.state = {
+			items: cache?.items || [],
+			record: cache?.record || {
+				version: 2,
+				boundaryVersion: index.boundaryVersion,
+				visitedDistrictIds: [],
+			},
+			loading: false,
+			busy: false,
+			connected: false,
+			error: '',
+			notice: '',
+			lastSyncedAt: cache?.fetchedAt || null,
+			progress: '',
+			imported,
+		}
+	}
+	getSnapshot = () => this.state
+	subscribe = (listener: () => void) => {
+		this.listeners.add(listener)
+		return () => {
+			this.listeners.delete(listener)
+		}
+	}
+	activate() {
+		if (!this.active) {
+			this.active = true
+			this.epoch++
+			this.controller = new AbortController()
+			this.update({ loading: false, busy: false })
+		}
+	}
+	dispose() {
+		this.active = false
+		this.epoch++
+		this.controller.abort()
+	}
+	private update(patch: Partial<CloudState>) {
+		if (!this.active) return
+		this.state = { ...this.state, ...patch }
+		this.listeners.forEach(listener => listener())
+	}
+	private persist() {
+		if (!this.active) return
+		try {
+			this.storage.setItem(
+				cloudKey(this.owner),
+				JSON.stringify({
+					version: 1,
+					owner: this.owner,
+					items: this.state.items,
+					record: this.state.record,
+					fetchedAt: this.state.lastSyncedAt,
+				}),
+			)
+		} catch {
+			this.update({
+				notice: '계정에는 저장됐지만 이 기기에 캐시를 보관하지 못했어요.',
+			})
+		}
+	}
+	private async request<T>(path: string, method = 'GET', body?: unknown) {
+		const epoch = this.epoch
+		const result = await this.api.request<T>(
+			path,
+			method,
+			body,
+			this.controller.signal,
+		)
+		if (!this.active || epoch !== this.epoch)
+			throw new DOMException('계정 작업이 중단됐어요.', 'AbortError')
+		return result
+	}
+	async refresh() {
+		if (!this.active || this.state.loading || this.state.busy) return
+		const epoch = this.epoch
+		this.update({ loading: true, progress: '계정 기록 확인 중', error: '' })
+		try {
+			const snapshot = await fetchCloudSnapshot(
+				this.api,
+				this.index,
+				this.controller.signal,
+				progress => {
+					if (epoch === this.epoch) this.update({ progress })
+				},
+			)
+			if (!this.active || epoch !== this.epoch) return
+			this.update({ ...snapshot, connected: true, lastSyncedAt: Date.now() })
+			this.persist()
+		} catch (error) {
+			if (epoch === this.epoch)
+				this.update({
+					connected: false,
+					error:
+						error instanceof Error
+							? error.message
+							: '계정 기록을 불러오지 못했어요.',
+				})
+		} finally {
+			if (epoch === this.epoch) this.update({ loading: false, progress: '' })
+		}
+	}
+	private async mutate(work: () => Promise<void>): Promise<string | null> {
+		if (!this.active || !this.state.connected || this.state.loading)
+			return '계정 기록을 동기화한 후 다시 시도해주세요.'
+		if (this.state.busy) return '저장이 끝난 후 다시 시도해주세요.'
+		const epoch = this.epoch
+		this.update({ busy: true, error: '', notice: '' })
+		try {
+			await work()
+			if (!this.active || epoch !== this.epoch)
+				return '계정이 변경되어 작업을 중단했어요.'
+			this.persist()
+			return null
+		} catch (error) {
+			const message =
+				error instanceof Error
+					? error.message
+					: '계정 저장을 완료하지 못했어요.'
+			if (epoch !== this.epoch) return '계정이 변경되어 작업을 중단했어요.'
+			this.update({
+				error: message,
+				...(!(error instanceof TravelApiError) ||
+				error.status === 401 ||
+				error.status >= 500
+					? { connected: false }
+					: {}),
+			})
+			return message
+		} finally {
+			if (epoch === this.epoch) this.update({ busy: false, progress: '' })
+		}
+	}
+	private rememberPlace(item: TravelPlace) {
+		item = restoreTravelPlaces(serializeTravelPlaces([item])).items[0]
+		this.update({
+			items: [item, ...this.state.items.filter(p => p.id !== item.id)],
+		})
+		this.persist()
+	}
+	private async savePlaceCore(place: TravelPlace, initialVisit?: TravelVisit) {
+		const prior = this.state.items.find(p => p.id === place.id)
+		let saved: TravelPlace
+		try {
+			saved = (
+				await this.request<{ data: TravelPlace }>(
+					`/places${prior ? `/${place.id}` : ''}`,
+					prior ? 'PATCH' : 'POST',
+					{ ...placeBody(place), ...(prior ? {} : { id: place.id }) },
+				)
+			).data
+		} catch (error) {
+			if (!(error instanceof TravelApiError) || error.status !== 409 || prior)
+				throw error
+			saved = (await this.request<{ data: TravelPlace }>(`/places/${place.id}`))
+				.data
+			if (!same(placeBody(saved), placeBody(place)))
+				throw new TravelApiError(
+					409,
+					'같은 ID의 다른 장소가 있어요. 다시 동기화해주세요.',
+				)
+		}
+		const visits =
+			prior?.visits ||
+			(
+				await this.request<{ data: TravelVisit[] }>(
+					`/places/${place.id}/visits`,
+				)
+			).data
+		this.rememberPlace({ ...saved, visits })
+		if (initialVisit) {
+			try {
+				await this.saveVisitCore(place.id, initialVisit)
+			} catch (error) {
+				if (error instanceof DOMException && error.name === 'AbortError')
+					throw error
+				throw new TravelApiError(
+					error instanceof TravelApiError ? error.status : 503,
+					`장소는 저장됐지만 첫 방문 기록을 저장하지 못했어요. ${error instanceof TravelApiError ? error.message : '연결을 확인해주세요.'} 동기화를 다시 시도한 후 같은 화면에서 저장해주세요.`,
+				)
+			}
+		}
+	}
+	savePlace = (place: TravelPlace, visit?: TravelVisit) =>
+		this.mutate(() => this.savePlaceCore(place, visit))
+	private async saveVisitCore(placeId: string, visit: TravelVisit) {
+		const place = this.state.items.find(p => p.id === placeId)
+		if (!place)
+			throw new TravelApiError(
+				404,
+				'장소를 찾을 수 없어요. 다시 동기화해주세요.',
+			)
+		const prior = place.visits?.some(v => v.id === visit.id)
+		let saved: TravelVisit
+		try {
+			saved = (
+				await this.request<{ data: TravelVisit }>(
+					`/places/${placeId}/visits${prior ? `/${visit.id}` : ''}`,
+					prior ? 'PATCH' : 'POST',
+					{ ...visitBody(visit), ...(prior ? {} : { id: visit.id }) },
+				)
+			).data
+		} catch (error) {
+			if (!(error instanceof TravelApiError) || error.status !== 409 || prior)
+				throw error
+			saved = (
+				await this.request<{ data: TravelVisit }>(
+					`/places/${placeId}/visits/${visit.id}`,
+				)
+			).data
+			if (!same(visitBody(saved), visitBody(visit)))
+				throw new TravelApiError(
+					409,
+					'같은 ID의 다른 방문 기록이 있어요. 다시 동기화해주세요.',
+				)
+		}
+		this.rememberPlace({
+			...place,
+			visits: [saved, ...(place.visits || []).filter(v => v.id !== visit.id)],
+		})
+	}
+	saveVisit = (placeId: string, visit: TravelVisit) =>
+		this.mutate(() => this.saveVisitCore(placeId, visit))
+	removePlace = (id: string) =>
+		this.mutate(async () => {
+			try {
+				await this.request(`/places/${id}`, 'DELETE')
+			} catch (error) {
+				if (!(error instanceof TravelApiError) || error.status !== 404)
+					throw error
+			}
+			this.update({ items: this.state.items.filter(p => p.id !== id) })
+		})
+	removeVisit = (placeId: string, id: string) =>
+		this.mutate(async () => {
+			try {
+				await this.request(`/places/${placeId}/visits/${id}`, 'DELETE')
+			} catch (error) {
+				if (!(error instanceof TravelApiError) || error.status !== 404)
+					throw error
+			}
+			const place = this.state.items.find(p => p.id === placeId)
+			if (place)
+				this.rememberPlace({
+					...place,
+					visits: place.visits?.filter(v => v.id !== id),
+				})
+		})
+	saveRecord = (next: TravelRecord) =>
+		this.mutate(async () => {
+			const prior = this.state.record
+			for (const id of new Set([
+				...prior.visitedDistrictIds,
+				...next.visitedDistrictIds,
+				...Object.keys(prior.regionColors || {}),
+				...Object.keys(next.regionColors || {}),
+			])) {
+				const value = regionValue(next, id)
+				if (same(regionValue(prior, id), value)) continue
+				if (!this.index.byId.has(id)) continue
+				await this.request(
+					`/regions/${id}`,
+					!value.visited && !value.color ? 'DELETE' : 'PUT',
+					!value.visited && !value.color ? undefined : value,
+				)
+				const colors = { ...this.state.record.regionColors }
+				if (value.color) colors[id] = value.color
+				else delete colors[id]
+				this.update({
+					record: {
+						...this.state.record,
+						visitedDistrictIds: value.visited
+							? [...new Set([...this.state.record.visitedDistrictIds, id])]
+							: this.state.record.visitedDistrictIds.filter(v => v !== id),
+						regionColors: colors,
+					},
+				})
+				this.persist()
+			}
+		})
+	importGuest = (guest: CloudSnapshot) =>
+		this.mutate(async () => {
+			if (this.state.imported) return
+			guest = validateCloudSnapshot(guest, this.index)
+			if (
+				guest.record.unmappedTownIds?.length ||
+				guest.record.visitedDistrictIds.some(
+					id => this.index.byId.get(id)?.level !== 'district',
+				) ||
+				Object.keys(guest.record.regionColors || {}).some(
+					id =>
+						!['province', 'district'].includes(
+							this.index.byId.get(id)?.level || '',
+						),
+				)
+			)
+				throw new TravelApiError(
+					400,
+					'이전 경계에서 옮기지 못한 지역이 있어 가져오기를 멈췄어요. 이 기기의 원본 기록은 그대로 보존돼요.',
+				)
+			let manifest: {
+				version: number
+				owner: string
+				completed: boolean
+				placeIds: Record<string, string>
+			}
+			try {
+				manifest = JSON.parse(
+					this.storage.getItem(importKey(this.owner)) || 'null',
+				)
+			} catch {
+				throw new Error('가져오기 상태를 읽지 못했어요. 원본을 보존했어요.')
+			}
+			if (manifest && (manifest.version !== 1 || manifest.owner !== this.owner))
+				throw new TravelApiError(
+					400,
+					'가져오기 기록 형식을 확인하지 못했어요. 원본을 유지해요.',
+				)
+			if (!manifest)
+				manifest = {
+					version: 1,
+					owner: this.owner,
+					completed: false,
+					placeIds: {},
+				}
+			if (
+				!manifest.placeIds ||
+				typeof manifest.placeIds !== 'object' ||
+				Array.isArray(manifest.placeIds) ||
+				Object.entries(manifest.placeIds).some(
+					([key, value]) =>
+						!/^[a-z0-9][a-z0-9-]{0,79}$/i.test(key) ||
+						typeof value !== 'string' ||
+						!/^[a-z0-9][a-z0-9-]{0,79}$/i.test(value),
+				)
+			)
+				throw new TravelApiError(400, '가져오기 기록 형식을 확인하지 못했어요.')
+			for (const place of guest.items) {
+				const target = manifest.placeIds[place.id] || place.id
+				const existing = this.state.items.find(p => p.id === target)
+				const collision =
+					existing &&
+					(!same(placeBody(existing), placeBody(place)) ||
+						(place.visits || []).some(v => {
+							const found = existing.visits?.find(saved => saved.id === v.id)
+							return found && !same(visitBody(found), visitBody(v))
+						}))
+				manifest.placeIds[place.id] = collision ? crypto.randomUUID() : target
+			}
+			const additions = guest.items.filter(
+				p =>
+					!this.state.items.some(saved => saved.id === manifest.placeIds[p.id]),
+			)
+			if (this.state.items.length + additions.length > 200)
+				throw new TravelApiError(
+					409,
+					'가져오면 장소 200개를 초과해요. 계정 기록을 정리한 후 다시 시도해주세요.',
+				)
+			for (const place of guest.items) {
+				const existing = this.state.items.find(
+					p => p.id === manifest.placeIds[place.id],
+				)
+				if (
+					new Set([
+						...(existing?.visits || []).map(v => v.id),
+						...(place.visits || []).map(v => v.id),
+					]).size > 100
+				)
+					throw new TravelApiError(
+						409,
+						'가져오면 장소별 방문 100개를 초과해요.',
+					)
+			}
+			// Save stable collision mappings before the first network write, so a retry is idempotent.
+			this.storage.setItem(importKey(this.owner), JSON.stringify(manifest))
+			for (const [i, place] of guest.items.entries()) {
+				this.update({
+					progress: `장소 ${i + 1}/${guest.items.length}곳 가져오는 중`,
+				})
+				const id = manifest.placeIds[place.id]
+				if (!this.state.items.some(p => p.id === id))
+					await this.savePlaceCore({ ...place, id })
+				for (const visit of place.visits || []) {
+					const existing = this.state.items
+						.find(p => p.id === id)
+						?.visits?.find(v => v.id === visit.id)
+					if (!existing) await this.saveVisitCore(id, visit)
+					else if (!same(visitBody(existing), visitBody(visit)))
+						throw new TravelApiError(
+							409,
+							'같은 방문 ID의 내용이 달라 가져오기를 멈췄어요. 기존 기록은 보존됐어요.',
+						)
+				}
+			}
+			const visited = new Set(guest.record.visitedDistrictIds)
+			for (const id of new Set([
+				...visited,
+				...Object.keys(guest.record.regionColors || {}),
+			])) {
+				if (!this.index.byId.has(id)) continue
+				const prior = regionValue(this.state.record, id)
+				const value = {
+					visited: prior.visited || visited.has(id),
+					color:
+						prior.color ||
+						(guest.record.regionColors?.[id] ? ('red' as const) : null),
+				}
+				if (!same(prior, value))
+					await this.request(`/regions/${id}`, 'PUT', value)
+			}
+			const fresh = await fetchCloudSnapshot(
+				this.api,
+				this.index,
+				this.controller.signal,
+			)
+			manifest.completed = true
+			this.storage.setItem(importKey(this.owner), JSON.stringify(manifest))
+			this.update({
+				...fresh,
+				imported: true,
+				lastSyncedAt: Date.now(),
+				notice: '이 기기 기록을 가져왔어요. 브라우저 원본도 그대로 보관돼요.',
+			})
+		})
+}
