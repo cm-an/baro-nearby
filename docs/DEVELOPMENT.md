@@ -42,6 +42,8 @@ pnpm build:sites
 
 `out/`에 배포 파일을 생성한다. 이 명령에만 정적 export를 적용하고, 일반 개발 및 빌드는 기존 Next.js 설정을 사용한다. 카카오를 사용하려면 빌드 환경에 `NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY`를 설정한다. 키는 브라우저용 배포 파일에 반영되므로 `out/`과 환경 파일을 Git에 추가하지 않는다.
 
+페이지의 `html`과 `body`에는 `overscroll-behavior-y: none`을 적용해 페이지 끝에서 시작한 세로 제스처가 브라우저의 당겨서 새로고침으로 이어지지 않도록 한다. 목록·드로어·모달의 내부 스크롤과 지도 조작은 기존 설정을 유지한다. 390×844 로컬 화면에서 루트 설정·페이지 높이 유지·모달 목록 스크롤·여행 드로어 열기를 확인했다. 실제 휴대폰의 브라우저 새로고침 제스처는 미검증이며 Safari의 동작 차이는 별도 확인이 필요하다.
+
 ## 백엔드 프로젝트
 
 API·DB 마이그레이션·Swagger·백엔드 테스트는 별도 저장소 [baro-nearby-backend](https://github.com/cm-an/baro-nearby-backend)에서 관리한다. 로컬 체크아웃은 같은 상위 폴더의 `../baro-nearby-backend`다. 실행·설정·원격 적용 절차는 [백엔드 개발 가이드](https://github.com/cm-an/baro-nearby-backend/blob/main/docs/DEVELOPMENT.md)를 따른다.

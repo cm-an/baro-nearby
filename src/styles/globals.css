@@ -24,6 +24,11 @@
 * {
 	box-sizing: border-box;
 }
+html,
+body {
+	/* Keep page-edge gestures from triggering the browser's pull-to-refresh. */
+	overscroll-behavior-y: none;
+}
 body {
 	margin: 0;
 	background: var(--canvas);
