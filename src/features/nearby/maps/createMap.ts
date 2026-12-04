@@ -110,6 +110,7 @@ export async function createMap(
 		source: 'wheel' | 'touch'
 		zoomDelta: number
 		startDistance?: number
+		remainingTouches?: number
 		ending: boolean
 	} | null = null
 	let gestureTimer: ReturnType<typeof setTimeout> | undefined
@@ -128,10 +129,12 @@ export async function createMap(
 			gestureFrame = 0
 			if (
 				!pinchGesture?.ending ||
+				(pinchGesture.source === 'touch' &&
+					pinchGesture.remainingTouches !== 0) ||
 				pinchTarget ||
 				pinchFrame ||
-				container.classList.contains('leaflet-zoom-anim') ||
-				container.querySelector('.leaflet-pan-anim')
+				// Leaflet marks the inner map pane, not the map container.
+				container.querySelector('.leaflet-zoom-anim, .leaflet-pan-anim')
 			)
 				return
 			const { zoomDelta } = pinchGesture
@@ -210,13 +213,19 @@ export async function createMap(
 		)
 	const onPinchTouchStart = (event: TouchEvent) => {
 		cancelGesture()
-		if (event.touches.length !== 2) return
+		if (
+			event.touches.length !== 2 ||
+			container.querySelector('.leaflet-zoom-anim')
+		)
+			return
 		const distance = touchDistance(event)
 		if (!distance) return
+		regionDragged = true
 		pinchGesture = {
 			source: 'touch',
 			startDistance: distance,
 			zoomDelta: 0,
+			remainingTouches: 2,
 			ending: false,
 		}
 	}
@@ -230,7 +239,10 @@ export async function createMap(
 	const onPinchTouchEnd = (event: TouchEvent) => {
 		if (pinchGesture?.source !== 'touch') return
 		if (event.type === 'touchcancel') return cancelGesture()
+		pinchGesture.remainingTouches = event.touches.length
 		if (event.touches.length < 2) {
+			// One finger can remain after the native pinch ends. Keep its intent,
+			// but don't start an automatic region fit beneath that finger.
 			pinchGesture.ending = true
 			scheduleGestureCompletion()
 		}
