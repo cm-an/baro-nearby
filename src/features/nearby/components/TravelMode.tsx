@@ -30,6 +30,7 @@ import {
 } from '../model/travelPlaces'
 import TravelPlacesDialog from './TravelPlacesDialog'
 import TravelTimeline from './TravelTimeline'
+import TravelRegionNavigation from './TravelRegionNavigation'
 import { TravelPlaceSummary } from './MapPlaceSummary'
 import type { MapController } from '../model/types'
 import {
@@ -638,6 +639,18 @@ function TravelMap({
 			container.current?.focus({ preventScroll: true })
 		}
 	}
+	function selectNavigationRegion(id: string | null) {
+		if (id === null) {
+			navigate([])
+			return
+		}
+		const region = index.byId.get(id)
+		if (region?.level === 'province') navigate([region.id])
+		else if (region?.level === 'district' && region.parentId) {
+			navigate([region.parentId])
+			setSelectedId(region.id)
+		}
+	}
 	function choose(id: string) {
 		const region = index.byId.get(id)
 		if (!region || !canSelectTravelRegion(region, parentId)) return
@@ -748,14 +761,6 @@ function TravelMap({
 		}
 	}
 	const nextLabel = !parent ? '시·도' : '시·군·구'
-	const backLabel =
-		selected && parent
-			? parent.name
-					.replace(/^충청/, '충')
-					.replace(/^경상/, '경')
-					.replace(/^전라/, '전')
-					.replace(/(특별자치[시도]|특별시|광역시|도)$/, '')
-			: '전국'
 	const statusLabel = (region: Region) =>
 		region.level === 'district'
 			? counts.get(region.id)
@@ -864,39 +869,22 @@ function TravelMap({
 						}
 					}}
 				/>
-				{(path.length > 0 || focusedPlace || filterViewBounds) && (
-					<button
-						type='button'
-						className='travel-up-button'
-						aria-label={
-							!focusedPlace && selected && parent
+				<TravelRegionNavigation
+					index={index}
+					province={parent}
+					district={selected}
+					backLabel={
+						path.length > 0 || focusedPlace || filterViewBounds
+							? !focusedPlace && selected && parent
 								? `${parent.name} 지도로 돌아가기`
 								: '대한민국 전체 지도로 돌아가기'
-						}
-						onClick={goUp}
-					>
-						<Icon name='chevron' />
-						<span>{focusedPlace ? '전국' : backLabel}</span>
-					</button>
-				)}
-				{(visibleFocusedPlace || selected || parent) && (
-					<button
-						type='button'
-						className='travel-region-floating'
-						aria-label={`${visibleFocusedPlace?.name || [parent?.name, selected?.name].filter(Boolean).join(' ')} 지도에 맞추기`}
-						title='현재 지역에 맞추기'
-						onClick={refit}
-					>
-						{visibleFocusedPlace ? (
-							<span>기록한 장소</span>
-						) : (
-							selected && parent && <span>{parent.name}</span>
-						)}
-						<strong>
-							{visibleFocusedPlace?.name || selected?.name || parent!.name}
-						</strong>
-					</button>
-				)}
+							: undefined
+					}
+					onBack={goUp}
+					onSelect={selectNavigationRegion}
+					focusedPlaceName={visibleFocusedPlace?.name}
+					onRefit={refit}
+				/>
 				<div className='travel-map-controls'>
 					<button
 						className='travel-mode-button'
