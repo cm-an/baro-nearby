@@ -42,6 +42,12 @@ pnpm build:sites
 
 `out/`에 배포 파일을 생성한다. 이 명령에만 정적 export를 적용하고, 일반 개발 및 빌드는 기존 Next.js 설정을 사용한다. 카카오를 사용하려면 빌드 환경에 `NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY`를 설정한다. 키는 브라우저용 배포 파일에 반영되므로 `out/`과 환경 파일을 Git에 추가하지 않는다.
 
+## 백엔드 프로젝트
+
+API·DB 마이그레이션·Swagger·백엔드 테스트는 별도 저장소 [baro-nearby-backend](https://github.com/cm-an/baro-nearby-backend)에서 관리한다. 로컬 체크아웃은 같은 상위 폴더의 `../baro-nearby-backend`다. 실행·설정·원격 적용 절차는 [백엔드 개발 가이드](https://github.com/cm-an/baro-nearby-backend/blob/main/docs/DEVELOPMENT.md)를 따른다.
+
+현재 프론트엔드는 localStorage를 유지하며 백엔드 API 호출·로그인·기기 간 동기화는 아직 연결하지 않았다. 두 저장소는 독립적으로 실행·검증하고, 배포는 명시적인 사용자 요청 때만 진행한다.
+
 ## 구조
 
 - `src/app/`: App Router 진입점, 레이아웃, 웹 앱 manifest.

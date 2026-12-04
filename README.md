@@ -28,4 +28,5 @@
 
 - [개발·운영 가이드](docs/DEVELOPMENT.md): 로컬 실행, API 설정, 브랜드 목록과 이미지 출처
 - [제품 요구사항](docs/PRD.md): 기능 범위, 저장 규칙과 수용 기준
+- [백엔드 프로젝트](https://github.com/cm-an/baro-nearby-backend): 독립 관리하는 Supabase API·DB·Swagger와 개발 문서
 - [릴리스 기록](docs/releases/README.md): 배포 버전별 변경 사항과 검증 결과

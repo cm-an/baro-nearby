@@ -6,6 +6,8 @@
 
 현재 배포 상태와 과거 변경은 [릴리스 목록](releases/README.md), 개발·설정 안내는 [개발·운영 가이드](DEVELOPMENT.md)에서 관리한다.
 
+백엔드는 별도 저장소 [baro-nearby-backend](https://github.com/cm-an/baro-nearby-backend)에서 관리한다. 기존 공개 앱은 localStorage를 유지하며 아직 서버 저장·로그인을 사용하지 않는다. API·DB 범위와 수용 기준은 [백엔드 PRD](https://github.com/cm-an/baro-nearby-backend/blob/main/docs/PRD.md)를 따른다.
+
 여행 장소의 주소·메모 기록, 마커 요약 카드·상세 보기·마커 표시 토글, 마커가 있는 시군구 자동 색칠, 시도별 파스텔 기본색·빨강 강조와 자동 확대·축소 중 깜빡임 개선은 구현·검증·공개 배포를 완료했다.
 
 저장 장소 검색·시도/시군구 필터와 지도 결과 연동은 구현·검증 후 제품 v2.7.0(Sites #39)에 공개 배포했다.
