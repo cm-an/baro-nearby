@@ -3222,9 +3222,9 @@ input::placeholder {
 .travel-visit-button:disabled {
 	opacity: 0.5;
 }
-.travel-visit-button[data-saved='true'] {
+.travel-visit-button[aria-pressed='true'] {
 	background: var(--travel-visit-soft);
-	opacity: 1;
+	color: var(--ink);
 }
 .travel-visit-icon {
 	display: grid;

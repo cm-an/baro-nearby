@@ -10,7 +10,7 @@ import {
 } from '../src/features/nearby/model/travelCloud.ts'
 import {
 	parseTravelIndex,
-	markTravelVisit,
+	toggleTravelMapVisit,
 	type TravelRecord,
 } from '../src/features/nearby/model/travel.ts'
 import {
@@ -233,7 +233,7 @@ test('다른 기기에서 추가·수정·삭제한 장소·방문·지역 설�
 	assert.equal(f.user('b').places.size, 0)
 })
 
-test('지도 방문은 기본색·방문 여부를 함께 계정에 저장하고 다른 기기에도 반영한다', async () => {
+test('지도 방문·해제를 계정에 저장하고 다른 기기에도 반영하며 다른 지역을 보존한다', async () => {
 	const f = fixture(),
 		first = new AccountTravelStore('a', index, f.api('a'), memory()),
 		second = new AccountTravelStore('a', index, f.api('a'), memory())
@@ -250,7 +250,7 @@ test('지도 방문은 기본색·방문 여부를 함께 계정에 저장하고
 	await first.refresh()
 	assert.equal(
 		await first.saveRecord(
-			markTravelVisit(first.getSnapshot().record, index, '32060'),
+			toggleTravelMapVisit(first.getSnapshot().record, index, '32060'),
 		),
 		null,
 	)
@@ -267,11 +267,23 @@ test('지도 방문은 기본색·방문 여부를 함께 계정에 저장하고
 	await second.refresh()
 	assert.ok(second.getSnapshot().record.visitedDistrictIds.includes('32060'))
 	assert.equal(second.getSnapshot().record.regionColors?.['32060'], undefined)
-	const writes = f.calls.filter(c => c.method !== 'GET').length
-	await first.saveRecord(
-		markTravelVisit(first.getSnapshot().record, index, '32060'),
+	assert.equal(
+		await first.saveRecord(
+			toggleTravelMapVisit(first.getSnapshot().record, index, '32060'),
+		),
+		null,
 	)
-	assert.equal(f.calls.filter(c => c.method !== 'GET').length, writes)
+	await second.refresh()
+	assert.equal(
+		second.getSnapshot().record.visitedDistrictIds.includes('32060'),
+		false,
+	)
+	assert.ok(second.getSnapshot().record.visitedDistrictIds.includes('11110'))
+	assert.deepEqual(f.user('a').regions.get('11110'), {
+		regionId: '11110',
+		visited: true,
+		color: 'red',
+	})
 })
 
 test('연결 실패 시 캐시를 읽기 전용으로 유지하고 실패한 저장을 나중에 자동 재전송하지 않는다', async () => {

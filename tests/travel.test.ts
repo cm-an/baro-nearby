@@ -6,7 +6,7 @@ import {
 	parseTravelGeometry,
 	restoreTravelRecord,
 	toggleTravelVisit,
-	markTravelVisit,
+	toggleTravelMapVisit,
 	visitCounts,
 	visitState,
 	regionBounds,
@@ -239,19 +239,29 @@ test('사용자 지정은 빨강만 허용하고 기본색 복귀·방문 기록
 		)
 })
 
-test('지도 방문 버튼은 선택한 시군구만 기본색으로 저장하고 반복 실행해도 방문을 해제하지 않는다', () => {
+test('지도 방문 버튼은 기본색으로 저장하고 다시 누르면 선택한 시군구만 방문 해제한다', () => {
 	const index = officialIndex()
 	const original = {
 		...restoreTravelRecord(null, index).record,
 		visitedDistrictIds: ['11110', 'unknown'],
 		regionColors: { '32060': 'red' as const, '11110': 'red' as const },
 	}
-	const next = markTravelVisit(original, index, '32060')
+	const next = toggleTravelMapVisit(original, index, '32060')
 	assert.deepEqual(next.visitedDistrictIds, ['11110', 'unknown', '32060'])
 	assert.deepEqual(next.regionColors, { '11110': 'red' })
 	assert.equal(travelRegionColor(next, index, '32060'), '32')
 	assert.equal(visitCounts(index, next.visitedDistrictIds).get('32'), 1)
-	assert.deepEqual(markTravelVisit(next, index, '32060'), next)
+	const removed = toggleTravelMapVisit(next, index, '32060')
+	assert.deepEqual(removed.visitedDistrictIds, original.visitedDistrictIds)
+	assert.deepEqual(removed.regionColors, { '11110': 'red' })
+	assert.equal(
+		visitCounts(index, removed.visitedDistrictIds).get('32'),
+		undefined,
+	)
+	assert.deepEqual(
+		restoreTravelRecord(JSON.stringify(removed), index).record,
+		removed,
+	)
 	assert.deepEqual(
 		restoreTravelRecord(JSON.stringify(next), index).record,
 		next,
@@ -268,14 +278,18 @@ test('지도 방문은 시도 색상 설정과 다른 기록을 유지하며 시
 		'32',
 		'red',
 	)
-	const next = markTravelVisit(original, index, '32060')
+	const next = toggleTravelMapVisit(original, index, '32060')
 	assert.deepEqual(next.visitedDistrictIds, ['32060'])
 	assert.deepEqual(next.regionColors, { '32': 'red' })
 	assert.equal(travelRegionColor(next, index, '32060'), 'red')
+	const highlighted = setTravelRegionColor(next, index, '32060', 'red')
+	const removed = toggleTravelMapVisit(highlighted, index, '32060')
+	assert.deepEqual(removed.visitedDistrictIds, [])
+	assert.deepEqual(removed.regionColors, highlighted.regionColors)
 	for (const id of ['32', 'missing'])
-		assert.throws(() => markTravelVisit(next, index, id))
+		assert.throws(() => toggleTravelMapVisit(next, index, id))
 	assert.throws(() =>
-		markTravelVisit({ ...next, boundaryVersion: 'old' }, index, '32060'),
+		toggleTravelMapVisit({ ...next, boundaryVersion: 'old' }, index, '32060'),
 	)
 })
 

@@ -44,7 +44,7 @@ import {
 	KOREA_OVERVIEW_BOUNDS,
 	restoreTravelRecord,
 	toggleTravelVisit,
-	markTravelVisit,
+	toggleTravelMapVisit,
 	TRAVEL_CUSTOM_COLOR,
 	DEFAULT_TRAVEL_COLOR,
 	travelColor,
@@ -723,7 +723,7 @@ function TravelMap({
 	}
 	function quickVisit() {
 		if (!selected || !ready || readOnly || loading || current?.error) return
-		saveRecord(markTravelVisit(record, index, selected.id))
+		saveRecord(toggleTravelMapVisit(record, index, selected.id))
 	}
 	function changeColor(color: 'red' | null) {
 		const region = selected || parent
@@ -786,9 +786,7 @@ function TravelMap({
 	const hasCustomColor =
 		!!activeRegion && !!record.regionColors?.[activeRegion.id]
 	const quickVisitSaved =
-		!!selected &&
-		record.visitedDistrictIds.includes(selected.id) &&
-		!hasCustomColor
+		!!selected && record.visitedDistrictIds.includes(selected.id)
 	return (
 		<main
 			className='travel-mode'
@@ -911,7 +909,7 @@ function TravelMap({
 					<button
 						type='button'
 						className='travel-mode-button travel-visit-button'
-						data-saved={quickVisitSaved}
+						aria-pressed={quickVisitSaved}
 						style={
 							{
 								'--travel-visit-color': baseColor.fill,
@@ -921,22 +919,19 @@ function TravelMap({
 						aria-label={
 							selected
 								? quickVisitSaved
-									? `${selected.name} 방문 기록됨`
+									? `${selected.name} 방문 표시 해제`
 									: `${selected.name} 기본 색상으로 방문 기록`
 								: '시·군·구를 선택한 뒤 방문 기록'
 						}
 						title={
 							selected
-								? `${selected.name} 방문 표시 · ${baseColor.name}`
+								? quickVisitSaved
+									? `${selected.name} 방문 표시 해제${selectedHasPlace ? ' · 저장한 장소의 자동 색칠은 유지돼요' : ''}`
+									: `${selected.name} 방문 표시 · ${baseColor.name}`
 								: '먼저 시·군·구를 선택해주세요'
 						}
 						disabled={
-							!selected ||
-							!ready ||
-							readOnly ||
-							loading ||
-							!!current?.error ||
-							quickVisitSaved
+							!selected || !ready || readOnly || loading || !!current?.error
 						}
 						onClick={quickVisit}
 					>

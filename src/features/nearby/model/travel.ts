@@ -456,17 +456,15 @@ export function setTravelRegionColor(
 	if (!Object.keys(colors).length) delete next.regionColors
 	return next
 }
-export function markTravelVisit(
+export function toggleTravelMapVisit(
 	record: TravelRecord,
 	index: TravelIndex,
 	id: string,
 ): TravelRecord {
-	if (index.byId.get(id)?.level !== 'district')
-		throw new Error('시·군·구에서 방문 여부를 체크해주세요.')
-	const next = record.visitedDistrictIds.includes(id)
-		? record
-		: toggleTravelVisit(record, index, id)
-	return setTravelRegionColor(next, index, id, null)
+	const next = toggleTravelVisit(record, index, id)
+	return next.visitedDistrictIds.includes(id)
+		? setTravelRegionColor(next, index, id, null)
+		: next
 }
 export function travelRegionColor(
 	record: TravelRecord,

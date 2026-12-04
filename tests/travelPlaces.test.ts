@@ -33,6 +33,7 @@ import {
 	parseTravelIndex,
 	parseTravelGeometry,
 	travelMapDrawings,
+	toggleTravelMapVisit,
 	visitCounts,
 	type Region,
 	type RegionFeature,
@@ -733,6 +734,15 @@ test('실제 시청·속초 마커가 있는 시군구만 지정색으로 표시
 		regionColors: { '32060': 'red' },
 	}
 	const effective = withTravelPlaceVisits(record, ids)
+	const visited = toggleTravelMapVisit(record, index, '32060')
+	const unvisited = toggleTravelMapVisit(visited, index, '32060')
+	assert.deepEqual(unvisited.visitedDistrictIds, ['11110'])
+	assert.ok(
+		withTravelPlaceVisits(unvisited, ids).visitedDistrictIds.includes('32060'),
+	)
+	assert.deepEqual(withTravelPlaceVisits(unvisited, []).visitedDistrictIds, [
+		'11110',
+	])
 	assert.deepEqual(record.visitedDistrictIds, ['11110'])
 	assert.strictEqual(effective.regionColors, record.regionColors)
 	assert.equal(visitCounts(index, effective.visitedDistrictIds).get('11'), 2)
