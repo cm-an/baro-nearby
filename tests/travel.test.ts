@@ -615,7 +615,7 @@ function officialGeometry(
 	)
 }
 
-test('전국·지역 전환 중에도 252개 시군구를 직접 선택하고 상위 시도와 선택 외곽선을 유지한다', () => {
+test('252개 시군구를 직접 선택하고 현재 탐색 단계의 외곽선만 강조한다', () => {
 	const index = officialIndex()
 	const country = officialGeometry(index, null)
 	const overview = (index.children.get(null) || []).flatMap(region =>
@@ -694,6 +694,10 @@ test('전국·지역 전환 중에도 252개 시군구를 직접 선택하고 �
 	})
 	assert.equal(arrived.find(item => item.region.id === '32')?.selected, true)
 	assert.equal(arrived.find(item => item.region.id === '31')?.selected, false)
+	assert.deepEqual(
+		arrived.filter(item => item.selected).map(item => item.region.id),
+		['32'],
+	)
 	const active = travelMapDrawings(index, record, {
 		...layers,
 		parentId: '32',
@@ -707,7 +711,11 @@ test('전국·지역 전환 중에도 252개 시군구를 직접 선택하고 �
 		'32060',
 	)
 	assert.equal(active.find(item => item.region.id === '32060')?.selected, true)
-	assert.equal(active.find(item => item.region.id === '32')?.selected, true)
+	assert.equal(active.find(item => item.region.id === '32')?.selected, false)
+	assert.deepEqual(
+		active.filter(item => item.selected).map(item => item.region.id),
+		['32060'],
+	)
 	assert.equal(
 		active.find(item => item.region.id === '32060')?.interactive,
 		true,
@@ -739,7 +747,7 @@ test('전국·지역 전환 중에도 252개 시군구를 직접 선택하고 �
 	})
 	assert.deepEqual(
 		direct.filter(item => item.selected).map(item => item.region.id),
-		['32', '32020'],
+		['32020'],
 	)
 	for (const id of ['31150', '32020', '32060', '11010']) {
 		const drawing = direct.find(item => item.region.id === id)!
@@ -762,6 +770,16 @@ test('전국·지역 전환 중에도 252개 시군구를 직접 선택하고 �
 	assert.equal(
 		seoul.find(item => item.region.id === '11010')?.interactive,
 		true,
+	)
+	const seoulDistrict = travelMapDrawings(index, record, {
+		...layers,
+		parentId: '11',
+		selectedId: '11010',
+		active: officialGeometry(index, '11'),
+	})
+	assert.deepEqual(
+		seoulDistrict.filter(item => item.selected).map(item => item.region.id),
+		['11010'],
 	)
 	assert.equal(travelMapDrawings(index, record, layers).length, national.length)
 })
