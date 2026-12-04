@@ -160,7 +160,6 @@ export function travelMapDrawings(
 	)
 	const draw = (feature: RegionFeature, overview = false): RegionDrawing => {
 		const region = index.byId.get(feature.properties.id)!
-		const selectId = overview ? region.parentId! : region.id
 		return {
 			region,
 			geometry: feature.geometry,
@@ -173,12 +172,10 @@ export function travelMapDrawings(
 				layers.selectedId === region.id || region.id === layers.parentId,
 			context:
 				overview || (region.level === 'province' && layers.parentId !== null),
-			selectId,
+			selectId: region.id,
 			overview,
 			outline: region.level === 'province' && detailed.has(region.id),
-			interactive:
-				canSelectTravelRegion(index.byId.get(selectId), layers.parentId) &&
-				(region.level === 'province' || overview || !layers.loading),
+			interactive: canSelectTravelRegion(region, layers.parentId),
 		}
 	}
 	return [
@@ -196,7 +193,7 @@ export function canSelectTravelRegion(
 		!!region &&
 		(region.level === 'province'
 			? region.id !== parentId
-			: region.level === 'district' && region.parentId === parentId)
+			: region.level === 'district')
 	)
 }
 export type TravelRecord = {

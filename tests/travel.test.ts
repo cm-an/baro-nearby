@@ -67,7 +67,7 @@ test('핀치 축소는 최소 줌에 막혀도 한 단계만 상위로 이동하
 	assert.equal(travelPinchZoom(7, 100, { minZoom: 7, maxZoom: 10 }), 7)
 })
 
-test('시도 내부에서도 다른 시도로 이동하고 현재 단계 밖 시군구와 읍면동은 선택하지 않는다', () => {
+test('전국·다른 시도에서도 시군구를 직접 선택하고 읍면동은 선택하지 않는다', () => {
 	const index = parseTravelIndex(
 		JSON.parse(
 			readFileSync(
@@ -81,8 +81,8 @@ test('시도 내부에서도 다른 시도로 이동하고 현재 단계 밖 시
 	assert.equal(canSelectTravelRegion(index.byId.get('32'), '32'), false)
 	assert.equal(canSelectTravelRegion(index.byId.get('31'), null), true)
 	assert.equal(canSelectTravelRegion(index.byId.get('32060'), '32'), true)
-	assert.equal(canSelectTravelRegion(index.byId.get('32060'), '31'), false)
-	assert.equal(canSelectTravelRegion(index.byId.get('32060'), null), false)
+	assert.equal(canSelectTravelRegion(index.byId.get('32060'), '31'), true)
+	assert.equal(canSelectTravelRegion(index.byId.get('32060'), null), true)
 	assert.equal(
 		canSelectTravelRegion(index.children.get('32060')?.[0], '32060'),
 		false,
@@ -615,7 +615,7 @@ function officialGeometry(
 	)
 }
 
-test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방문색을 표시하고 선택은 시도부터 진행한다', () => {
+test('전국·지역 전환 중에도 252개 시군구를 직접 선택하고 상위 시도와 선택 외곽선을 유지한다', () => {
 	const index = officialIndex()
 	const country = officialGeometry(index, null)
 	const overview = (index.children.get(null) || []).flatMap(region =>
@@ -656,7 +656,7 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		const drawing = national.find(item => item.region.id === id)!
 		assert.equal(drawing.state, 'all')
 		assert.equal(drawing.color, 'red')
-		assert.equal(drawing.selectId, '11')
+		assert.equal(drawing.selectId, id)
 		assert.equal(drawing.interactive, true)
 	}
 	assert.equal(national.find(item => item.region.id === '11020')?.state, 'none')
@@ -664,7 +664,7 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		const drawing = national.find(item => item.region.id === id)!
 		assert.equal(drawing.state, 'all')
 		assert.equal(drawing.color, id === '32060' ? 'red' : '32')
-		assert.equal(drawing.selectId, '32')
+		assert.equal(drawing.selectId, id)
 		assert.equal(drawing.interactive, true)
 	}
 	assert.equal(national.find(item => item.region.id === '32020')?.state, 'none')
@@ -677,11 +677,11 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 	assert.equal(arriving.find(item => item.region.id === '32')?.selected, true)
 	assert.equal(
 		arriving.find(item => item.region.id === '32060')?.interactive,
-		false,
+		true,
 	)
 	assert.equal(
-		arriving.find(item => item.region.parentId === '31')?.selectId,
-		'31',
+		arriving.find(item => item.region.id === '31150')?.selectId,
+		'31150',
 	)
 	assert.equal(
 		arriving.find(item => item.region.parentId === '31')?.interactive,
@@ -727,8 +727,25 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 	)
 	assert.equal(
 		departing.find(item => item.region.id === '32060')?.selectId,
-		'32',
+		'32060',
 	)
+	const direct = travelMapDrawings(index, record, {
+		...layers,
+		parentId: '32',
+		selectedId: '32020',
+		active: officialGeometry(index, '31'),
+		transitioning: true,
+		loading: true,
+	})
+	assert.deepEqual(
+		direct.filter(item => item.selected).map(item => item.region.id),
+		['32', '32020'],
+	)
+	for (const id of ['31150', '32020', '32060', '11010']) {
+		const drawing = direct.find(item => item.region.id === id)!
+		assert.equal(drawing.selectId, id)
+		assert.equal(drawing.interactive, true)
+	}
 	const seoul = travelMapDrawings(index, record, {
 		...layers,
 		parentId: '11',

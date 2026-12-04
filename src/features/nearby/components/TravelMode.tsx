@@ -610,16 +610,14 @@ function TravelMap({
 		const region = index.byId.get(id)
 		if (!region || !canSelectTravelRegion(region, parentId)) return
 		if (region.level === 'district') {
-			if (
-				loading ||
-				current?.error ||
-				!current?.features.some(feature => feature.properties.id === id)
-			)
-				return
+			const features = [
+				...(overview[region.parentId!] || []),
+				...(current?.features || []),
+				...(displayed?.features || []),
+			]
+			if (!features.some(feature => feature.properties.id === id)) return
+			navigate([region.parentId!])
 			setSelectedId(id)
-			setFilterViewBounds(null)
-			setFocusedPlaceId(null)
-			setSummaryPlaceId(null)
 			return
 		}
 		if (!country.some(feature => feature.properties.id === id)) return
@@ -1043,7 +1041,7 @@ function TravelMap({
 						</label>
 					) : (
 						<p className='travel-instruction'>
-							지도에서 {nextLabel} 지역을 선택해 들어가 보세요.
+							지도에서 원하는 시·군·구를 눌러 바로 선택해 보세요.
 						</p>
 					)}
 					{selectedHasPlace && (
