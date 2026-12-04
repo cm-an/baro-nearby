@@ -647,6 +647,10 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		25,
 	)
 	assert.equal(national.filter(item => item.outline).length, 17)
+	assert.equal(
+		national.some(item => item.selected),
+		false,
+	)
 	assert.equal(national.find(item => item.region.id === '11')?.outline, true)
 	for (const id of ['11010', '11110']) {
 		const drawing = national.find(item => item.region.id === id)!
@@ -670,6 +674,7 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		transitioning: true,
 		loading: true,
 	})
+	assert.equal(arriving.find(item => item.region.id === '32')?.selected, true)
 	assert.equal(
 		arriving.find(item => item.region.id === '32060')?.interactive,
 		false,
@@ -682,6 +687,13 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		arriving.find(item => item.region.parentId === '31')?.interactive,
 		true,
 	)
+	const arrived = travelMapDrawings(index, record, {
+		...layers,
+		parentId: '32',
+		active: officialGeometry(index, '32'),
+	})
+	assert.equal(arrived.find(item => item.region.id === '32')?.selected, true)
+	assert.equal(arrived.find(item => item.region.id === '31')?.selected, false)
 	const active = travelMapDrawings(index, record, {
 		...layers,
 		parentId: '32',
@@ -695,6 +707,7 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		'32060',
 	)
 	assert.equal(active.find(item => item.region.id === '32060')?.selected, true)
+	assert.equal(active.find(item => item.region.id === '32')?.selected, true)
 	assert.equal(
 		active.find(item => item.region.id === '32060')?.interactive,
 		true,
@@ -706,6 +719,8 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 		transitioning: true,
 		loading: true,
 	})
+	assert.equal(departing.find(item => item.region.id === '32')?.selected, false)
+	assert.equal(departing.find(item => item.region.id === '31')?.selected, true)
 	assert.equal(
 		departing.find(item => item.region.id === '32060')?.interactive,
 		true,
@@ -721,6 +736,7 @@ test('전국에서 서울 25개 구를 포함한 252개 시군구와 개별 방�
 	})
 	assert.equal(seoul.filter(item => item.region.parentId === '11').length, 25)
 	assert.equal(seoul.find(item => item.region.id === '11')?.outline, true)
+	assert.equal(seoul.find(item => item.region.id === '11')?.selected, true)
 	assert.equal(seoul.length, national.length)
 	assert.equal(
 		seoul.find(item => item.region.id === '11010')?.selectId,

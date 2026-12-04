@@ -170,8 +170,7 @@ export function travelMapDrawings(
 			),
 			color: travelRegionColor(record, index, region.id),
 			selected:
-				layers.selectedId === region.id ||
-				(layers.transitioning && region.id === layers.parentId),
+				layers.selectedId === region.id || region.id === layers.parentId,
 			context:
 				overview || (region.level === 'province' && layers.parentId !== null),
 			selectId,
