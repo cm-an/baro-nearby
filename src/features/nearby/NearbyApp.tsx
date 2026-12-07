@@ -21,8 +21,10 @@ import type {
 	Place,
 	PlaceFavorite,
 } from './model/types'
-import { useFavorites } from './hooks/useFavorites'
 import { useSavedLocations } from './hooks/useSavedLocations'
+import { useAccountNearby } from './hooks/useAccountNearby'
+import { useNearbyPersonalization } from './hooks/useNearbyPersonalization'
+import NearbyAccount from '../account/NearbyAccount'
 import { useSearchPreferences } from './hooks/useSearchPreferences'
 import { useSearchShortcuts } from './hooks/useSearchShortcuts'
 import { useBrandGroups } from './hooks/useBrandGroups'
@@ -52,11 +54,25 @@ const favoriteSections = [
 	{ id: 'shortcuts', label: '검색 조합' },
 	{ id: 'groups', label: '브랜드 묶음' },
 ] as const
+const ignoreLocationNotice = () => {}
 
 export default function NearbyApp() {
 	const catalog = useBrandCatalog()
 	const groups = useBrandGroups()
-	const preferences = useSearchPreferences(catalog, groups)
+	const account = useAccountNearby()
+	const guestLocations = useSavedLocations(ignoreLocationNotice)
+	const preferences = useSearchPreferences(catalog, groups, {
+		items: account.auth.user
+			? account.state.profile.locations
+			: guestLocations.locations,
+		ready:
+			account.auth.ready &&
+			(account.auth.user ? account.state.initialized : guestLocations.ready),
+		scope: account.auth.user?.id || 'guest',
+		authoritative: account.auth.user
+			? account.state.connected
+			: !guestLocations.readOnly,
+	})
 	if (!catalog.ready || !preferences.ready)
 		return (
 			<main className='empty-state' role='status'>
@@ -65,6 +81,9 @@ export default function NearbyApp() {
 		)
 	return (
 		<NearbyContent
+			key={account.auth.user?.id || 'guest'}
+			account={account}
+			guestLocations={guestLocations}
 			catalog={catalog}
 			preferences={preferences}
 			groups={groups}
@@ -73,15 +92,23 @@ export default function NearbyApp() {
 }
 
 function NearbyContent({
+	account,
+	guestLocations,
 	catalog,
 	preferences,
 	groups,
 }: {
+	account: ReturnType<typeof useAccountNearby>
+	guestLocations: ReturnType<typeof useSavedLocations>
 	catalog: ReturnType<typeof useBrandCatalog>
 	preferences: ReturnType<typeof useSearchPreferences>
 	groups: ReturnType<typeof useBrandGroups>
 }) {
 	const brands = catalog.catalog.brands
+	const scope = account.auth.user?.id || 'guest'
+	const locationsAuthoritative = account.auth.user
+		? account.state.connected
+		: !guestLocations.readOnly
 	const { brand, group, categoryId, origin, radius } = preferences.state
 	const { setBrand, setGroup, setCategoryId, setOrigin, setRadius } =
 		preferences
@@ -113,9 +140,10 @@ function NearbyContent({
 	const [focusedPlace, setFocusedPlace] = useState<PlaceFavorite | null>(null)
 	const [travel, setTravel] = useState(false)
 	useEffect(() => {
+		if (!account.auth.ready) return
 		if (new URLSearchParams(window.location.search).get('mode') === 'travel')
 			setTravel(true)
-	}, [])
+	}, [account.auth.ready])
 	const [favoriteSection, setFavoriteSection] = useState<
 		'searches' | 'places' | 'shortcuts' | 'groups'
 	>(group ? 'groups' : 'searches')
@@ -155,7 +183,21 @@ function NearbyContent({
 		setToast(message)
 		toastTimer.current = setTimeout(() => setToast(''), 2600)
 	}, [])
-	const savedLocations = useSavedLocations(notify)
+	const personal = useNearbyPersonalization(
+		account,
+		guestLocations,
+		brands,
+		catalog.legacyBrands,
+		notify,
+	)
+	const savedLocations = {
+		locations: personal.locations,
+		storageAvailable: account.auth.user
+			? account.state.connected
+			: guestLocations.storageAvailable,
+		save: personal.saveLocation,
+		remove: personal.removeLocation,
+	}
 	const shortcuts = useSearchShortcuts(notify)
 	const summary = (item: SearchShortcut) =>
 		shortcutSummary(
@@ -163,6 +205,8 @@ function NearbyContent({
 			catalog.catalog,
 			savedLocations.locations,
 			groups.items,
+			scope,
+			locationsAuthoritative,
 		)
 	const currentShortcut: SearchShortcut = {
 		id: 'current',
@@ -179,7 +223,7 @@ function NearbyContent({
 		savePlaceNotes,
 		storageAvailable,
 		migrationPending,
-	} = useFavorites(notify, brands, catalog.legacyBrands)
+	} = personal
 	const { register, handleSubmit, reset, setFocus } = useForm<{
 		query: string
 	}>({ defaultValues: { query: '' } })
@@ -357,6 +401,8 @@ function NearbyContent({
 			catalog.catalog,
 			savedLocations.locations,
 			groups.items,
+			scope,
+			locationsAuthoritative,
 		)
 		if ('error' in resolved) {
 			notify(
@@ -417,7 +463,13 @@ function NearbyContent({
 		setLocating(false)
 		setDetails(null)
 		setFocusedPlace(null)
-		setOrigin({ center, name, gps, savedLocationId })
+		setOrigin({
+			center,
+			name,
+			gps,
+			savedLocationId,
+			...(savedLocationId ? { savedLocationScope: scope } : {}),
+		})
 		clearSelection()
 		setMoved(false)
 	}
@@ -449,10 +501,10 @@ function NearbyContent({
 			})
 		})
 	}
-	function toggleSavedPlace(place: Place) {
+	async function toggleSavedPlace(place: Place) {
 		const adding = !savedPlaceIds.has(placeFavoriteId(place))
-		togglePlace(place, place.brand || brand)
-		if (adding) setFavoriteSection('places')
+		const error = await togglePlace(place, place.brand || brand)
+		if (adding && !error) setFavoriteSection('places')
 	}
 	function locate() {
 		if (!navigator.geolocation) {
@@ -520,8 +572,24 @@ function NearbyContent({
 						>
 							<Icon name='info' />
 						</button>
+						<NearbyAccount
+							account={account}
+							guest={personal.guest}
+							guestReady={personal.guestReady}
+						/>
 					</header>
 					<section className='search-panel'>
+						{account.auth.user &&
+							(account.state.error ||
+								account.state.loading ||
+								account.state.busy) && (
+								<p className='nearby-sync-status' role='status'>
+									{account.state.error ||
+										(account.state.busy
+											? '계정에 저장하고 있어요…'
+											: '즐겨찾기·저장 위치를 동기화하고 있어요…')}
+								</p>
+							)}
 						<div className='location-line'>
 							<button
 								className='location-button'
@@ -704,6 +772,8 @@ function NearbyContent({
 											catalog.catalog,
 											savedLocations.locations,
 											groups.items,
+											scope,
+											locationsAuthoritative,
 										)
 										return (
 											<button
@@ -1009,6 +1079,8 @@ function NearbyContent({
 					editing={modal === 'edit'}
 					favorites={favorites}
 					storageAvailable={storageAvailable}
+					storageLabel={personal.storageLabel}
+					readOnly={personal.readOnly}
 					onToggle={toggle}
 					onSaveQuery={saveQuery}
 					onMove={move}
@@ -1022,6 +1094,8 @@ function NearbyContent({
 					items={savedPlaces}
 					initialId={placeNotesId}
 					storageAvailable={storageAvailable}
+					storageLabel={personal.storageLabel}
+					readOnly={personal.readOnly}
 					onSave={savePlaceNotes}
 					onChoose={chooseFavorite}
 					onReorder={() => setModal('edit')}
@@ -1031,8 +1105,21 @@ function NearbyContent({
 			{modal === 'region' && (
 				<LocationDialog
 					locations={savedLocations.locations}
-					activeId={origin.savedLocationId}
+					activeId={
+						(origin.savedLocationScope || 'guest') === scope
+							? origin.savedLocationId
+							: undefined
+					}
 					storageAvailable={savedLocations.storageAvailable}
+					storageLabel={
+						personal.storageLabel ||
+						(guestLocations.readOnly
+							? '기기 위치 원본을 보존하기 위해 편집을 잠갔어요.'
+							: undefined)
+					}
+					readOnly={
+						account.auth.user ? account.readOnly : guestLocations.readOnly
+					}
 					current={{
 						...origin.center,
 						name: origin.name,
@@ -1046,8 +1133,8 @@ function NearbyContent({
 						updateOrigin(point, point.name, false, savedId)
 						setModal(null)
 					}}
-					onSave={location => {
-						const result = savedLocations.save(location)
+					onSave={async location => {
+						const result = await savedLocations.save(location)
 						if ('error' in result) return result.error
 						updateOrigin(
 							result.location,
@@ -1058,14 +1145,19 @@ function NearbyContent({
 						setModal(null)
 						return null
 					}}
-					onRemove={id => {
-						savedLocations.remove(id)
-						if (origin.savedLocationId === id)
+					onRemove={async id => {
+						const error = await savedLocations.remove(id)
+						if (error) return error
+						if (
+							origin.savedLocationId === id &&
+							(origin.savedLocationScope || 'guest') === scope
+						)
 							setOrigin(previous => ({
 								...previous,
 								name: '선택한 위치',
 								savedLocationId: undefined,
 							}))
+						return null
 					}}
 					onClose={() => setModal(null)}
 				/>

@@ -3,27 +3,30 @@
 import { useEffect, useRef, useState } from 'react'
 import {
 	LOCATIONS_STORAGE_KEY,
-	restoreSavedLocations,
 	serializeSavedLocations,
 	upsertSavedLocation,
 } from '../model/locations'
 import type { SavedLocation } from '../model/types'
+import { readStoredLocations } from '../model/nearbyProfile'
 
 export function useSavedLocations(notify: (message: string) => void) {
 	const [locations, setLocations] = useState<SavedLocation[]>([])
 	const [storageAvailable, setStorageAvailable] = useState(true)
+	const [readOnly, setReadOnly] = useState(false)
+	const [loaded, setLoaded] = useState(false)
 	const current = useRef(locations)
 	const ready = useRef(false)
 	useEffect(() => {
 		try {
-			current.current = restoreSavedLocations(
-				localStorage.getItem(LOCATIONS_STORAGE_KEY),
-			)
+			const raw = localStorage.getItem(LOCATIONS_STORAGE_KEY)
+			current.current = raw ? readStoredLocations(raw) : []
 			setLocations(current.current)
 		} catch {
 			setStorageAvailable(false)
+			setReadOnly(true)
 		}
 		ready.current = true
+		setLoaded(true)
 	}, [])
 	function persist(next: SavedLocation[], message: string) {
 		current.current = next
@@ -39,12 +42,16 @@ export function useSavedLocations(notify: (message: string) => void) {
 	}
 	return {
 		locations,
+		ready: loaded,
+		readOnly,
 		storageAvailable,
 		save(
 			value: SavedLocation,
 		): { location: SavedLocation } | { error: string } {
 			if (!ready.current)
 				return { error: '저장한 위치를 불러온 후 다시 시도해주세요.' }
+			if (readOnly)
+				return { error: '기기 위치 원본을 보존하기 위해 편집을 잠갔어요.' }
 			try {
 				const next = upsertSavedLocation(current.current, value)
 				const location = next.find(item => item.id === value.id)!
@@ -60,7 +67,7 @@ export function useSavedLocations(notify: (message: string) => void) {
 			}
 		},
 		remove(id: string) {
-			if (!ready.current) return
+			if (!ready.current || readOnly) return
 			const location = current.current.find(item => item.id === id)
 			if (location)
 				persist(

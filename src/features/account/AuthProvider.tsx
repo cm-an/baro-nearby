@@ -19,7 +19,7 @@ type Auth = {
 	configured: boolean
 	user: User | null
 	error: string
-	login: () => Promise<void>
+	login: (mode?: 'travel' | 'nearby') => Promise<void>
 	logout: () => Promise<void>
 	token: (owner: string) => Promise<string>
 	apiUrl: string
@@ -43,6 +43,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 			return
 		}
 		let active = true
+		function completeLogin(next: User | null) {
+			try {
+				const intent = JSON.parse(
+					sessionStorage.getItem('baro.auth-return.v1') || 'null',
+				)
+				if (intent?.mode === 'nearby' && Date.now() - intent.at < 600000) {
+					const url = new URL(window.location.href)
+					url.searchParams.set('mode', 'nearby')
+					window.history.replaceState(window.history.state, '', url)
+				}
+				sessionStorage.removeItem('baro.auth-return.v1')
+			} catch {}
+			setUser(next)
+			setReady(true)
+		}
 		try {
 			const current = (singleton ||= createClient(url, publicKey, {
 				auth: {
@@ -56,14 +71,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 			setClient(current)
 			const { data } = current.auth.onAuthStateChange((_event, session) => {
 				if (!active) return
-				setUser(session?.user || null)
-				setReady(true)
+				completeLogin(session?.user || null)
 			})
 			current.auth
 				.getSession()
 				.then(({ data, error }) => {
 					if (!active) return
-					setUser(data.session?.user || null)
+					completeLogin(data.session?.user || null)
 					if (error)
 						setError('로그인 정보를 확인하지 못했어요. 다시 로그인해주세요.')
 					setReady(true)
@@ -104,7 +118,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 			error,
 			apiUrl,
 			publicKey,
-			async login() {
+			async login(mode = 'travel') {
 				setError('')
 				if (!client) {
 					setError('로그인 연결을 준비하고 있어요. 잠시 후 다시 시도해주세요.')
@@ -127,6 +141,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 					)
 					return
 				}
+				try {
+					sessionStorage.setItem(
+						'baro.auth-return.v1',
+						JSON.stringify({ mode, at: Date.now() }),
+					)
+				} catch {}
 				const { error } = await client.auth.signInWithOAuth({
 					provider: 'kakao',
 					options: {
@@ -149,7 +169,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 					return
 				}
 				try {
-					if (user) localStorage.removeItem(`baro.travel-account.v1.${user.id}`)
+					if (user) {
+						localStorage.removeItem(`baro.travel-account.v1.${user.id}`)
+						localStorage.removeItem(`baro.nearby-account.v1.${user.id}`)
+					}
 				} catch {}
 				setUser(null)
 				setError('')

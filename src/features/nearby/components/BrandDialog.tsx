@@ -16,8 +16,10 @@ export type BrandDialogProps = {
 	editing: boolean
 	favorites: Favorite[]
 	storageAvailable: boolean
+	storageLabel?: string
+	readOnly?: boolean
 	onToggle: (favorite: Favorite) => void
-	onSaveQuery: (query: string) => Brand | null
+	onSaveQuery: (query: string) => Brand | null | Promise<Brand | null>
 	onMove: (id: string, delta: number) => void
 	onChoose: (favorite: Favorite) => void
 	onChooseCategory: (category: Category) => void
@@ -32,6 +34,8 @@ export default function BrandDialog({
 	editing,
 	favorites,
 	storageAvailable,
+	storageLabel,
+	readOnly,
 	onToggle,
 	onSaveQuery,
 	onMove,
@@ -83,9 +87,10 @@ export default function BrandDialog({
 			className={editing ? 'favorites-edit-dialog' : ''}
 			onClose={onClose}
 			footer={
-				storageAvailable
+				storageLabel ||
+				(storageAvailable
 					? '검색은 현재 지역에서 다시 찾고, 매장은 저장한 위치로 열어요. 이 브라우저에만 저장돼요.'
-					: '저장 공간을 사용할 수 없어 이번 방문에서만 유지돼요.'
+					: '저장 공간을 사용할 수 없어 이번 방문에서만 유지돼요.')
 			}
 		>
 			<p className='dialog-intro'>
@@ -103,8 +108,8 @@ export default function BrandDialog({
 				onSubmit={
 					editMode
 						? event => event.preventDefault()
-						: handleSubmit(({ query }) => {
-								const favorite = onSaveQuery(query)
+						: handleSubmit(async ({ query }) => {
+								const favorite = await onSaveQuery(query)
 								if (favorite) onChoose(favorite)
 							})
 				}
@@ -128,7 +133,11 @@ export default function BrandDialog({
 					})}
 				/>
 				{!editMode && (
-					<button className='save-query-button' type='submit' disabled={!query}>
+					<button
+						className='save-query-button'
+						type='submit'
+						disabled={!query || readOnly}
+					>
 						저장하고 검색
 					</button>
 				)}
@@ -208,7 +217,7 @@ export default function BrandDialog({
 								<button
 									className='move-button up'
 									aria-label={`${b.name} 앞으로 이동`}
-									disabled={favorites[0]?.id === b.id}
+									disabled={readOnly || favorites[0]?.id === b.id}
 									onClick={() => onMove(b.id, -1)}
 								>
 									<Icon name='chevron' />
@@ -216,7 +225,7 @@ export default function BrandDialog({
 								<button
 									className='move-button down'
 									aria-label={`${b.name} 뒤로 이동`}
-									disabled={favorites.at(-1)?.id === b.id}
+									disabled={readOnly || favorites.at(-1)?.id === b.id}
 									onClick={() => onMove(b.id, 1)}
 								>
 									<Icon name='chevron' />
@@ -228,6 +237,7 @@ export default function BrandDialog({
 							aria-label={`${b.name} 즐겨찾기 ${saved.has(b.id) ? '해제' : '추가'}`}
 							aria-pressed={saved.has(b.id)}
 							onClick={() => onToggle(b)}
+							disabled={readOnly}
 						>
 							<Icon name='star' />
 						</button>

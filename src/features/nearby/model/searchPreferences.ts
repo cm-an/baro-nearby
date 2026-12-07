@@ -15,6 +15,7 @@ export type SearchOrigin = {
 	name: string
 	gps: boolean
 	savedLocationId?: string
+	savedLocationScope?: string
 }
 export type SearchPreferences = {
 	brand: Brand
@@ -57,6 +58,9 @@ function readOrigin(value: unknown): SearchOrigin {
 		gps: false,
 		...(validId(value.savedLocationId)
 			? { savedLocationId: value.savedLocationId }
+			: {}),
+		...(validId(value.savedLocationScope)
+			? { savedLocationScope: value.savedLocationScope }
 			: {}),
 	}
 }
@@ -109,13 +113,19 @@ export function resolveSearchPreferences(
 	catalog: Catalog,
 	locations: SavedLocation[],
 	groups: BrandGroup[] = [],
+	scope = 'guest',
+	locationsAuthoritative = true,
 ): SearchPreferences {
 	const state = snapshot || defaultSearchPreferences()
 	const brand = !state.brand.custom
 		? catalog.brands.find(brand => brand.id === state.brand.id) || state.brand
 		: state.brand
 	let origin = state.origin
-	if (origin.savedLocationId) {
+	if (
+		origin.savedLocationId &&
+		(origin.savedLocationScope || 'guest') === scope &&
+		locationsAuthoritative
+	) {
 		const location = locations.find(
 			location => location.id === origin.savedLocationId,
 		)
@@ -125,6 +135,9 @@ export function resolveSearchPreferences(
 					name: location.name,
 					gps: false,
 					savedLocationId: location.id,
+					...(origin.savedLocationScope
+						? { savedLocationScope: origin.savedLocationScope }
+						: {}),
 				}
 			: { center: origin.center, name: '마지막 검색 위치', gps: false }
 	}

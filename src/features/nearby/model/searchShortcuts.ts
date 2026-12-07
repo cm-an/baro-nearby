@@ -84,6 +84,9 @@ function toStored(item: SearchShortcut) {
 				...(p.origin.savedLocationId
 					? { savedLocationId: p.origin.savedLocationId }
 					: {}),
+				...(p.origin.savedLocationScope
+					? { savedLocationScope: p.origin.savedLocationScope }
+					: {}),
 			},
 			radius: p.radius,
 		},
@@ -147,6 +150,8 @@ export function resolveSearchShortcut(
 	catalog: Catalog,
 	locations: SavedLocation[],
 	groups: BrandGroup[] = [],
+	scope = 'guest',
+	locationsAuthoritative = true,
 ): { preferences: SearchPreferences } | { error: string } {
 	const categoryId = item.preferences.categoryId
 	if (
@@ -163,9 +168,13 @@ export function resolveSearchShortcut(
 		catalog,
 		locations,
 		groups,
+		scope,
+		locationsAuthoritative,
 	)
 	if (
+		locationsAuthoritative &&
 		item.preferences.origin.savedLocationId &&
+		(item.preferences.origin.savedLocationScope || 'guest') === scope &&
 		!locations.some(l => l.id === item.preferences.origin.savedLocationId)
 	) {
 		const { savedLocationId: _, ...origin } = item.preferences.origin
@@ -179,8 +188,17 @@ export function shortcutSummary(
 	catalog: Catalog,
 	locations: SavedLocation[],
 	groups: BrandGroup[] = [],
+	scope = 'guest',
+	locationsAuthoritative = true,
 ) {
-	const resolved = resolveSearchShortcut(item, catalog, locations, groups)
+	const resolved = resolveSearchShortcut(
+		item,
+		catalog,
+		locations,
+		groups,
+		scope,
+		locationsAuthoritative,
+	)
 	const p = 'preferences' in resolved ? resolved.preferences : item.preferences
 	const target = p.group
 		? p.group.name

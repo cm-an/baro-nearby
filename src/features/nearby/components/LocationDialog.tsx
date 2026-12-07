@@ -16,14 +16,16 @@ type Props = {
 	locations: SavedLocation[]
 	activeId?: string
 	storageAvailable: boolean
+	storageLabel?: string
+	readOnly?: boolean
 	current: LocationPoint
 	getMapCenter?: () => Coordinate
 	findLocations?: MapController['findLocations']
 	locating: boolean
 	onLocate: () => void
 	onChoose: (point: LocationPoint, savedId?: string) => void
-	onSave: (location: SavedLocation) => string | null
-	onRemove: (id: string) => void
+	onSave: (location: SavedLocation) => string | null | Promise<string | null>
+	onRemove: (id: string) => void | string | null | Promise<string | null>
 	onClose: () => void
 }
 
@@ -109,9 +111,10 @@ export default function LocationDialog(props: Props) {
 			className='location-dialog'
 			onClose={props.onClose}
 			footer={
-				props.storageAvailable
+				props.storageLabel ||
+				(props.storageAvailable
 					? '저장한 위치는 이 브라우저에만 보관돼요.'
-					: '기기에 저장할 수 없어 이번 방문에서만 유지돼요.'
+					: '기기에 저장할 수 없어 이번 방문에서만 유지돼요.')
 			}
 		>
 			<div className='location-dialog-content'>
@@ -325,9 +328,13 @@ export default function LocationDialog(props: Props) {
 						)}
 						<form
 							className='location-name-form'
-							onSubmit={naming.handleSubmit(({ name }) => {
+							onSubmit={naming.handleSubmit(async ({ name }) => {
 								if (!point) return
-								const error = props.onSave({ ...point, id: form.id, name })
+								const error = await props.onSave({
+									...point,
+									id: form.id,
+									name,
+								})
 								if (error) setMessage(error)
 							})}
 						>
@@ -357,7 +364,12 @@ export default function LocationDialog(props: Props) {
 							<button
 								className='location-save-button'
 								type='submit'
-								disabled={!point || status === 'loading'}
+								disabled={
+									props.readOnly ||
+									naming.formState.isSubmitting ||
+									!point ||
+									status === 'loading'
+								}
 							>
 								저장하고 이 위치에서 검색
 							</button>
@@ -378,9 +390,11 @@ export default function LocationDialog(props: Props) {
 								>
 									<p>저장한 위치를 삭제할까요?</p>
 									<button
-										onClick={() => {
-											props.onRemove(form.id)
-											back()
+										disabled={props.readOnly}
+										onClick={async () => {
+											const error = await props.onRemove(form.id)
+											if (error) setMessage(error)
+											else back()
 										}}
 									>
 										삭제하기

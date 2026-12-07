@@ -25,6 +25,12 @@ export function useSearchPreferences(
 		settled: boolean
 	},
 	groups: { items: BrandGroup[]; ready: boolean },
+	savedLocations?: {
+		items: SavedLocation[]
+		ready: boolean
+		scope: string
+		authoritative: boolean
+	},
 ) {
 	const [state, setState] = useState(defaultSearchPreferences)
 	const [ready, setReady] = useState(false)
@@ -38,20 +44,26 @@ export function useSearchPreferences(
 	const lastWritten = useRef<string | null>(null)
 
 	useEffect(() => {
-		if (!catalog.ready || !groups.ready) return
+		if (
+			!catalog.ready ||
+			!groups.ready ||
+			(savedLocations && !savedLocations.ready)
+		)
+			return
 		if (!initialized.current) {
 			try {
 				const raw = localStorage.getItem(SEARCH_PREFERENCES_KEY)
 				snapshot.current = readSearchPreferences(raw)
 				lastWritten.current = raw
-				locations.current = restoreSavedLocations(
-					localStorage.getItem(LOCATIONS_STORAGE_KEY),
-				)
+				locations.current =
+					savedLocations?.items ||
+					restoreSavedLocations(localStorage.getItem(LOCATIONS_STORAGE_KEY))
 			} catch {
 				setStorageAvailable(false)
 			}
 			initialized.current = true
 		}
+		if (savedLocations) locations.current = savedLocations.items
 		if (!hydrated.current) {
 			// A late remote catalog must not turn a saved category into the default search.
 			if (
@@ -64,6 +76,8 @@ export function useSearchPreferences(
 				catalog.catalog,
 				locations.current,
 				groups.items,
+				savedLocations?.scope || 'guest',
+				savedLocations?.authoritative ?? true,
 			)
 			hydrated.current = true
 			setState(latest.current)
@@ -71,6 +85,14 @@ export function useSearchPreferences(
 			return
 		}
 		const previous = latest.current
+		const origin = resolveSearchPreferences(
+			previous,
+			catalog.catalog,
+			locations.current,
+			groups.items,
+			savedLocations?.scope || 'guest',
+			savedLocations?.authoritative ?? true,
+		).origin
 		const brand = !previous.brand.custom
 			? catalog.catalog.brands.find(item => item.id === previous.brand.id) ||
 				previous.brand
@@ -89,12 +111,14 @@ export function useSearchPreferences(
 		if (
 			brand !== previous.brand ||
 			categoryId !== previous.categoryId ||
-			JSON.stringify(group) !== JSON.stringify(previous.group)
+			JSON.stringify(group) !== JSON.stringify(previous.group) ||
+			JSON.stringify(origin) !== JSON.stringify(previous.origin)
 		) {
 			latest.current = {
 				...previous,
 				brand,
 				categoryId,
+				origin,
 				...(group ? { group } : {}),
 			}
 			setState(latest.current)
@@ -105,6 +129,10 @@ export function useSearchPreferences(
 		catalog.settled,
 		groups.items,
 		groups.ready,
+		savedLocations?.items,
+		savedLocations?.ready,
+		savedLocations?.scope,
+		savedLocations?.authoritative,
 	])
 
 	function persist() {

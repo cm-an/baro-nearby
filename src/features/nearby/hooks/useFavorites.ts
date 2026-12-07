@@ -12,6 +12,7 @@ import {
 } from '../model/favorites'
 import type { Brand, Favorite, Place } from '../model/types'
 import { mergeBrands } from '../model/brandCatalog'
+import { readStoredFavorites } from '../model/nearbyProfile'
 
 const STORAGE_KEY = 'baro.favorites.v4'
 const V3_KEY = 'baro.favorites.v3'
@@ -22,6 +23,7 @@ export function useFavorites(
 	notify: (message: string) => void,
 	brands: Brand[],
 	legacyBrands: Brand[],
+	persistRefresh = true,
 ) {
 	const [favorites, setFavorites] = useState(() => restoreFavoritesList(null))
 	const [storageAvailable, setStorageAvailable] = useState(true)
@@ -35,7 +37,8 @@ export function useFavorites(
 				const next = refreshFavorites(current.current, brands)
 				current.current = next
 				setFavorites(next)
-				localStorage.setItem(STORAGE_KEY, serializeFavoritesList(next))
+				if (persistRefresh)
+					localStorage.setItem(STORAGE_KEY, serializeFavoritesList(next))
 				return
 			}
 			const raw = localStorage.getItem(STORAGE_KEY)
@@ -45,8 +48,19 @@ export function useFavorites(
 			let validV4 = false
 			try {
 				const data = JSON.parse(raw || 'null')
+				if (data && ![1, 2, 3, 4].includes(data.version))
+					throw new Error('unsupported')
 				validV4 = data?.version === 4 && Array.isArray(data.items)
-			} catch {}
+				if (data?.version === 4) readStoredFavorites(raw!)
+			} catch {
+				if (raw) {
+					setMigrationPending(true)
+					notify(
+						'기기 즐겨찾기 형식을 확인할 수 없어 원본을 유지하고 편집을 잠갔어요.',
+					)
+					return
+				}
+			}
 			const migrationBrands = mergeBrands(legacyBrands, brands)
 			if (
 				!validV4 &&
@@ -74,7 +88,7 @@ export function useFavorites(
 			setStorageAvailable(false)
 			notify('기기 저장 공간을 사용할 수 없어 이번 방문에서만 유지돼요.')
 		}
-	}, [notify, brands, legacyBrands])
+	}, [notify, brands, legacyBrands, persistRefresh])
 
 	function save(next: Favorite[]) {
 		if (!ready.current) {
@@ -107,6 +121,7 @@ export function useFavorites(
 			)
 	}
 	return {
+		ready: ready.current,
 		favorites,
 		storageAvailable,
 		migrationPending,

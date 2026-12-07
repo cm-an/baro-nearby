@@ -16,7 +16,13 @@ type Props = {
 	items: PlaceFavorite[]
 	initialId: string | null
 	storageAvailable: boolean
-	onSave: (id: string, note: string, tags: string[]) => string | null
+	storageLabel?: string
+	readOnly?: boolean
+	onSave: (
+		id: string,
+		note: string,
+		tags: string[],
+	) => string | null | Promise<string | null>
 	onChoose: (item: PlaceFavorite) => void
 	onReorder: () => void
 	onClose: () => void
@@ -96,9 +102,10 @@ export default function SavedPlacesDialog(props: Props) {
 			className='saved-places-dialog'
 			onClose={props.onClose}
 			footer={
-				props.storageAvailable
+				props.storageLabel ||
+				(props.storageAvailable
 					? '내 메모와 태그는 이 브라우저에만 저장돼요.'
-					: '기기에 저장하지 못해 이번 방문에서만 유지돼요.'
+					: '기기에 저장하지 못해 이번 방문에서만 유지돼요.')
 			}
 		>
 			<div className='saved-places-content'>
@@ -119,8 +126,8 @@ export default function SavedPlacesDialog(props: Props) {
 						</div>
 						<form
 							className='place-notes-form'
-							onSubmit={form.handleSubmit(({ note, tag }) => {
-								const error = props.onSave(editing.id, note, [
+							onSubmit={form.handleSubmit(async ({ note, tag }) => {
+								const error = await props.onSave(editing.id, note, [
 									...tags,
 									...tagParts(tag),
 								])
@@ -208,7 +215,11 @@ export default function SavedPlacesDialog(props: Props) {
 									{message}
 								</p>
 							)}
-							<button type='submit' className='location-save-button'>
+							<button
+								type='submit'
+								className='location-save-button'
+								disabled={props.readOnly || form.formState.isSubmitting}
+							>
 								메모·태그 저장
 							</button>
 							<button
