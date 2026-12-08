@@ -802,17 +802,6 @@ function TravelMap({
 				<div>
 					<div className='travel-account-row'>
 						<span className='travel-brand'>바로여기</span>
-						<TravelAccount
-							cloud={cloud}
-							store={store}
-							guest={{ items: guestPlaces.items, record: guestRecord }}
-							guestReadOnly={
-								guestPlaces.readOnly ||
-								guestReadOnly ||
-								!guestPlaces.ready ||
-								!guestReady
-							}
-						/>
 					</div>
 					<h1 className='sr-only'>
 						나의 여행 {travelView === 'map' ? '지도' : '타임라인'}
@@ -837,6 +826,17 @@ function TravelMap({
 							타임라인
 						</button>
 					</div>
+					<TravelAccount
+						cloud={cloud}
+						store={store}
+						guest={{ items: guestPlaces.items, record: guestRecord }}
+						guestReadOnly={
+							guestPlaces.readOnly ||
+							guestReadOnly ||
+							!guestPlaces.ready ||
+							!guestReady
+						}
+					/>
 				</div>
 				<button
 					ref={backButton}
@@ -885,100 +885,118 @@ function TravelMap({
 					focusedPlaceName={visibleFocusedPlace?.name}
 					onRefit={refit}
 				/>
-				<div className='travel-map-controls'>
-					<button
-						className='travel-mode-button'
-						aria-pressed='true'
-						onClick={onClose}
+				<div
+					className='travel-map-controls'
+					role='group'
+					aria-label='여행 지도 도구'
+				>
+					<div className='map-tool-group' role='group' aria-label='여행 기록'>
+						<button
+							className='travel-mode-button'
+							aria-pressed='true'
+							onClick={onClose}
+						>
+							<Icon name='route' />
+							여행
+						</button>
+						<button
+							type='button'
+							className='travel-mode-button travel-visit-button'
+							aria-pressed={quickVisitSaved}
+							style={
+								{
+									'--travel-visit-color': baseColor.fill,
+									'--travel-visit-soft': baseColor.soft,
+								} as CSSProperties
+							}
+							aria-label={
+								selected
+									? quickVisitSaved
+										? `${selected.name} 방문 표시 해제`
+										: `${selected.name} 기본 색상으로 방문 기록`
+									: '시·군·구를 선택한 뒤 방문 기록'
+							}
+							title={
+								selected
+									? quickVisitSaved
+										? `${selected.name} 방문 표시 해제${selectedHasPlace ? ' · 저장한 장소의 자동 색칠은 유지돼요' : ''}`
+										: `${selected.name} 방문 표시 · ${baseColor.name}`
+									: '먼저 시·군·구를 선택해주세요'
+							}
+							disabled={
+								!selected || !ready || readOnly || loading || !!current?.error
+							}
+							onClick={quickVisit}
+						>
+							<span className='travel-visit-icon' aria-hidden='true'>
+								{quickVisitSaved ? '✓' : '+'}
+							</span>
+							<span aria-live='polite'>
+								{quickVisitSaved ? '방문함' : '방문'}
+							</span>
+						</button>
+						<button
+							className='travel-mode-button travel-places-toggle'
+							aria-label='여행 장소 기록 열기'
+							disabled={!places.ready}
+							onClick={() => setPlaceDialog({ id: null })}
+						>
+							<Icon name='pin' />
+							장소
+						</button>
+					</div>
+					<div
+						className='map-tool-group'
+						role='group'
+						aria-label='지도 표시와 범위'
 					>
-						<Icon name='route' />
-						여행
-					</button>
-					<button
-						type='button'
-						className='travel-mode-button travel-visit-button'
-						aria-pressed={quickVisitSaved}
-						style={
-							{
-								'--travel-visit-color': baseColor.fill,
-								'--travel-visit-soft': baseColor.soft,
-							} as CSSProperties
-						}
-						aria-label={
-							selected
-								? quickVisitSaved
-									? `${selected.name} 방문 표시 해제`
-									: `${selected.name} 기본 색상으로 방문 기록`
-								: '시·군·구를 선택한 뒤 방문 기록'
-						}
-						title={
-							selected
-								? quickVisitSaved
-									? `${selected.name} 방문 표시 해제${selectedHasPlace ? ' · 저장한 장소의 자동 색칠은 유지돼요' : ''}`
-									: `${selected.name} 방문 표시 · ${baseColor.name}`
-								: '먼저 시·군·구를 선택해주세요'
-						}
-						disabled={
-							!selected || !ready || readOnly || loading || !!current?.error
-						}
-						onClick={quickVisit}
+						<button
+							type='button'
+							className='travel-mode-button'
+							aria-label='여행 장소 마커 표시'
+							aria-pressed={markersVisible}
+							aria-controls='travel-map'
+							title={markersVisible ? '마커 숨기기' : '마커 보이기'}
+							onClick={togglePlaceMarkers}
+						>
+							<Icon name={markersVisible ? 'eye' : 'eye-off'} />
+							마커
+						</button>
+						<button
+							type='button'
+							className='travel-mode-button'
+							aria-label={`${regionTitle}${activeRegion ? '' : ' 전체'} 지도로 다시 맞추기`}
+							aria-controls='travel-map'
+							title={`${regionTitle}에 맞추기`}
+							disabled={!map}
+							onClick={refitRegion}
+						>
+							<Icon name='locate' />
+							맞춤
+						</button>
+					</div>
+					<div
+						className='map-tool-group map-tool-zoom'
+						role='group'
+						aria-label='여행 지도 확대 축소'
 					>
-						<span className='travel-visit-icon' aria-hidden='true'>
-							{quickVisitSaved ? '✓' : '+'}
-						</span>
-						<span aria-live='polite'>
-							{quickVisitSaved ? '방문함' : '방문'}
-						</span>
-					</button>
-					<button
-						className='travel-mode-button travel-places-toggle'
-						aria-label='여행 장소 기록 열기'
-						disabled={!places.ready}
-						onClick={() => setPlaceDialog({ id: null })}
-					>
-						<Icon name='pin' />
-						장소
-					</button>
-					<button
-						type='button'
-						className='travel-mode-button'
-						aria-label='여행 장소 마커 표시'
-						aria-pressed={markersVisible}
-						aria-controls='travel-map'
-						title={markersVisible ? '마커 숨기기' : '마커 보이기'}
-						onClick={togglePlaceMarkers}
-					>
-						<Icon name={markersVisible ? 'eye' : 'eye-off'} />
-						마커
-					</button>
-					<button
-						type='button'
-						className='travel-mode-button'
-						aria-label={`${regionTitle}${activeRegion ? '' : ' 전체'} 지도로 다시 맞추기`}
-						aria-controls='travel-map'
-						title={`${regionTitle}에 맞추기`}
-						disabled={!map}
-						onClick={refitRegion}
-					>
-						<Icon name='locate' />
-						맞춤
-					</button>
-					<button
-						className='map-control'
-						aria-label='여행 지도 확대'
-						disabled={!map || !zoomActions.canZoomIn}
-						onClick={() => map?.zoom(1)}
-					>
-						<Icon name='plus' />
-					</button>
-					<button
-						className='map-control minus'
-						aria-label='여행 지도 축소'
-						disabled={!map || !zoomActions.canZoomOut}
-						onClick={() => map?.zoom(-1)}
-					>
-						−
-					</button>
+						<button
+							className='map-control'
+							aria-label='여행 지도 확대'
+							disabled={!map || !zoomActions.canZoomIn}
+							onClick={() => map?.zoom(1)}
+						>
+							<Icon name='plus' />
+						</button>
+						<button
+							className='map-control minus'
+							aria-label='여행 지도 축소'
+							disabled={!map || !zoomActions.canZoomOut}
+							onClick={() => map?.zoom(-1)}
+						>
+							−
+						</button>
+					</div>
 				</div>
 				{hasPlaceFilters && (
 					<div

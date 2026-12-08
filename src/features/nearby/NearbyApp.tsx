@@ -656,225 +656,242 @@ function NearbyContent({
 									</button>
 								))}
 						</nav>
-						<div className='favorites-heading'>
-							<h1 className='favorites-title'>내가 자주 찾는 곳</h1>
-							<div
-								className='favorite-tabs'
-								role='tablist'
-								aria-label='즐겨찾기 종류'
-								onKeyDown={event => {
-									const index = favoriteSections.findIndex(
-										section => section.id === favoriteSection,
-									)
-									const next =
-										event.key === 'Home'
-											? 'searches'
-											: event.key === 'End'
-												? 'groups'
-												: event.key === 'ArrowRight' ||
-													  event.key === 'ArrowLeft'
-													? favoriteSections[
-															(index +
-																(event.key === 'ArrowRight'
-																	? 1
-																	: favoriteSections.length - 1)) %
-																favoriteSections.length
-														].id
-													: null
-									if (!next) return
-									event.preventDefault()
-									setFavoriteSection(next)
-									event.currentTarget
-										.querySelector<HTMLButtonElement>(`#favorite-tab-${next}`)
-										?.focus()
-								}}
-							>
-								{favoriteSections.map(section => (
-									<button
-										key={section.id}
-										id={`favorite-tab-${section.id}`}
-										role='tab'
-										aria-selected={favoriteSection === section.id}
-										aria-controls='favorite-panel'
-										tabIndex={favoriteSection === section.id ? 0 : -1}
-										onClick={() => setFavoriteSection(section.id)}
-									>
-										{section.label}
-									</button>
-								))}
-							</div>
-							<button
-								className='text-button'
-								onClick={() =>
-									favoriteSection === 'groups'
-										? openGroups()
-										: favoriteSection === 'shortcuts'
-											? openShortcuts()
-											: favoriteSection === 'places'
-												? openSavedPlaces()
-												: setModal('edit')
-								}
-							>
-								{favoriteSection === 'shortcuts' ||
-								favoriteSection === 'groups' ||
-								favoriteSection === 'places'
-									? '관리'
-									: '편집'}
-							</button>
-						</div>
 						<div
-							className='favorites-strip'
-							id='favorite-panel'
-							role='tabpanel'
-							aria-labelledby={`favorite-tab-${favoriteSection}`}
-							tabIndex={0}
+							className='favorites-disclosure'
+							inert={desktop && desktopListExpanded}
+							aria-hidden={desktop && desktopListExpanded}
 						>
-							{visibleFavorites.map(b => (
-								<button
-									key={b.id}
-									className='favorite'
-									aria-label={
-										isPlaceFavorite(b)
-											? `저장한 매장 ${b.name} 열기`
-											: `주변 ${b.name} 검색`
-									}
-									title={
-										isPlaceFavorite(b)
-											? `${b.name} · 저장한 매장`
-											: `${b.name} · 주변 검색`
-									}
-									aria-pressed={
-										isPlaceFavorite(b)
-											? focusedPlace?.id === b.id
-											: !focusedPlace &&
-												!group &&
-												!categoryId &&
-												brand.id === b.id
-									}
-									onClick={() => chooseFavorite(b)}
-								>
-									<span className='favorite-visual'>
-										<BrandMark brand={isPlaceFavorite(b) ? b.brand : b} />
-										{isPlaceFavorite(b) && (
-											<span className='favorite-place-badge' aria-hidden='true'>
-												<Icon name='pin' />
-											</span>
-										)}
-									</span>
-									<span className='favorite-name'>{b.name}</span>
-								</button>
-							))}
-							{favoriteSection === 'shortcuts' && (
-								<>
-									{shortcuts.items.map(item => {
-										const resolved = resolveSearchShortcut(
-											item,
-											catalog.catalog,
-											savedLocations.locations,
-											groups.items,
-											scope,
-											locationsAuthoritative,
-										)
-										return (
-											<button
-												key={item.id}
-												className='shortcut-tile'
-												aria-label={`${item.name} 검색 조합으로 검색`}
-												aria-pressed={
-													!focusedPlace &&
-													'preferences' in resolved &&
-													matchesSearchShortcut(
-														resolved.preferences,
-														preferences.state,
-													)
-												}
-												onClick={() => chooseShortcut(item)}
-											>
-												<strong>{item.name}</strong>
-												<span>{summary(item)}</span>
-											</button>
-										)
-									})}
-									<button
-										className='shortcut-tile shortcut-add'
-										disabled={!shortcuts.ready || !!focusedPlace}
-										onClick={() => openShortcuts(true)}
-										aria-label='현재 검색 조건으로 조합 저장'
+							<div className='favorites-disclosure-content'>
+								<div className='favorites-heading'>
+									<h1 className='favorites-title'>내가 자주 찾는 곳</h1>
+									<div
+										className='favorite-tabs'
+										role='tablist'
+										aria-label='즐겨찾기 종류'
+										onKeyDown={event => {
+											const index = favoriteSections.findIndex(
+												section => section.id === favoriteSection,
+											)
+											const next =
+												event.key === 'Home'
+													? 'searches'
+													: event.key === 'End'
+														? 'groups'
+														: event.key === 'ArrowRight' ||
+															  event.key === 'ArrowLeft'
+															? favoriteSections[
+																	(index +
+																		(event.key === 'ArrowRight'
+																			? 1
+																			: favoriteSections.length - 1)) %
+																		favoriteSections.length
+																].id
+															: null
+											if (!next) return
+											event.preventDefault()
+											setFavoriteSection(next)
+											event.currentTarget
+												.querySelector<HTMLButtonElement>(
+													`#favorite-tab-${next}`,
+												)
+												?.focus()
+										}}
 									>
-										<strong>
-											<Icon name='plus' className='small' />
-											조합 저장
-										</strong>
-										<span>현재 위치·검색·반경</span>
-									</button>
-								</>
-							)}
-							{favoriteSection === 'groups' && (
-								<>
-									{groups.items.map(item => {
-										const resolved = resolveBrandGroup(item, brands)
-										return (
+										{favoriteSections.map(section => (
 											<button
-												key={item.id}
-												className='favorite group-favorite'
-												aria-label={`${item.name} 브랜드 묶음으로 검색`}
-												title={`${resolved.name} · ${resolved.brands.map(brand => brand.name).join(' · ')}`}
-												aria-pressed={!focusedPlace && group?.id === item.id}
-												onClick={() => chooseGroup(item)}
+												key={section.id}
+												id={`favorite-tab-${section.id}`}
+												role='tab'
+												aria-selected={favoriteSection === section.id}
+												aria-controls='favorite-panel'
+												tabIndex={favoriteSection === section.id ? 0 : -1}
+												onClick={() => setFavoriteSection(section.id)}
 											>
-												<span className='group-mark' aria-hidden='true'>
-													{resolved.brands.slice(0, 4).map(brand => (
-														<BrandMark key={brand.id} brand={brand} />
-													))}
-												</span>
-												<span className='favorite-name'>{resolved.name}</span>
+												{section.label}
 											</button>
-										)
-									})}
+										))}
+									</div>
 									<button
-										className='favorite add'
-										aria-label='새 브랜드 묶음 만들기'
-										disabled={!groups.ready}
-										onClick={() => openGroups(true)}
+										className='text-button'
+										onClick={() =>
+											favoriteSection === 'groups'
+												? openGroups()
+												: favoriteSection === 'shortcuts'
+													? openShortcuts()
+													: favoriteSection === 'places'
+														? openSavedPlaces()
+														: setModal('edit')
+										}
 									>
-										<span className='brand-mark'>
-											<Icon name='plus' />
-										</span>
-										<span className='favorite-name'>묶음 추가</span>
+										{favoriteSection === 'shortcuts' ||
+										favoriteSection === 'groups' ||
+										favoriteSection === 'places'
+											? '관리'
+											: '편집'}
 									</button>
-								</>
-							)}
-							{favoriteSection === 'searches' && (
-								<button
-									className='favorite add'
-									aria-label='즐겨찾는 검색어 추가'
-									onClick={() => setModal('brands')}
-								>
-									<span className='brand-mark'>
-										<Icon name='plus' />
-									</span>
-									<span className='favorite-name'>추가</span>
-								</button>
-							)}
-							{favoriteSection === 'places' && !visibleFavorites.length && (
-								<div className='favorites-empty'>
-									<Icon name='pin' />
-									<p>
-										<strong>아직 저장한 매장이 없어요</strong>
-										<span>검색 결과의 별표로 개별 매장을 저장하세요.</span>
-									</p>
 								</div>
-							)}
-						</div>
-						<div className='discovery-line'>
-							<span>다른 브랜드도 궁금하다면</span>
-							<button
-								className='browse-button'
-								onClick={() => setModal('brands')}
-							>
-								브랜드 둘러보기
-								<Icon name='chevron' className='small' />
-							</button>
+								<div
+									className='favorites-strip'
+									id='favorite-panel'
+									role='tabpanel'
+									aria-labelledby={`favorite-tab-${favoriteSection}`}
+									tabIndex={0}
+								>
+									{visibleFavorites.map(b => (
+										<button
+											key={b.id}
+											className='favorite'
+											aria-label={
+												isPlaceFavorite(b)
+													? `저장한 매장 ${b.name} 열기`
+													: `주변 ${b.name} 검색`
+											}
+											title={
+												isPlaceFavorite(b)
+													? `${b.name} · 저장한 매장`
+													: `${b.name} · 주변 검색`
+											}
+											aria-pressed={
+												isPlaceFavorite(b)
+													? focusedPlace?.id === b.id
+													: !focusedPlace &&
+														!group &&
+														!categoryId &&
+														brand.id === b.id
+											}
+											onClick={() => chooseFavorite(b)}
+										>
+											<span className='favorite-visual'>
+												<BrandMark brand={isPlaceFavorite(b) ? b.brand : b} />
+												{isPlaceFavorite(b) && (
+													<span
+														className='favorite-place-badge'
+														aria-hidden='true'
+													>
+														<Icon name='pin' />
+													</span>
+												)}
+											</span>
+											<span className='favorite-name'>{b.name}</span>
+										</button>
+									))}
+									{favoriteSection === 'shortcuts' && (
+										<>
+											{shortcuts.items.map(item => {
+												const resolved = resolveSearchShortcut(
+													item,
+													catalog.catalog,
+													savedLocations.locations,
+													groups.items,
+													scope,
+													locationsAuthoritative,
+												)
+												return (
+													<button
+														key={item.id}
+														className='shortcut-tile'
+														aria-label={`${item.name} 검색 조합으로 검색`}
+														aria-pressed={
+															!focusedPlace &&
+															'preferences' in resolved &&
+															matchesSearchShortcut(
+																resolved.preferences,
+																preferences.state,
+															)
+														}
+														onClick={() => chooseShortcut(item)}
+													>
+														<strong>{item.name}</strong>
+														<span>{summary(item)}</span>
+													</button>
+												)
+											})}
+											<button
+												className='shortcut-tile shortcut-add'
+												disabled={!shortcuts.ready || !!focusedPlace}
+												onClick={() => openShortcuts(true)}
+												aria-label='현재 검색 조건으로 조합 저장'
+											>
+												<strong>
+													<Icon name='plus' className='small' />
+													조합 저장
+												</strong>
+												<span>현재 위치·검색·반경</span>
+											</button>
+										</>
+									)}
+									{favoriteSection === 'groups' && (
+										<>
+											{groups.items.map(item => {
+												const resolved = resolveBrandGroup(item, brands)
+												return (
+													<button
+														key={item.id}
+														className='favorite group-favorite'
+														aria-label={`${item.name} 브랜드 묶음으로 검색`}
+														title={`${resolved.name} · ${resolved.brands.map(brand => brand.name).join(' · ')}`}
+														aria-pressed={
+															!focusedPlace && group?.id === item.id
+														}
+														onClick={() => chooseGroup(item)}
+													>
+														<span className='group-mark' aria-hidden='true'>
+															{resolved.brands.slice(0, 4).map(brand => (
+																<BrandMark key={brand.id} brand={brand} />
+															))}
+														</span>
+														<span className='favorite-name'>
+															{resolved.name}
+														</span>
+													</button>
+												)
+											})}
+											<button
+												className='favorite add'
+												aria-label='새 브랜드 묶음 만들기'
+												disabled={!groups.ready}
+												onClick={() => openGroups(true)}
+											>
+												<span className='brand-mark'>
+													<Icon name='plus' />
+												</span>
+												<span className='favorite-name'>묶음 추가</span>
+											</button>
+										</>
+									)}
+									{favoriteSection === 'searches' && (
+										<button
+											className='favorite add'
+											aria-label='즐겨찾는 검색어 추가'
+											onClick={() => setModal('brands')}
+										>
+											<span className='brand-mark'>
+												<Icon name='plus' />
+											</span>
+											<span className='favorite-name'>추가</span>
+										</button>
+									)}
+									{favoriteSection === 'places' && !visibleFavorites.length && (
+										<div className='favorites-empty'>
+											<Icon name='pin' />
+											<p>
+												<strong>아직 저장한 매장이 없어요</strong>
+												<span>검색 결과의 별표로 개별 매장을 저장하세요.</span>
+											</p>
+										</div>
+									)}
+								</div>
+								<div className='discovery-line'>
+									<span>다른 브랜드도 궁금하다면</span>
+									<button
+										className='browse-button'
+										onClick={() => setModal('brands')}
+									>
+										브랜드 둘러보기
+										<Icon name='chevron' className='small' />
+									</button>
+								</div>
+							</div>
 						</div>
 					</section>
 					{!shortcuts.storageAvailable && (
@@ -969,7 +986,7 @@ function NearbyContent({
 					/>
 					<div className='map-topline'>
 						<span className='map-tag'>
-							<span className='map-tag-pin' />
+							<Icon name='pin' className='small' />
 							{preview ? '예시 매장 미리보기' : '내 주변, 한 번에'}
 						</span>
 						<span className='map-help'>

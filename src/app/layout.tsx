@@ -21,8 +21,8 @@ export const viewport: Viewport = {
 
 export default function Layout({ children }: { children: ReactNode }) {
 	return (
-		<html lang='ko'>
-			<body>
+		<html lang='ko' className='overflow-x-clip'>
+			<body className='overflow-x-clip'>
 				<AuthProvider>{children}</AuthProvider>
 			</body>
 		</html>

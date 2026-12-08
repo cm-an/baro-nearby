@@ -225,13 +225,6 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 				</button>
 				<div className='results-header'>
 					<div>
-						<div className='eyebrow'>
-							{props.savedPlace
-								? '저장한 매장 · 저장 당시 정보'
-								: props.preview
-									? '화면 미리보기 · 매장과 위치는 예시예요'
-									: `${props.locationName} 기준 · ${props.categoryBrandCount !== undefined ? `${props.categoryBrandCount}개 브랜드 함께 검색` : '직선거리순'}`}
-						</div>
 						<div className='result-title-line'>
 							<h2>
 								<span
@@ -260,6 +253,13 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								/>
 							)}
 						</div>
+						<p className='result-context'>
+							{props.savedPlace
+								? '저장한 매장 · 저장 당시 정보'
+								: props.preview
+									? '화면 미리보기 · 매장과 위치는 예시예요'
+									: `${props.locationName} 기준 · ${props.categoryBrandCount !== undefined ? `${props.categoryBrandCount}개 브랜드 함께 검색` : '직선거리순'}`}
+						</p>
 					</div>
 					{!props.savedPlace && (
 						<label className='radius-label'>
