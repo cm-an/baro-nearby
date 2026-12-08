@@ -1,0 +1,123 @@
+# 바로여기 프론트엔드 인수인계
+
+갱신일: 2026-12-08. 다른 PC에서 이 저장소를 받아 개발을 이어가기 위한 공개 가능한 작업 안내다. 개인 대화·자동 생성 메모리의 복사본이 아니며, 인증 정보·환경 변수 실제 값·사용자 기록은 포함하지 않는다.
+
+## 새 PC에서 시작하기
+
+1. 저장소 루트의 `AGENTS.md`, 이 문서, [개발 가이드](DEVELOPMENT.md), [PRD](PRD.md) 순서로 읽는다. 과거 버전 설명과 최신 저장 범위가 다르면 최신 릴리스와 현재 코드를 확인한다.
+2. `git status --short`, `git branch --show-current`, `git log -5 --oneline`으로 브랜치와 미커밋 변경을 확인한다. 다른 작업자의 변경을 버리지 않는다.
+3. Node.js 22.18 이상과 Git을 준비한다. 프로젝트는 pnpm 10.14.0을 사용한다. 다른 PC의 전역 pnpm 버전이 달라도 아래처럼 지정 버전으로 실행할 수 있다.
+
+같은 상위 폴더 아래에 두 저장소를 두면 편리하다. 백엔드는 비공개 저장소이므로 해당 GitHub 계정의 접근 권한과 Git 인증을 별도로 준비한다.
+
+```sh
+git clone https://github.com/cm-an/baro-nearby.git
+git clone https://github.com/cm-an/baro-nearby-backend.git
+cd baro-nearby
+npx --yes pnpm@10.14.0 install --frozen-lockfile
+npx --yes pnpm@10.14.0 dev
+```
+
+개발 주소는 <http://localhost:3400>이다. 이미 받은 저장소라면 브랜치와 작업 내용을 확인한 뒤 `git pull --ff-only origin main`으로 갱신한다. 충돌이나 분기가 있으면 변경을 보존하고 원인을 확인한다.
+
+## 새 PC에 별도로 준비할 설정
+
+무시되는 `.env.local`에 필요한 설정을 준비한다. 아래는 변수 이름만 나열하며 실제 값은 권한이 있는 관리 화면이나 안전한 별도 전달 경로에서 확인한다.
+
+| 변수 | 용도 |
+| --- | --- |
+| `NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY` | 카카오 지도·장소 검색용 JavaScript 키 |
+| `NEXT_PUBLIC_SUPABASE_URL` | 기존 Supabase 프로젝트 URL |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | 브라우저용 publishable key 또는 기존 anon key |
+| `NEXT_PUBLIC_TRAVEL_API_URL` | 선택 사항. 기본값 대신 사용할 Edge API 기본 주소 |
+
+`NEXT_PUBLIC_` 값은 브라우저 번들에 반영된다. 관리자 키·service_role·Client Secret을 넣지 않는다. `.env*`는 Git에 추가하지 않으며 키가 없을 때의 예시 검색과 실제 카카오 검색을 구분한다. 카카오 도메인 등록·로그인 설정은 [개발 가이드](DEVELOPMENT.md)를 따른다. GitHub·Supabase CLI 인증과 브라우저 로그인은 새 PC에서 별도로 진행한다.
+
+## 확인된 상태
+
+아래는 2026-12-07 배포·검증 기록이다. 이 문서 작성 시 두 저장소의 브랜치와 GitHub main 일치를 확인했으며 새 배포는 실행하지 않았다. 이후 작업 전에는 최신 Git 및 배포 상태를 다시 확인한다.
+
+| 항목 | 마지막 확인 기록 |
+| --- | --- |
+| 제품 | `2.14.0` |
+| 프론트 배포 | 기존 개인 소유 Public Sites `#53` |
+| 서비스 | <https://baro-nearby.c-morris.chatgpt.site/> |
+| 연동 백엔드 | 별도 저장소의 Supabase Edge Functions `travel-api` API `0.2.0` |
+| 최근 기능 | 즐겨찾기·개별 매장 메모/태그·순서와 집/회사 저장 위치의 계정 동기화 |
+| 구현 검증 | 프론트 테스트 127개, 타입 검사·일반/정적 빌드 통과 |
+
+정확한 소스·배포 식별자와 검증 범위는 [v2.14.0](releases/v2.14.0.md)을 참고한다. 제품 버전, Sites 배포 번호, API 버전은 서로 다른 번호다.
+
+## 구현 위치
+
+| 경로 | 역할 |
+| --- | --- |
+| `src/app/` | Next.js 진입점·레이아웃·메타데이터 |
+| `src/features/nearby/NearbyApp.tsx` | 주변 매장 검색·지도·즐겨찾기 화면 연결 |
+| `src/features/nearby/maps/createMap.ts` | 주변 매장 지도 어댑터 |
+| `src/features/account/` | Supabase 인증과 주변 매장/여행 계정 UI |
+| `src/features/nearby/hooks/useAccountNearby.ts` | 계정별 주변 매장 저장소 연결·재조회 |
+| `src/features/nearby/hooks/useNearbyPersonalization.ts` | 비로그인 로컬 상태와 계정 상태의 UI 연결 |
+| `src/features/nearby/model/nearbyProfile.ts` | 즐겨찾기·위치 형식, 원본 검증, 가져오기 병합·영수증 |
+| `src/features/nearby/model/nearbyCloud.ts` | 계정 캐시, revision 충돌 처리, API 저장 |
+| `src/features/nearby/model/travelCloud.ts` | 여행 계정 저장소와 공통 API 클라이언트 |
+| `src/features/nearby/components/TravelMode.tsx` | 여행 지도·드로어·기록 UI 연결 |
+| `src/features/nearby/components/TravelRegionNavigation.tsx` | 전국·시도·시군구 선택 경로 |
+| `src/features/nearby/model/travel.ts`, `travelPlaces.ts` | 지역 선택·색상·방문과 장소·메모·방문 날짜 모델 |
+| `src/styles/globals.css` | 기존 전역 스타일. CSS Modules는 추가하지 않는다 |
+| `public/catalog/`, `public/travel/` | 브랜드 비상용 목록과 여행 경계 자산 |
+| `tests/` | 검색·즐겨찾기·위치·여행·계정 동기화 모델 테스트 |
+
+브랜드 목록의 운영 원본은 GitHub의 별도 `brand-catalog` 브랜치 JSON·이미지다. 이 작업을 앱 main 변경이나 프론트 배포와 혼동하지 않는다. 형식과 갱신 절차는 [개발 가이드](DEVELOPMENT.md)를 따른다.
+
+## 반드시 유지할 동작
+
+- 비로그인 원본 즐겨찾기 `baro.favorites.v4`, 위치 `baro.locations.v1`과 여행 기록의 기존 복원 경로를 유지한다. 읽을 수 없는 미래 형식·손상 원본을 빈 목록으로 덮어쓰지 않는다.
+- 로그인만으로 기기 기록을 업로드하지 않는다. 계정 UI의 ‘이 기기 기록 가져오기’에서 확인한 경우에만 합치고 기기 원본은 보관한다. 개인 기록을 임의로 테스트 가져오기/삭제하지 않는다.
+- 로그인 계정의 즐겨찾기·위치는 `GET/PUT /nearby-profile`을 사용한다. 편집 전 최신 프로필을 읽고 expectedRevision으로 저장하며, 409 충돌은 사용자 작업만 최대 3회 재적용한다. 계정 캐시는 조회용이며 실패한 쓰기를 나중에 자동 재전송하지 않는다.
+- 가져오기는 중복 매장 메모·태그를 보존하고 같은 이름의 다른 위치를 분리한다. 두 목록과 영수증은 한 번에 저장하며 한도를 넘으면 전체 중단한다. 같은 기기 스냅샷 재가져오기로 삭제한 항목을 되살리지 않는다.
+- 계정 전환·로그아웃 후 늦게 완료되는 응답은 무시한다. 위치 참조의 `savedLocationScope`로 게스트·다른 계정의 같은 ID를 구분한다.
+- 검색 조합·브랜드 묶음·마지막 검색 조건은 아직 브라우저 전용이다. 장소 결과·선택 마커·지도 줌을 계정 동기화 대상으로 임의 확장하지 않는다.
+- 여행 지도는 전국→시도→시군구까지 탐색한다. 시군구 직접 선택, 핀치 축소 시 한 단계 복귀, 지도 맞춤·이동 범위 제한, 현재 단계의 외곽선 강조를 유지한다.
+- 여행 지역은 소속 시도의 파스텔 기본색과 사용자 빨강 강조를 사용한다. 직접 방문 체크와 저장 장소 마커에 의한 자동 색칠은 별개다. 날짜·메모가 없으면 해당 표시 영역을 숨긴다.
+- 매장 및 여행 마커는 요약을 먼저 보여주고 ‘자세히 보기’에서 상세를 연다. 모바일의 지도 공간과 접고 펼치는 목록·드로어 동작을 유지한다.
+
+전체 요구사항은 [PRD](PRD.md)가 기준이며, 새로운 기능은 새 사용자 요청 범위를 먼저 확인한다.
+
+## 확인 명령
+
+저장소 루트에서 관련 기능 단위로 수행하고 결과를 구분해서 보고한다.
+
+```sh
+npx --yes pnpm@10.14.0 test
+npx --yes pnpm@10.14.0 check:types
+npx --yes pnpm@10.14.0 build
+```
+
+UI·지도 변경은 모바일 화면에서도 확인한다. 계정 테스트는 새 테스트 기록으로 수행하고, 삭제는 승인 후 그 테스트 기록만 대상으로 한다. 기존 사용자의 즐겨찾기·집/회사·여행 기록을 테스트 데이터로 쓰지 않는다.
+
+## 배포할 때
+
+사용자가 명시적으로 배포를 요청할 때만 실행한다. 커밋·GitHub main 푸시는 Sites 또는 Supabase 배포가 아니다. 이 문서 추가만으로 배포하지 않는다.
+
+기존 Sites는 Next 정적 export를 호스팅한다. macOS/Linux에서 `npx --yes pnpm@10.14.0 build:sites`로 `out/`을 만들며, Windows PowerShell에서는 환경 변수를 지정해 실행할 수 있다.
+
+```powershell
+$env:SITES_STATIC_EXPORT = "1"
+npx --yes pnpm@10.14.0 exec next build --webpack
+Remove-Item Env:SITES_STATIC_EXPORT
+```
+
+권한이 있는 기존 개인 사이트의 Sites source workflow로 정확한 소스 커밋과 일치하는 정적 출력을 패키징한다. GitHub 소스와 Sites 소스 저장소는 별도다. 최근 배포는 소스·정적 파일 SHA-256을 대조한 빌드를 재빌드 없이 전달하는 방식이었다. 연결 계정에서 사이트를 찾지 못하면 소유자·편집 권한을 확인하며 새 사이트를 임의로 만들지 않는다.
+
+기존 사이트 identity·Public 범위·도메인을 유지한다. 환경 파일·인증·사용자 기록을 배포 자료에 포함하지 않고 `out/`도 Git에 커밋하지 않는다. 성공 후 실제 번호와 검증 결과를 `docs/releases/`에 기록한다. 상세 절차와 과거 증거는 [개발 가이드](DEVELOPMENT.md), [릴리스 목록](releases/README.md)을 참고한다.
+
+## 남은 검증과 다음 세션
+
+2026-12-07에는 같은 Chrome의 로컬·공개 사이트라는 독립 origin에서 실제 계정의 양방향 추가·메모/태그·순서·위치 수정·삭제 반영을 확인했다. 승인받은 테스트 기록은 삭제했고 기기 원본과 여행 기록은 유지했다. 별도 브라우저·실제 휴대폰 간 동기화, 실제 사용자 두 명의 격리, 만료 후 세션 갱신과 기존 개인 기록의 실제 가져오기는 이 검증에 포함하지 않았다. 가져오기·충돌·원본 보존은 모델/API/DB 테스트로 확인했다.
+
+기능 구현 자체에 남겨둔 필수 작업은 없으며 다음 개발 범위는 새 요청으로 정한다. 로컬 메모리·진행 중 서버·브라우저 세션은 Git clone으로 옮겨지지 않으므로 새 PC에서 직접 준비한다.
+
+새 PC의 첫 요청 예시:
+
+> 두 저장소의 AGENTS.md와 docs/HANDOFF.md를 읽고 브랜치·미커밋 변경을 확인해줘. 최신 코드와 문서를 기준으로 이어서 작업하고, 기존 로컬·계정 기록을 보존해줘. 환경 변수 실제 값은 출력하거나 커밋하지 말고, 배포는 내가 명시적으로 요청할 때만 진행해줘.
