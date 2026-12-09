@@ -1,18 +1,13 @@
 'use client'
 
-import {
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-	type PointerEvent,
-	type CSSProperties,
-} from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useForm } from 'react-hook-form'
 import { createPortal } from 'react-dom'
 import Icon from '@components/Icon'
 import { createMap } from '../maps/createMap'
 import { useTravelPlaces } from '../hooks/useTravelPlaces'
+import { useGuestTravelRecord } from '../hooks/useGuestTravelRecord'
+import { useTravelDrawer } from '../hooks/useTravelDrawer'
 import { useAccountTravel } from '../hooks/useAccountTravel'
 import { useAuth } from '../../account/AuthProvider'
 import TravelAccount from '../../account/TravelAccount'
@@ -34,8 +29,6 @@ import TravelRegionNavigation from './TravelRegionNavigation'
 import { TravelPlaceSummary } from './MapPlaceSummary'
 import type { MapController } from '../model/types'
 import {
-	TRAVEL_KEY,
-	LEGACY_TRAVEL_KEY,
 	loadTravelIndex,
 	loadTravelGeometry,
 	loadTravelOverview,
@@ -43,7 +36,6 @@ import {
 	canSelectTravelRegion,
 	travelPinchShouldGoUp,
 	KOREA_OVERVIEW_BOUNDS,
-	restoreTravelRecord,
 	toggleTravelVisit,
 	toggleTravelMapVisit,
 	TRAVEL_CUSTOM_COLOR,
@@ -62,7 +54,6 @@ import {
 	type Bounds,
 } from '../model/travel'
 
-let volatileRecord: TravelRecord | null = null
 type TravelLayer = { key: string; features: RegionFeature[]; error?: string }
 
 type TravelProps = {
@@ -166,19 +157,15 @@ function TravelMap({
 	}, [])
 	const container = useRef<HTMLDivElement>(null)
 	const backButton = useRef<HTMLButtonElement>(null)
-	const drawer = useRef<HTMLElement>(null)
-	const drawerToggle = useRef<HTMLButtonElement>(null)
-	const drawerDrag = useRef<{
-		id: number
-		y: number
-		height: number
-		min: number
-		max: number
-		moved: boolean
-	} | null>(null)
-	const suppressDrawerClick = useRef(false)
-	const [mobile, setMobile] = useState(false)
-	const [drawerOpen, setDrawerOpen] = useState(false)
+	const {
+		drawer,
+		drawerToggle,
+		mobile,
+		drawerOpen,
+		setDrawerOpen,
+		onDrawerKeyDown,
+		drawerToggleHandlers,
+	} = useTravelDrawer()
 	const [map, setMap] = useState<MapController | null>(null)
 	const fittedMap = useRef<MapController | null>(null)
 	const [mapError, setMapError] = useState('')
@@ -199,22 +186,15 @@ function TravelMap({
 	const [overviewAttempt, setOverviewAttempt] = useState(0)
 	const [viewportKey, setViewportKey] = useState<string | null>(null)
 	const [attempt, setAttempt] = useState(0)
-	const [guestRecord, setGuestRecord] = useState<TravelRecord>({
-		version: 2,
-		boundaryVersion: index.boundaryVersion,
-		visitedDistrictIds: [],
-	})
-	const [guestReady, setGuestReady] = useState(false)
-	const [guestReadOnly, setGuestReadOnly] = useState(false)
-	const [guestStorageWarning, setGuestStorageWarning] = useState('')
-	const record = auth.user ? cloud.record : guestRecord
-	const ready = auth.user ? cloud.connected : guestReady
+	const guestTravel = useGuestTravelRecord(index)
+	const record = auth.user ? cloud.record : guestTravel.record
+	const ready = auth.user ? cloud.connected : guestTravel.ready
 	const readOnly = auth.user
 		? !cloud.connected || cloud.loading || cloud.busy
-		: guestReadOnly
+		: guestTravel.readOnly
 	const storageWarning = auth.user
 		? cloud.error || cloud.notice
-		: guestStorageWarning
+		: guestTravel.warning
 	const form = useForm<{ region: string }>({ defaultValues: { region: '' } })
 	const parentId = path[path.length - 1] || null
 	const key = parentId || 'korea'
@@ -316,94 +296,7 @@ function TravelMap({
 		pinch: handlePinch,
 	}
 	useEffect(() => {
-		const media = window.matchMedia('(max-width: 700px)')
-		const update = () => setMobile(media.matches)
-		update()
-		media.addEventListener('change', update)
-		return () => media.removeEventListener('change', update)
-	}, [])
-	function startDrawerDrag(event: PointerEvent<HTMLButtonElement>) {
-		if (!mobile || !event.isPrimary || event.button !== 0) return
-		const element = drawer.current!
-		const min = 80 + parseFloat(getComputedStyle(element).paddingBottom)
-		drawerDrag.current = {
-			id: event.pointerId,
-			y: event.clientY,
-			height: element.getBoundingClientRect().height,
-			min,
-			max: Math.max(
-				min,
-				Math.min(
-					340,
-					element.closest<HTMLElement>('.travel-mode')!.clientHeight * 0.52,
-				),
-			),
-			moved: false,
-		}
-		suppressDrawerClick.current = false
-		event.currentTarget.setPointerCapture(event.pointerId)
-	}
-	function moveDrawerDrag(event: PointerEvent<HTMLButtonElement>) {
-		const gesture = drawerDrag.current
-		if (!gesture || gesture.id !== event.pointerId) return
-		const delta = gesture.y - event.clientY
-		if (!gesture.moved && Math.abs(delta) < 6) return
-		gesture.moved = true
-		drawer.current!.dataset.dragging = 'true'
-		drawer.current!.style.height = `${Math.max(gesture.min, Math.min(gesture.max, gesture.height + delta))}px`
-	}
-	function finishDrawerDrag(
-		event: PointerEvent<HTMLButtonElement>,
-		cancelled = false,
-	) {
-		const gesture = drawerDrag.current
-		if (!gesture || gesture.id !== event.pointerId) return
-		drawerDrag.current = null
-		suppressDrawerClick.current = !cancelled && gesture.moved
-		if (!cancelled && gesture.moved) {
-			const delta = gesture.y - event.clientY
-			setDrawerOpen(
-				Math.abs(delta) > 32
-					? delta > 0
-					: gesture.height + delta > (gesture.min + gesture.max) / 2,
-			)
-		}
-		drawer.current!.style.removeProperty('height')
-		delete drawer.current!.dataset.dragging
-		if (event.currentTarget.hasPointerCapture(event.pointerId))
-			event.currentTarget.releasePointerCapture(event.pointerId)
-	}
-	useEffect(() => {
 		backButton.current?.focus({ preventScroll: true })
-		if (volatileRecord?.boundaryVersion === index.boundaryVersion) {
-			setGuestRecord(volatileRecord)
-			setGuestStorageWarning(
-				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
-			)
-			setGuestReady(true)
-			return
-		}
-		try {
-			const saved = localStorage.getItem(TRAVEL_KEY)
-			const restored = restoreTravelRecord(
-				saved,
-				index,
-				saved === null ? localStorage.getItem(LEGACY_TRAVEL_KEY) : null,
-			)
-			setGuestRecord(restored.record)
-			setGuestReadOnly(restored.readOnly)
-			setGuestStorageWarning(restored.warning)
-			if (restored.migrated) {
-				volatileRecord = restored.record
-				localStorage.setItem(TRAVEL_KEY, JSON.stringify(restored.record))
-				volatileRecord = null
-			}
-		} catch {
-			setGuestStorageWarning(
-				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
-			)
-		}
-		setGuestReady(true)
 	}, [index.boundaryVersion])
 	useEffect(() => {
 		const controller = new AbortController()
@@ -748,17 +641,7 @@ function TravelMap({
 			void store.saveRecord(next)
 			return
 		}
-		setGuestRecord(next)
-		try {
-			localStorage.setItem(TRAVEL_KEY, JSON.stringify(next))
-			volatileRecord = null
-			setGuestStorageWarning('')
-		} catch {
-			volatileRecord = next
-			setGuestStorageWarning(
-				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
-			)
-		}
+		guestTravel.save(next)
 	}
 	const nextLabel = !parent ? '시·도' : '시·군·구'
 	const statusLabel = (region: Region) =>
@@ -829,12 +712,12 @@ function TravelMap({
 					<TravelAccount
 						cloud={cloud}
 						store={store}
-						guest={{ items: guestPlaces.items, record: guestRecord }}
+						guest={{ items: guestPlaces.items, record: guestTravel.record }}
 						guestReadOnly={
 							guestPlaces.readOnly ||
-							guestReadOnly ||
+							guestTravel.readOnly ||
 							!guestPlaces.ready ||
-							!guestReady
+							!guestTravel.ready
 						}
 					/>
 				</div>
@@ -1046,13 +929,7 @@ function TravelMap({
 				}
 				data-open={drawerOpen}
 				aria-label='여행 지역과 방문 기록'
-				onKeyDown={event => {
-					if (mobile && drawerOpen && event.key === 'Escape') {
-						event.preventDefault()
-						setDrawerOpen(false)
-						drawerToggle.current?.focus({ preventScroll: true })
-					}
-				}}
+				onKeyDown={onDrawerKeyDown}
 			>
 				<button
 					ref={drawerToggle}
@@ -1061,23 +938,7 @@ function TravelMap({
 					aria-label={`${regionTitle} 방문 기록 ${drawerOpen ? '접기' : '펼치기'}`}
 					aria-expanded={drawerOpen}
 					aria-controls='travel-drawer-content'
-					onClick={event => {
-						const dragged = suppressDrawerClick.current
-						suppressDrawerClick.current = false
-						if (dragged && event.detail > 0) return
-						setDrawerOpen(value => !value)
-					}}
-					onPointerDown={startDrawerDrag}
-					onPointerMove={moveDrawerDrag}
-					onPointerUp={event => finishDrawerDrag(event)}
-					onPointerCancel={event => finishDrawerDrag(event, true)}
-					onLostPointerCapture={event => finishDrawerDrag(event, true)}
-					onKeyDown={event => {
-						if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-							event.preventDefault()
-							setDrawerOpen(event.key === 'ArrowUp')
-						}
-					}}
+					{...drawerToggleHandlers}
 				>
 					<span className='travel-drawer-handle' aria-hidden='true' />
 					<span className='travel-drawer-summary'>
