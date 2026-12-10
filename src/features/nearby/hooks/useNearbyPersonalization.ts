@@ -106,8 +106,7 @@ export function useNearbyPersonalization(
 		): Promise<{ location: SavedLocation } | { error: string }> {
 			if (!server) {
 				const result = guestLocations.save(value)
-				if ('location' in result)
-					notify(`${result.location.name} 위치를 저장했어요`)
+				if ('location' in result) notify(result.message)
 				return result
 			}
 			try {
@@ -136,10 +135,9 @@ export function useNearbyPersonalization(
 					() => account.store!.removeLocation(id),
 					'저장한 위치를 삭제했어요',
 				)
-			if (guestLocations.readOnly)
-				return '기기 위치 원본을 보존하기 위해 편집을 잠갔어요.'
-			guestLocations.remove(id)
-			notify('저장한 위치를 삭제했어요')
+			const result = guestLocations.remove(id)
+			if ('error' in result) return result.error
+			notify(result.message)
 			return null
 		},
 	}

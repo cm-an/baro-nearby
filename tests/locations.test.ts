@@ -6,6 +6,7 @@ import {
 	serializeSavedLocations,
 	upsertSavedLocation,
 } from '../src/features/nearby/model/locations.ts'
+import { persistSavedLocations } from '../src/features/nearby/model/locationStorage.ts'
 
 const home = {
 	id: 'home-test',
@@ -87,4 +88,74 @@ test('주소 검색 후보는 유효한 좌표와 텍스트만 허용하며 위�
 	assert.equal(readLocationPoint({ ...home, lat: '37.5' }), null)
 	assert.equal(readLocationPoint({ ...home, name: '장소\u0000' }), null)
 	assert.equal(readLocationPoint({ ...home, address: 7 }), null)
+})
+
+test('실제 위치 저장 경로는 기기에 기록한 경우에만 영구 저장 성공과 성공 안내를 반환한다', () => {
+	let raw: string | null = null
+	const result = persistSavedLocations(
+		[home, office],
+		'집 위치를 저장했어요',
+		value => {
+			raw = value
+		},
+	)
+	assert.deepEqual(restoreSavedLocations(raw), [home, office])
+	assert.deepEqual(result, {
+		persisted: true,
+		message: '집 위치를 저장했어요',
+	})
+})
+
+test('기기 저장 실패는 기존 원문을 보존하고 일시 보관 안내를 반환하며 재시도 성공과 구분한다', () => {
+	let raw = serializeSavedLocations([home])
+	const original = raw
+	const next = [home, office]
+	let unavailable = true
+	const write = (value: string) => {
+		if (unavailable)
+			throw new DOMException('Quota exceeded', 'QuotaExceededError')
+		raw = value
+	}
+	const failed = persistSavedLocations(next, '회사 위치를 저장했어요', write)
+	assert.equal(raw, original)
+	assert.equal(failed.persisted, false)
+	assert.match(failed.message, /기기에 저장하지 못/)
+	assert.match(failed.message, /이번 방문에서만 유지/)
+	assert.doesNotMatch(failed.message, /저장했어요/)
+	// The attempted values remain usable in memory; a failed write does not mutate them.
+	assert.deepEqual(next, [home, office])
+	unavailable = false
+	const retried = persistSavedLocations(next, '회사 위치를 저장했어요', write)
+	assert.deepEqual(restoreSavedLocations(raw), next)
+	assert.deepEqual(retried, {
+		persisted: true,
+		message: '회사 위치를 저장했어요',
+	})
+})
+
+test('위치 편집과 삭제도 저장 실패 시 완료 알림 대신 일시 변경 안내를 반환한다', () => {
+	const original = serializeSavedLocations([home])
+	for (const [next, successMessage] of [
+		[[{ ...home, name: '우리 집' }], '우리 집 위치를 저장했어요'],
+		[[], '집 위치를 삭제했어요'],
+	] as const) {
+		let raw = original
+		const failed = persistSavedLocations([...next], successMessage, () => {
+			throw new Error('Storage access denied')
+		})
+		assert.equal(raw, original)
+		assert.equal(failed.persisted, false)
+		assert.match(failed.message, /이번 방문에서만 유지/)
+		assert.notEqual(failed.message, successMessage)
+		const succeeded = persistSavedLocations(
+			[...next],
+			successMessage,
+			value => {
+				raw = value
+			},
+		)
+		assert.equal(succeeded.persisted, true)
+		assert.equal(succeeded.message, successMessage)
+		assert.deepEqual(restoreSavedLocations(raw), next)
+	}
 })

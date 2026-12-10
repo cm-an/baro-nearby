@@ -1,15 +1,15 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { LOCATIONS_STORAGE_KEY, upsertSavedLocation } from '../model/locations'
 import {
-	LOCATIONS_STORAGE_KEY,
-	serializeSavedLocations,
-	upsertSavedLocation,
-} from '../model/locations'
+	persistSavedLocations,
+	type SavedLocationPersistence,
+} from '../model/locationStorage'
 import type { SavedLocation } from '../model/types'
 import { readStoredLocations } from '../model/nearbyProfile'
 
-export function useSavedLocations(notify: (message: string) => void) {
+export function useSavedLocations() {
 	const [locations, setLocations] = useState<SavedLocation[]>([])
 	const [storageAvailable, setStorageAvailable] = useState(true)
 	const [readOnly, setReadOnly] = useState(false)
@@ -31,14 +31,11 @@ export function useSavedLocations(notify: (message: string) => void) {
 	function persist(next: SavedLocation[], message: string) {
 		current.current = next
 		setLocations(next)
-		try {
-			localStorage.setItem(LOCATIONS_STORAGE_KEY, serializeSavedLocations(next))
-			setStorageAvailable(true)
-			notify(message)
-		} catch {
-			setStorageAvailable(false)
-			notify('기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.')
-		}
+		const result = persistSavedLocations(next, message, raw =>
+			localStorage.setItem(LOCATIONS_STORAGE_KEY, raw),
+		)
+		setStorageAvailable(result.persisted)
+		return result
 	}
 	return {
 		locations,
@@ -47,7 +44,9 @@ export function useSavedLocations(notify: (message: string) => void) {
 		storageAvailable,
 		save(
 			value: SavedLocation,
-		): { location: SavedLocation } | { error: string } {
+		):
+			| ({ location: SavedLocation } & SavedLocationPersistence)
+			| { error: string } {
 			if (!ready.current)
 				return { error: '저장한 위치를 불러온 후 다시 시도해주세요.' }
 			if (readOnly)
@@ -55,8 +54,10 @@ export function useSavedLocations(notify: (message: string) => void) {
 			try {
 				const next = upsertSavedLocation(current.current, value)
 				const location = next.find(item => item.id === value.id)!
-				persist(next, `${location.name} 위치를 저장했어요`)
-				return { location }
+				return {
+					location,
+					...persist(next, `${location.name} 위치를 저장했어요`),
+				}
 			} catch (error) {
 				return {
 					error:
@@ -66,14 +67,17 @@ export function useSavedLocations(notify: (message: string) => void) {
 				}
 			}
 		},
-		remove(id: string) {
-			if (!ready.current || readOnly) return
+		remove(id: string): SavedLocationPersistence | { error: string } {
+			if (!ready.current)
+				return { error: '저장한 위치를 불러온 후 다시 시도해주세요.' }
+			if (readOnly)
+				return { error: '기기 위치 원본을 보존하기 위해 편집을 잠갔어요.' }
 			const location = current.current.find(item => item.id === id)
-			if (location)
-				persist(
-					current.current.filter(item => item.id !== id),
-					`${location.name} 위치를 삭제했어요`,
-				)
+			if (!location) return { error: '삭제할 위치를 찾지 못했어요.' }
+			return persist(
+				current.current.filter(item => item.id !== id),
+				`${location.name} 위치를 삭제했어요`,
+			)
 		},
 	}
 }

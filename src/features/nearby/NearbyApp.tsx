@@ -54,13 +54,12 @@ const favoriteSections = [
 	{ id: 'shortcuts', label: '검색 조합' },
 	{ id: 'groups', label: '브랜드 묶음' },
 ] as const
-const ignoreLocationNotice = () => {}
 
 export default function NearbyApp() {
 	const catalog = useBrandCatalog()
 	const groups = useBrandGroups()
 	const account = useAccountNearby()
-	const guestLocations = useSavedLocations(ignoreLocationNotice)
+	const guestLocations = useSavedLocations()
 	const preferences = useSearchPreferences(catalog, groups, {
 		items: account.auth.user
 			? account.state.profile.locations

@@ -41,9 +41,17 @@ type Props = {
 	timelineDefault: boolean
 	onTimelineDefaultChange: (checked: boolean) => void
 	findLocations?: MapController['findLocations']
-	onSave: (place: TravelPlace, initialVisit?: TravelVisit) => SaveResult
+	onSave: (
+		place: TravelPlace,
+		initialVisit?: TravelVisit,
+		original?: TravelPlace | null,
+	) => SaveResult
 	onRemove: (id: string) => SaveResult
-	onSaveVisit: (placeId: string, visit: TravelVisit) => SaveResult
+	onSaveVisit: (
+		placeId: string,
+		visit: TravelVisit,
+		original?: TravelVisit | null,
+	) => SaveResult
 	onRemoveVisit: (placeId: string, visitId: string) => SaveResult
 	onShowMap: (id: string) => void
 	onClose: () => void
@@ -108,8 +116,8 @@ export default function TravelPlacesDialog(props: Props) {
 						place={item}
 						initial={visit}
 						readOnly={props.readOnly}
-						onSave={async value => {
-							const error = await props.onSaveVisit(item.id, value)
+						onSave={async (value, original) => {
+							const error = await props.onSaveVisit(item.id, value, original)
 							if (!error) {
 								setView('detail')
 								setVisitId(undefined)
@@ -521,9 +529,10 @@ function TravelVisitEditor({
 	place: TravelPlace
 	initial?: TravelVisit
 	readOnly: boolean
-	onSave: (visit: TravelVisit) => SaveResult
+	onSave: (visit: TravelVisit, original: TravelVisit | null) => SaveResult
 	onBack: () => void
 }) {
+	const original = useRef(initial ?? null)
 	const [id] = useState(() => initial?.id || crypto.randomUUID())
 	const [message, setMessage] = useState('')
 	const inputId = useId()
@@ -540,7 +549,7 @@ function TravelVisitEditor({
 			className='travel-visit-editor'
 			noValidate
 			onSubmit={form.handleSubmit(async value => {
-				setMessage((await onSave({ ...value, id })) || '')
+				setMessage((await onSave({ ...value, id }, original.current)) || '')
 			})}
 		>
 			<button
@@ -636,6 +645,7 @@ function TravelPlaceEditor({
 	timelineDefault: boolean
 	onTimelineDefaultChange: Props['onTimelineDefaultChange']
 }) {
+	const original = useRef(initial ?? null)
 	const [id] = useState(() => initial?.id || crypto.randomUUID())
 	const [firstVisitId] = useState(() => crypto.randomUUID())
 	const [point, setPoint] = useState<LocationPoint | null>(initial || null)
@@ -813,6 +823,7 @@ function TravelPlaceEditor({
 							!initial && date
 								? { id: firstVisitId, date, note: '', inTimeline }
 								: undefined,
+							original.current,
 						)
 						if (error) setMessage(error)
 					},

@@ -1,0 +1,263 @@
+import {
+	removeTravelVisit,
+	upsertTravelPlaceWithVisit,
+	upsertTravelVisit,
+	type TravelPlace,
+	type TravelVisit,
+} from './travelPlaces.ts'
+import type { TravelRecord } from './travel.ts'
+
+export type GuestStorageLock = <T>(
+	name: string,
+	work: () => T | Promise<T>,
+) => Promise<T>
+
+type Restored<T> = {
+	value: T
+	readOnly: boolean
+	warning: string
+	needsWrite?: boolean
+}
+export type GuestStorageSnapshot<T> = Restored<T> & { ready: boolean }
+type Options<T> = {
+	key: string
+	initial: T
+	read: () => Restored<T>
+	write: (value: T) => void
+	withLock?: GuestStorageLock
+}
+
+const temporaryWarning =
+	'기기에 저장하지 못했어요. 이번 방문에서만 기록이 유지돼요.'
+const lockWarning =
+	'이 브라우저에서는 여러 탭에 안전하게 저장할 수 없어 이번 방문에서만 기록이 유지돼요.'
+const readOnlyError = '원본을 보존하기 위해 읽기 전용으로 표시해요.'
+
+export function browserGuestStorageLock(): GuestStorageLock | undefined {
+	if (typeof navigator === 'undefined' || !navigator.locks?.request) return
+	return async <T>(name: string, work: () => T | Promise<T>): Promise<T> =>
+		await navigator.locks.request(name, { mode: 'exclusive' }, () => work())
+}
+
+// A store represents one page. Hooks retain it when their screen unmounts, so a
+// failed write remains available in memory and is never silently retried later.
+export function createGuestStorage<T>(options: Options<T>) {
+	let snapshot: GuestStorageSnapshot<T> = {
+		value: options.initial,
+		ready: false,
+		readOnly: false,
+		warning: '',
+	}
+	let memoryOnly = false
+	let memoryWarning = ''
+	let queue = Promise.resolve()
+	const listeners = new Set<() => void>()
+	function publish(next: GuestStorageSnapshot<T>) {
+		snapshot = next
+		for (const listener of listeners) listener()
+	}
+	function keepInMemory(mutation: (value: T) => T, warning: string) {
+		const value = mutation(snapshot.value)
+		memoryOnly = true
+		memoryWarning ||= warning
+		publish({ ...snapshot, value, ready: true, warning: memoryWarning })
+		return null
+	}
+	async function perform(mutation: (value: T) => T): Promise<string | null> {
+		if (!snapshot.ready) return '기록을 불러온 후 다시 시도해주세요.'
+		if (snapshot.readOnly) return readOnlyError
+		try {
+			if (memoryOnly)
+				return keepInMemory(mutation, memoryWarning || temporaryWarning)
+			if (!options.withLock) return keepInMemory(mutation, lockWarning)
+			let entered = false
+			try {
+				return await options.withLock(`baro:guest-write:${options.key}`, () => {
+					entered = true
+					let latest: Restored<T>
+					try {
+						latest = options.read()
+					} catch {
+						return keepInMemory(mutation, temporaryWarning)
+					}
+					if (latest.readOnly) {
+						publish({ ...latest, ready: true })
+						return latest.warning || readOnlyError
+					}
+					let value: T
+					try {
+						value = mutation(latest.value)
+					} catch (error) {
+						publish({ ...latest, ready: true })
+						throw error
+					}
+					try {
+						options.write(value)
+						publish({ value, ready: true, readOnly: false, warning: '' })
+					} catch {
+						memoryOnly = true
+						memoryWarning = temporaryWarning
+						publish({
+							value,
+							ready: true,
+							readOnly: false,
+							warning: temporaryWarning,
+						})
+					}
+					return null
+				})
+			} catch (error) {
+				if (!entered) return keepInMemory(mutation, lockWarning)
+				throw error
+			}
+		} catch (error) {
+			const message =
+				error instanceof Error ? error.message : '기록을 확인해주세요.'
+			publish({
+				...snapshot,
+				warning: [memoryWarning, message].filter(Boolean).join(' '),
+			})
+			return message
+		}
+	}
+	function update(mutation: (value: T) => T) {
+		const result = queue.then(() => perform(mutation))
+		queue = result.then(
+			() => undefined,
+			() => undefined,
+		)
+		return result
+	}
+	return {
+		getSnapshot: () => snapshot,
+		subscribe(listener: () => void) {
+			listeners.add(listener)
+			return () => {
+				listeners.delete(listener)
+			}
+		},
+		refresh() {
+			// An external storage event must not discard local, unsaved edits.
+			if (memoryOnly) return
+			try {
+				const latest = options.read()
+				publish({ ...latest, ready: true })
+				if (latest.needsWrite && !latest.readOnly) void update(value => value)
+			} catch {
+				memoryOnly = true
+				memoryWarning = temporaryWarning
+				publish({ ...snapshot, ready: true, warning: temporaryWarning })
+			}
+		},
+		update,
+	}
+}
+
+const deletedPlaceError = '다른 탭에서 삭제한 장소예요. 목록을 확인해주세요.'
+const deletedVisitError =
+	'다른 탭에서 삭제한 방문 기록이에요. 목록을 확인해주세요.'
+const equal = (left: unknown, right: unknown) =>
+	JSON.stringify(left) === JSON.stringify(right)
+
+export function saveGuestTravelPlace(
+	base: TravelPlace[],
+	value: TravelPlace,
+	initialVisit?: TravelVisit,
+) {
+	const previous = base.find(item => item.id === value.id)
+	return (latest: TravelPlace[]) => {
+		const stored = latest.find(item => item.id === value.id)
+		if (previous && !stored) throw new Error(deletedPlaceError)
+		if (!previous && stored)
+			throw new Error('다른 탭에서 이미 추가한 장소예요. 목록을 확인해주세요.')
+		if (!previous)
+			return upsertTravelPlaceWithVisit(latest, value, initialVisit)
+		const patched = { ...stored! }
+		// Place forms do not edit visit arrays. Preserve visits added or removed
+		// elsewhere; explicit visit operations below handle their own IDs.
+		for (const key of ['name', 'address', 'lat', 'lng', 'note'] as const) {
+			if (!equal(previous[key], value[key]))
+				Object.assign(patched, { [key]: value[key] })
+		}
+		return upsertTravelPlaceWithVisit(latest, patched, initialVisit)
+	}
+}
+
+export function saveGuestTravelVisit(
+	base: TravelPlace[],
+	placeId: string,
+	visit: TravelVisit,
+	original?: TravelVisit | null,
+) {
+	const previous =
+		original === undefined
+			? base
+					.find(item => item.id === placeId)
+					?.visits?.find(item => item.id === visit.id)
+			: original || undefined
+	return (latest: TravelPlace[]) => {
+		const place = latest.find(item => item.id === placeId)
+		if (!place) throw new Error(deletedPlaceError)
+		const stored = place.visits?.find(item => item.id === visit.id)
+		if (previous && !stored) throw new Error(deletedVisitError)
+		if (!previous && stored)
+			throw new Error(
+				'다른 탭에서 이미 추가한 방문 기록이에요. 목록을 확인해주세요.',
+			)
+		if (!previous) return upsertTravelVisit(latest, placeId, visit)
+		const patched = { ...stored! }
+		for (const key of ['date', 'note', 'inTimeline'] as const) {
+			if (!equal(previous[key], visit[key]))
+				Object.assign(patched, { [key]: visit[key] })
+		}
+		return upsertTravelVisit(latest, placeId, patched)
+	}
+}
+
+export const removeGuestTravelPlace = (id: string) => (latest: TravelPlace[]) =>
+	latest.filter(item => item.id !== id)
+
+export const removeGuestTravelVisit =
+	(placeId: string, visitId: string) => (latest: TravelPlace[]) =>
+		removeTravelVisit(latest, placeId, visitId)
+
+export function changeGuestTravelRecord(
+	base: TravelRecord,
+	next: TravelRecord,
+) {
+	const added = next.visitedDistrictIds.filter(
+		id => !base.visitedDistrictIds.includes(id),
+	)
+	const removed = new Set(
+		base.visitedDistrictIds.filter(id => !next.visitedDistrictIds.includes(id)),
+	)
+	const colorIds = new Set([
+		...Object.keys(base.regionColors || {}),
+		...Object.keys(next.regionColors || {}),
+	])
+	return (latest: TravelRecord): TravelRecord => {
+		if (
+			latest.boundaryVersion !== next.boundaryVersion ||
+			base.boundaryVersion !== next.boundaryVersion
+		)
+			throw new Error('경계 기준을 확인해주세요.')
+		const colors = { ...latest.regionColors }
+		for (const id of colorIds) {
+			if (base.regionColors?.[id] === next.regionColors?.[id]) continue
+			if (next.regionColors?.[id] === undefined) delete colors[id]
+			else colors[id] = next.regionColors[id]
+		}
+		const result: TravelRecord = {
+			...latest,
+			visitedDistrictIds: [
+				...new Set([
+					...latest.visitedDistrictIds.filter(id => !removed.has(id)),
+					...added,
+				]),
+			],
+		}
+		if (Object.keys(colors).length) result.regionColors = colors
+		else delete result.regionColors
+		return result
+	}
+}

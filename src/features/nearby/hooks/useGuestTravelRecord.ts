@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
 	TRAVEL_KEY,
 	LEGACY_TRAVEL_KEY,
@@ -8,68 +8,88 @@ import {
 	type TravelIndex,
 	type TravelRecord,
 } from '../model/travel'
+import {
+	browserGuestStorageLock,
+	changeGuestTravelRecord,
+	createGuestStorage,
+	type GuestStorageSnapshot,
+} from '../model/guestTravelStorage'
 
-// Keep a failed local write available when the travel screen is reopened.
-let volatileRecord: TravelRecord | null = null
+type RecordStore = ReturnType<typeof createGuestStorage<TravelRecord>>
+const stores = new Map<string, RecordStore>()
+const emptyRecord = (index: TravelIndex): TravelRecord => ({
+	version: 2,
+	boundaryVersion: index.boundaryVersion,
+	visitedDistrictIds: [],
+})
+
+function getGuestRecordStore(index: TravelIndex) {
+	let store = stores.get(index.boundaryVersion)
+	if (!store) {
+		store = createGuestStorage<TravelRecord>({
+			key: TRAVEL_KEY,
+			initial: emptyRecord(index),
+			read() {
+				const saved = localStorage.getItem(TRAVEL_KEY)
+				const restored = restoreTravelRecord(
+					saved,
+					index,
+					saved === null ? localStorage.getItem(LEGACY_TRAVEL_KEY) : null,
+				)
+				return {
+					...restored,
+					value: restored.record,
+					needsWrite: restored.migrated,
+				}
+			},
+			write: value => localStorage.setItem(TRAVEL_KEY, JSON.stringify(value)),
+			withLock: browserGuestStorageLock(),
+		})
+		stores.set(index.boundaryVersion, store)
+	}
+	return store
+}
 
 export function useGuestTravelRecord(index: TravelIndex) {
-	const [guestRecord, setGuestRecord] = useState<TravelRecord>({
-		version: 2,
-		boundaryVersion: index.boundaryVersion,
-		visitedDistrictIds: [],
+	const [snapshot, setSnapshot] = useState<GuestStorageSnapshot<TravelRecord>>({
+		value: emptyRecord(index),
+		ready: false,
+		readOnly: false,
+		warning: '',
 	})
-	const [guestReady, setGuestReady] = useState(false)
-	const [guestReadOnly, setGuestReadOnly] = useState(false)
-	const [guestStorageWarning, setGuestStorageWarning] = useState('')
+	const store = useRef<RecordStore | null>(null)
 	useEffect(() => {
-		if (volatileRecord?.boundaryVersion === index.boundaryVersion) {
-			setGuestRecord(volatileRecord)
-			setGuestStorageWarning(
-				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
+		const active = getGuestRecordStore(index)
+		store.current = active
+		const update = () => setSnapshot(active.getSnapshot())
+		const unsubscribe = active.subscribe(update)
+		active.refresh()
+		update()
+		const onStorage = (event: StorageEvent) => {
+			if (event.storageArea && event.storageArea !== localStorage) return
+			if (
+				event.key === TRAVEL_KEY ||
+				event.key === LEGACY_TRAVEL_KEY ||
+				event.key === null
 			)
-			setGuestReady(true)
-			return
+				active.refresh()
 		}
-		try {
-			const saved = localStorage.getItem(TRAVEL_KEY)
-			const restored = restoreTravelRecord(
-				saved,
-				index,
-				saved === null ? localStorage.getItem(LEGACY_TRAVEL_KEY) : null,
-			)
-			setGuestRecord(restored.record)
-			setGuestReadOnly(restored.readOnly)
-			setGuestStorageWarning(restored.warning)
-			if (restored.migrated) {
-				volatileRecord = restored.record
-				localStorage.setItem(TRAVEL_KEY, JSON.stringify(restored.record))
-				volatileRecord = null
-			}
-		} catch {
-			setGuestStorageWarning(
-				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
-			)
+		window.addEventListener('storage', onStorage)
+		return () => {
+			unsubscribe()
+			window.removeEventListener('storage', onStorage)
 		}
-		setGuestReady(true)
-	}, [index.boundaryVersion])
-	function save(next: TravelRecord) {
-		setGuestRecord(next)
-		try {
-			localStorage.setItem(TRAVEL_KEY, JSON.stringify(next))
-			volatileRecord = null
-			setGuestStorageWarning('')
-		} catch {
-			volatileRecord = next
-			setGuestStorageWarning(
-				'기기에 저장할 수 없어 이번 방문에서만 기록이 유지돼요.',
-			)
-		}
-	}
+	}, [index])
 	return {
-		record: guestRecord,
-		ready: guestReady,
-		readOnly: guestReadOnly,
-		warning: guestStorageWarning,
-		save,
+		record: snapshot.value,
+		ready: snapshot.ready,
+		readOnly: snapshot.readOnly,
+		warning: snapshot.warning,
+		save(next: TravelRecord) {
+			return (
+				store.current?.update(changeGuestTravelRecord(snapshot.value, next)) ??
+				Promise.resolve('방문 기록을 불러온 후 다시 시도해주세요.')
+			)
+		},
 	}
 }

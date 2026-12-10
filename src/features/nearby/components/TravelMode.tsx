@@ -1202,11 +1202,21 @@ function TravelMap({
 					timelineDefault={places.timelineDefault}
 					onTimelineDefaultChange={places.setTimelineDefault}
 					findLocations={findLocations}
-					onSaveVisit={places.saveVisit}
+					onSaveVisit={(placeId, visit, original) =>
+						auth.user
+							? store
+								? store.saveVisit(placeId, visit)
+								: Promise.resolve('계정 연결을 확인한 후 다시 시도해주세요.')
+							: guestPlaces.saveVisit(placeId, visit, original)
+					}
 					onRemoveVisit={places.removeVisit}
 					onClose={closePlaces}
-					onSave={async (place, initialVisit) => {
-						const error = await places.save(place, initialVisit)
+					onSave={async (place, initialVisit, original) => {
+						const error = await (auth.user
+							? store
+								? store.savePlace(place, initialVisit)
+								: Promise.resolve('계정 연결을 확인한 후 다시 시도해주세요.')
+							: guestPlaces.save(place, initialVisit, original))
 						if (!error) {
 							setPlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
 							setTimelineOnly(false)
