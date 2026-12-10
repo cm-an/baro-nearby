@@ -8,7 +8,7 @@
 
 제품 버전은 `package.json`과 `docs/releases/vMAJOR.MINOR.PATCH.md`에 동일하게 기록한다. 여행 지도 도입 전은 `1.x.x`, 첫 여행 지도 도입은 `2.0.0`, 이후 릴리스는 `2.x.x`다. 새 기능·사용 흐름 개선은 MINOR, 오류·정렬 수정은 PATCH를 올린다.
 
-현재 소스는 `2.15.1` 배포 준비 상태이며 마지막 공개 배포는 `2.15.0` / Sites #54다. 제품 버전과 Sites의 순번은 [릴리스 목록](releases/README.md)에서 함께 확인한다. 공개 배포 파일의 갱신은 사용자가 명시적으로 요청할 때만 진행한다.
+현재 버전은 `2.15.1`이며 Sites 배포 #55에 대응한다. 제품 버전과 Sites의 순번은 [릴리스 목록](releases/README.md)에서 함께 확인한다. 공개 배포 파일의 갱신은 사용자가 명시적으로 요청할 때만 진행한다.
 
 ## 실행
 
@@ -236,6 +236,6 @@ GS25는 공식 브랜드 페이지의 스크립트(`index.87b4dae6.js`, 모듈 3
 
 게스트 저장 위치는 [locationStorage.ts](../src/features/nearby/model/locationStorage.ts)의 실제 쓰기 결과를 UI까지 전달한다. 추가·편집·삭제에 실패해도 현재 화면의 변경은 유지하지만, 성공 문구 대신 이번 방문에서만 유지된다는 안내를 표시한다. 계정 저장 경로에는 이 일시 보관 규칙을 적용하지 않는다.
 
-[guestTravelStorage.test.ts](../tests/guestTravelStorage.test.ts)는 공유 저장소·직렬 잠금으로 다중 탭 경합과 삭제·편집·저장 실패를, [locations.test.ts](../tests/locations.test.ts)는 위치 저장 결과와 안내 문구를 검증한다. 이 모델 테스트는 브라우저의 Web Locks·실제 `storage` 이벤트 검증과 구분한다. 이 변경은 로컬 수정이며 공개 배포 상태를 바꾸지 않는다.
+[guestTravelStorage.test.ts](../tests/guestTravelStorage.test.ts)는 공유 저장소·직렬 잠금으로 다중 탭 경합과 삭제·편집·저장 실패를, [locations.test.ts](../tests/locations.test.ts)는 위치 저장 결과와 안내 문구를 검증한다. 이 모델 테스트는 브라우저의 Web Locks·실제 `storage` 이벤트 검증과 구분한다. 사용자 요청으로 2026-12-10 기존 개인 Public Sites #55에 배포했으며 정적 출력 대조·공개 HTTP·브라우저 확인은 [v2.15.1](releases/v2.15.1.md)에 기록했다.
 
 2026-12-10 로컬 검증: 회귀 테스트 13개를 추가해 전체 140개와 `pnpm check:types`, `pnpm build`가 통과했다. 개인 세션과 분리한 Chrome의 두 탭(390×844·1440×900)에서 실제 Web Locks에 두 저장 요청을 대기시켜 지역 방문 등록·해제가 함께 보존됨을 확인했다. 실제 `storage` 이벤트 후 이름·메모 편집 병합, 다른 탭이 삭제한 장소의 오래된 폼 저장 거절과 입력 보존도 확인했다. 위치 키의 쓰기에만 Quota 오류를 주입해 일시 보관 안내·메모리 유지와 정상 쓰기 복구 후 성공 안내를 확인했다. 테스트용 격리 탭은 닫았고 실제 계정 기록·원격 API·실기기는 검증하거나 변경하지 않았다.
