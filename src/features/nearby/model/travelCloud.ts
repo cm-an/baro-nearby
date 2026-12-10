@@ -1,4 +1,5 @@
 import {
+	MAX_TRAVEL_PLACES,
 	restoreTravelPlaces,
 	serializeTravelPlaces,
 	type TravelPlace,
@@ -12,9 +13,11 @@ import {
 
 export class TravelApiError extends Error {
 	status: number
-	constructor(status: number, message: string) {
+	code?: string
+	constructor(status: number, message: string, code?: string) {
 		super(message)
 		this.status = status
+		this.code = code
 	}
 }
 export type TravelApi = {
@@ -56,6 +59,7 @@ export function createTravelApiClient(
 			signal?.throwIfAborted()
 			if (response.status === 204) return undefined as T
 			const value = await response.json().catch(() => null)
+			signal?.throwIfAborted()
 			if (!response.ok)
 				throw new TravelApiError(
 					response.status,
@@ -66,6 +70,7 @@ export function createTravelApiClient(
 							: typeof value?.error?.message === 'string'
 								? value.error.message.slice(0, 300)
 								: '계정에 저장하지 못했어요. 다시 시도해주세요.',
+					typeof value?.error?.code === 'string' ? value.error.code : undefined,
 				)
 			return value as T
 		},
@@ -76,6 +81,14 @@ type Page = {
 	data: TravelPlace[]
 	pagination: { total: number; offset: number; limit: number }
 }
+type SnapshotPage = {
+	data: { places: TravelPlace[]; regions: RegionRow[] }
+	pagination: Page['pagination']
+}
+const SNAPSHOT_PAGE_SIZE = 50
+// Scoped to this owner-bound client, never shared across accounts or API URLs.
+// A fresh client (reload, re-login or API configuration change) probes again.
+const legacySnapshotClients = new WeakSet<TravelApi>()
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>
 export type CloudSnapshot = { items: TravelPlace[]; record: TravelRecord }
 export type CloudState = CloudSnapshot & {
@@ -142,23 +155,129 @@ export async function fetchCloudSnapshot(
 	signal: AbortSignal,
 	progress: (text: string) => void = () => {},
 ): Promise<CloudSnapshot> {
+	signal.throwIfAborted()
+	if (legacySnapshotClients.has(api))
+		return fetchLegacyCloudSnapshot(api, index, signal, progress)
+	let first: SnapshotPage
+	try {
+		first = await api.request<SnapshotPage>(
+			`/travel-snapshot?limit=${SNAPSHOT_PAGE_SIZE}&offset=0`,
+			'GET',
+			undefined,
+			signal,
+		)
+	} catch (error) {
+		signal.throwIfAborted()
+		// Only the old router's explicit unsupported route is safe to retry.
+		if (
+			error instanceof TravelApiError &&
+			error.status === 404 &&
+			error.code === 'NOT_FOUND'
+		) {
+			legacySnapshotClients.add(api)
+			return fetchLegacyCloudSnapshot(api, index, signal, progress)
+		}
+		throw error
+	}
 	const items: TravelPlace[] = []
 	let total: number | undefined
-	for (let offset = 0; offset < 200; offset += 100) {
+	let regions: RegionRow[] | undefined
+	for (
+		let offset = 0;
+		offset < MAX_TRAVEL_PLACES;
+		offset += SNAPSHOT_PAGE_SIZE
+	) {
+		const page =
+			offset === 0
+				? first
+				: await api.request<SnapshotPage>(
+						`/travel-snapshot?limit=${SNAPSHOT_PAGE_SIZE}&offset=${offset}`,
+						'GET',
+						undefined,
+						signal,
+					)
+		signal.throwIfAborted()
+		validatePage(
+			page?.data?.places,
+			page?.pagination,
+			offset,
+			SNAPSHOT_PAGE_SIZE,
+			total,
+		)
+		const pageRegions = validateRegions(page.data.regions)
+		if (regions !== undefined && !same(regions, pageRegions))
+			throw new Error(
+				'다른 기기에서 지역 기록이 변경됐어요. 다시 동기화해주세요.',
+			)
+		regions = pageRegions
+		if (page.data.places.some(p => !p || !Array.isArray(p.visits)))
+			throw new Error('방문 기록을 확인하지 못했어요. 다시 동기화해주세요.')
+		total = page.pagination.total
+		items.push(...page.data.places)
+		progress(`장소 ${items.length}/${total}곳 확인 중`)
+		if (items.length === total) break
+	}
+	signal.throwIfAborted()
+	return snapshotFromRows(items, regions!, index)
+}
+
+function validatePage(
+	items: unknown,
+	pagination: Page['pagination'] | undefined,
+	offset: number,
+	limit: number,
+	total: number | undefined,
+) {
+	if (
+		!Array.isArray(items) ||
+		!Number.isInteger(pagination?.total) ||
+		pagination!.total < 0 ||
+		pagination!.total > MAX_TRAVEL_PLACES ||
+		pagination!.offset !== offset ||
+		pagination!.limit !== limit ||
+		(total !== undefined && total !== pagination!.total) ||
+		items.length !== Math.min(limit, Math.max(0, pagination!.total - offset))
+	)
+		throw new Error('다른 기기에서 기록이 변경됐어요. 다시 동기화해주세요.')
+}
+
+function validateRegions(regions: RegionRow[]): RegionRow[] {
+	if (
+		!Array.isArray(regions) ||
+		regions.length > 1000 ||
+		regions.some(
+			r =>
+				!r ||
+				typeof r.regionId !== 'string' ||
+				!/^\d{2}(\d{3})?$/.test(r.regionId) ||
+				typeof r.visited !== 'boolean' ||
+				(r.color !== null && r.color !== 'red'),
+		) ||
+		new Set(regions.map(r => r.regionId)).size !== regions.length
+	)
+		throw new Error('지역 기록을 확인하지 못했어요.')
+	return regions
+		.map(({ regionId, visited, color }) => ({ regionId, visited, color }))
+		.sort((a, b) => a.regionId.localeCompare(b.regionId))
+}
+
+async function fetchLegacyCloudSnapshot(
+	api: TravelApi,
+	index: TravelIndex,
+	signal: AbortSignal,
+	progress: (text: string) => void,
+): Promise<CloudSnapshot> {
+	const items: TravelPlace[] = []
+	let total: number | undefined
+	for (let offset = 0; offset < MAX_TRAVEL_PLACES; offset += 100) {
 		const page = await api.request<Page>(
 			`/places?limit=100&offset=${offset}`,
 			'GET',
 			undefined,
 			signal,
 		)
-		if (
-			!Array.isArray(page.data) ||
-			!Number.isInteger(page.pagination?.total) ||
-			page.pagination.total > 200 ||
-			page.pagination.total < 0 ||
-			(total !== undefined && total !== page.pagination.total)
-		)
-			throw new Error('다른 기기에서 기록이 변경됐어요. 다시 동기화해주세요.')
+		signal.throwIfAborted()
+		validatePage(page?.data, page?.pagination, offset, 100, total)
 		total = page.pagination.total
 		items.push(...page.data)
 		if (items.length >= total) break
@@ -183,6 +302,9 @@ export async function fetchCloudSnapshot(
 						undefined,
 						visitsSignal,
 					)
+					visitsSignal.throwIfAborted()
+					if (!Array.isArray(result?.data))
+						throw new Error('방문 기록을 확인하지 못했어요.')
 					item.visits = result.data
 					progress(`장소 ${++done}/${items.length}곳 확인 중`)
 				}
@@ -198,16 +320,15 @@ export async function fetchCloudSnapshot(
 		undefined,
 		signal,
 	)
-	if (
-		!Array.isArray(regions) ||
-		regions.some(
-			r =>
-				!/^\d{2}(\d{3})?$/.test(r.regionId) ||
-				typeof r.visited !== 'boolean' ||
-				(r.color !== null && r.color !== 'red'),
-		)
-	)
-		throw new Error('지역 기록을 확인하지 못했어요.')
+	signal.throwIfAborted()
+	return snapshotFromRows(items, validateRegions(regions), index)
+}
+
+function snapshotFromRows(
+	items: TravelPlace[],
+	regions: RegionRow[],
+	index: TravelIndex,
+): CloudSnapshot {
 	return validateCloudSnapshot(
 		{
 			items,

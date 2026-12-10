@@ -2,8 +2,8 @@ import {
 	test,
 	expect,
 	apiPrefix,
-	origin,
 	seed,
+	seedAccount,
 	travel,
 	selectDistrict,
 	editPlace,
@@ -242,47 +242,7 @@ test('다른 탭 로그아웃이 진행 중 계정 요청을 취소하고 기기
 	page,
 }) => {
 	await seed(context, [])
-	const owner = '11111111-1111-4111-8111-111111111111'
-	const session = {
-		access_token: [
-			Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(
-				'base64url',
-			),
-			Buffer.from(
-				JSON.stringify({
-					sub: owner,
-					exp: Math.floor(Date.now() / 1000) + 3600,
-					aud: 'authenticated',
-					role: 'authenticated',
-				}),
-			).toString('base64url'),
-			'fixture-signature',
-		].join('.'),
-		refresh_token: 'browser-fixture-refresh-only',
-		expires_in: 3600,
-		expires_at: Math.floor(Date.now() / 1000) + 3600,
-		token_type: 'bearer',
-		user: {
-			id: owner,
-			aud: 'authenticated',
-			role: 'authenticated',
-			created_at: '2026-01-01T00:00:00.000Z',
-			app_metadata: { provider: 'kakao', providers: ['kakao'] },
-			user_metadata: { nickname: '브라우저 테스트 계정' },
-		},
-	}
-	await context.addInitScript(
-		({ base, session }) => {
-			if (
-				location.origin !== base ||
-				localStorage.getItem('baro.browser-auth-fixture.v1')
-			)
-				return
-			localStorage.setItem('baro.auth.v1', JSON.stringify(session))
-			localStorage.setItem('baro.browser-auth-fixture.v1', '1')
-		},
-		{ base: origin, session },
-	)
+	const owner = await seedAccount(context)
 	const profile = {
 		data: {
 			version: 1,
@@ -297,24 +257,40 @@ test('다른 탭 로그아웃이 진행 중 계정 요청을 취소하고 기기
 		release = resolve
 	})
 	let waiting = false,
-		completed = false
+		completed = false,
+		travelWaiting = false,
+		travelCompleted = false
+	let holdNearby = false,
+		nearbyHeldAt = 0,
+		travelHeldAt = 0
 	let heldRequest: Request | undefined
+	let heldTravelRequest: Request | undefined
 	let terminal: 'finished' | 'aborted' | 'failed' | undefined
+	let travelTerminal: 'finished' | 'aborted' | 'failed' | undefined
 	let deliveryError: unknown
 	page.on('requestfinished', request => {
 		if (request === heldRequest) terminal = 'finished'
+		if (request === heldTravelRequest) travelTerminal = 'finished'
 	})
 	page.on('requestfailed', request => {
 		if (request === heldRequest)
 			terminal = request.failure()?.errorText.includes('ERR_ABORTED')
 				? 'aborted'
 				: 'failed'
+		if (request === heldTravelRequest)
+			travelTerminal = request.failure()?.errorText.includes('ERR_ABORTED')
+				? 'aborted'
+				: 'failed'
 	})
 	await context.route(apiPrefix + '/nearby-profile', async route => {
 		if (route.request().method() === 'OPTIONS') return json(route, {})
-		if (route.request().frame().page() !== page) return json(route, profile)
+		// Finish initial account/profile hydration so the map and travel button
+		// exist. Only a later manual refresh is held for the cancellation check.
+		if (!holdNearby || route.request().frame().page() !== page)
+			return json(route, profile)
 		heldRequest = route.request()
 		waiting = true
+		nearbyHeldAt = Date.now()
 		await held
 		try {
 			await json(route, profile)
@@ -324,9 +300,31 @@ test('다른 탭 로그아웃이 진행 중 계정 요청을 취소하고 기기
 			completed = true
 		}
 	})
+	await context.route(apiPrefix + '/travel-snapshot?**', async route => {
+		if (route.request().method() === 'OPTIONS') return json(route, {})
+		heldTravelRequest = route.request()
+		travelWaiting = true
+		travelHeldAt = Date.now()
+		await held
+		try {
+			await json(route, {
+				data: { places: [], regions: [] },
+				pagination: { total: 0, offset: 0, limit: 50 },
+			})
+		} catch (error) {
+			deliveryError = error
+		} finally {
+			travelCompleted = true
+		}
+	})
 	try {
 		await page.goto('/')
-		await expect.poll(() => waiting).toBe(true)
+		await expect(
+			page.getByRole('button', {
+				name: '주변 계정 전용 검색 검색',
+				exact: true,
+			}),
+		).toBeVisible()
 		const other = await context.newPage()
 		await other.goto('/')
 		await other
@@ -335,23 +333,52 @@ test('다른 탭 로그아웃이 진행 중 계정 요청을 취소하고 기기
 				exact: true,
 			})
 			.click()
-		await other
-			.getByRole('button', { name: '이 기기에서 로그아웃', exact: true })
+		const logout = other.getByRole('button', {
+			name: '이 기기에서 로그아웃',
+			exact: true,
+		})
+		await expect(logout).toBeEnabled()
+		await page
+			.getByRole('button', {
+				name: '내 계정과 즐겨찾기·저장 위치 동기화',
+				exact: true,
+			})
 			.click()
+		holdNearby = true
+		await page.getByRole('button', { name: '지금 동기화', exact: true }).click()
+		await expect.poll(() => waiting).toBe(true)
+		await page
+			.getByRole('button', { name: '계정과 동기화 닫기', exact: true })
+			.click()
+		await page.getByRole('button', { name: '여행', exact: true }).click()
+		await expect.poll(() => travelWaiting).toBe(true)
+		// Both requests must still be live before logout, well before the API's
+		// 20s timeout. A request that timed out cannot satisfy this regression.
+		expect(terminal).toBeUndefined()
+		expect(travelTerminal).toBeUndefined()
+		expect(heldRequest?.failure()).toBeNull()
+		expect(heldTravelRequest?.failure()).toBeNull()
+		expect(Date.now() - nearbyHeldAt).toBeLessThan(10_000)
+		expect(Date.now() - travelHeldAt).toBeLessThan(10_000)
+		await expect(logout).toBeEnabled({ timeout: 1_000 })
+		await logout.click({ timeout: 2_000 })
+		await expect.poll(() => terminal, { timeout: 3_000 }).toBe('aborted')
+		await expect.poll(() => travelTerminal, { timeout: 3_000 }).toBe('aborted')
 		await expect(
 			page.getByRole('button', {
 				name: '주변 매장 카카오 로그인 열기',
 				exact: true,
 			}),
 		).toBeVisible()
-		await expect.poll(() => terminal).toBe('aborted')
 		release()
 		await expect.poll(() => completed).toBe(true)
+		await expect.poll(() => travelCompleted).toBe(true)
 		expect(
 			deliveryError,
 			'Unexpected error while releasing the held response',
 		).toBeUndefined()
 		expect(heldRequest?.failure()?.errorText).toContain('ERR_ABORTED')
+		expect(heldTravelRequest?.failure()?.errorText).toContain('ERR_ABORTED')
 		// Network termination, pending promise continuations and React rendering
 		// must all settle before checking that the old account cannot repopulate.
 		await page.evaluate(
@@ -360,6 +387,12 @@ test('다른 탭 로그아웃이 진행 중 계정 요청을 취소하고 기기
 					requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
 				),
 		)
+		expect(
+			await page.evaluate(
+				key => localStorage.getItem(key),
+				`baro.travel-account.v1.${owner}`,
+			),
+		).toBeNull()
 		await expect(
 			page.getByRole('button', { name: '주변 다이소 검색', exact: true }),
 		).toBeVisible()
@@ -382,6 +415,128 @@ test('다른 탭 로그아웃이 진행 중 계정 요청을 취소하고 기기
 	} finally {
 		release()
 	}
+})
+
+test('51곳을 두 번 일괄 조회하고 두 번째 페이지의 날짜·메모·타임라인 설정을 화면에 유지한다', async ({
+	context,
+	page,
+}) => {
+	await seed(context, [])
+	const owner = await seedAccount(context)
+	const places = Array.from({ length: 51 }, (_, i) => ({
+		id: `bulk-${i}`,
+		name: `일괄 장소 ${i}`,
+		address: '강원특별자치도 속초시 중앙로 183',
+		lat: 38.207,
+		lng: 128.5918,
+		note: i === 50 ? '두 번째 페이지의 장소 메모' : '',
+		visits:
+			i === 50
+				? [
+						{
+							id: 'bulk-visible',
+							date: '2026-12-08',
+							note: '공개 방문 메모',
+							inTimeline: true,
+						},
+						{
+							id: 'bulk-hidden',
+							date: '2026-12-07',
+							note: '숨긴 방문 메모',
+							inTimeline: false,
+						},
+					]
+				: [],
+	}))
+	const offsets: number[] = [],
+		unexpected: string[] = []
+	await context.route(apiPrefix + '/**', async route => {
+		const request = route.request(),
+			url = new URL(request.url())
+		if (request.method() === 'OPTIONS') return json(route, {})
+		if (url.pathname.endsWith('/nearby-profile'))
+			return json(route, {
+				data: {
+					version: 1,
+					revision: 0,
+					favorites: [],
+					locations: [],
+					imports: [],
+				},
+			})
+		if (
+			url.pathname.endsWith('/travel-snapshot') &&
+			request.method() === 'GET'
+		) {
+			const offset = Number(url.searchParams.get('offset'))
+			expect(url.searchParams.get('limit')).toBe('50')
+			offsets.push(offset)
+			return json(route, {
+				data: {
+					places: places.slice(offset, offset + 50),
+					regions: [{ regionId: '32060', visited: true, color: 'red' }],
+				},
+				pagination: { total: 51, offset, limit: 50 },
+			})
+		}
+		unexpected.push(request.method() + ' ' + url.pathname)
+		return json(route, { error: { code: 'UNEXPECTED_TEST_ROUTE' } }, 500)
+	})
+	await travel(page)
+	const key = `baro.travel-account.v1.${owner}`
+	await expect
+		.poll(
+			async () =>
+				(await stored<{ items: unknown[] } | null>(page, key))?.items.length,
+		)
+		.toBe(51)
+	await page
+		.getByRole('button', { name: '여행 장소 기록 열기', exact: true })
+		.click()
+	await page
+		.getByRole('button', {
+			name: '일괄 장소 50 여행 장소 상세 보기',
+			exact: true,
+		})
+		.click()
+	await expect(
+		page.getByRole('region', { name: '여행 장소 메모', exact: true }),
+	).toHaveText('내 메모두 번째 페이지의 장소 메모')
+	const visits = page.getByRole('region', { name: '방문 기록', exact: true })
+	await expect(visits.locator('time[datetime="2026-12-08"]')).toBeVisible()
+	await expect(visits.locator('time[datetime="2026-12-07"]')).toBeVisible()
+	await expect(
+		visits.getByText('공개 방문 메모', { exact: true }),
+	).toBeVisible()
+	await expect(
+		visits.getByText('숨긴 방문 메모', { exact: true }),
+	).toBeVisible()
+	await expect(
+		visits.getByText('타임라인에서 숨김', { exact: true }),
+	).toBeVisible()
+	await page
+		.getByRole('button', { name: '일괄 장소 50 닫기', exact: true })
+		.click()
+	await page.getByRole('button', { name: '타임라인', exact: true }).click()
+	const timeline = page.getByRole('region', {
+		name: '방문 타임라인',
+		exact: true,
+	})
+	await expect(
+		timeline.getByRole('button', {
+			name: '일괄 장소 50 2026-12-08 방문 지도에서 보기',
+			exact: true,
+		}),
+	).toBeVisible()
+	await expect(
+		timeline.getByText('공개 방문 메모', { exact: true }),
+	).toBeVisible()
+	await expect(
+		timeline.getByText('숨긴 방문 메모', { exact: true }),
+	).toHaveCount(0)
+	expect(offsets).toEqual([0, 50])
+	expect(unexpected).toEqual([])
+	expect(await stored(page, placeKey)).toEqual({ version: 1, items: [] })
 })
 
 test('지역 경로 선택과 모바일 드로어 키보드 조작을 유지한다', async ({

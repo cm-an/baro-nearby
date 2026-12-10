@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
 	AccountTravelStore,
+	TravelApiError,
 	createTravelApiClient,
 	readAccountCache,
 	fetchCloudSnapshot,
@@ -56,7 +57,7 @@ function memory() {
 		},
 	}
 }
-function fixture() {
+function fixture({ legacy = false } = {}) {
 	const users = new Map<
 		string,
 		{
@@ -95,6 +96,28 @@ function fixture() {
 			Response.json({ error: { message: '없음' } }, { status: 404 })
 		const conflict = () =>
 			Response.json({ error: { message: '중복' } }, { status: 409 })
+		if (route === '/travel-snapshot') {
+			if (legacy)
+				return Response.json(
+					{ error: { code: 'NOT_FOUND', message: '경로 없음' } },
+					{ status: 404 },
+				)
+			const all = [...state.places.values()].sort((a, b) =>
+				a.id.localeCompare(b.id),
+			)
+			const offset = Number(url.searchParams.get('offset') || 0),
+				limit = Number(url.searchParams.get('limit') || 50)
+			return Response.json({
+				data: {
+					places: all.slice(offset, offset + limit).map(p => ({
+						...p,
+						visits: p.visits || [],
+					})),
+					regions: [...state.regions.values()],
+				},
+				pagination: { total: all.length, offset, limit },
+			})
+		}
 		if (parts[0] === 'regions') {
 			if (method === 'GET')
 				return Response.json({ data: [...state.regions.values()] })
@@ -167,12 +190,436 @@ function fixture() {
 		user,
 		calls,
 		api,
+		fetcher,
 		fail(value: typeof fail) {
 			fail = value
 		},
 		peak: () => peakVisits,
 	}
 }
+
+type SnapshotResponse = {
+	data: {
+		places: TravelPlace[]
+		regions: { regionId: string; visited: boolean; color: 'red' | null }[]
+	}
+	pagination: { total: number; offset: number; limit: number }
+}
+function seedPlaces(f: ReturnType<typeof fixture>, count: number) {
+	for (let i = 0; i < count; i++) {
+		const id = `saved-${String(i).padStart(3, '0')}`
+		f.user('a').places.set(id, {
+			...place,
+			id,
+			visits: [{ ...visit }, { ...visit, id: 'visit-b', inTimeline: true }],
+		})
+	}
+}
+function snapshotApi(
+	f: ReturnType<typeof fixture>,
+	transform: (page: SnapshotResponse) => unknown,
+) {
+	return createTravelApiClient(
+		'https://example.supabase.co/functions/v1/travel-api',
+		'test-public-key',
+		async () => 'a',
+		async (input, init) => {
+			const response = await f.fetcher(input, init)
+			return new URL(String(input)).pathname.endsWith('/travel-snapshot') &&
+				response.ok
+				? Response.json(transform(await response.json()))
+				: response
+		},
+	)
+}
+
+test('0·1·50·51·200곳을 1·1·1·2·4번 조회하고 개별 방문 조회 없이 모든 방문과 지역을 유지한다', async t => {
+	for (const [count, expected] of [
+		[0, 1],
+		[1, 1],
+		[50, 1],
+		[51, 2],
+		[200, 4],
+	]) {
+		await t.test(`${count}곳`, async () => {
+			const f = fixture()
+			seedPlaces(f, count)
+			f.user('a').regions.set('32060', {
+				regionId: '32060',
+				visited: true,
+				color: 'red',
+			})
+			if (count) {
+				const last = [...f.user('a').places.values()].at(-1)!
+				last.visits = Array.from({ length: 100 }, (_, i) => ({
+					...visit,
+					id: `visit-${i}`,
+					inTimeline: i % 2 === 0,
+				}))
+			}
+			const snapshot = await fetchCloudSnapshot(
+				f.api('a'),
+				index,
+				new AbortController().signal,
+			)
+			assert.equal(f.calls.length, expected)
+			assert.ok(f.calls.every(c => c.route === '/travel-snapshot'))
+			assert.deepEqual(snapshot.items, [...f.user('a').places.values()])
+			assert.deepEqual(snapshot.record.visitedDistrictIds, ['32060'])
+			assert.deepEqual(snapshot.record.regionColors, { '32060': 'red' })
+		})
+	}
+})
+
+test('손상·누락·중복·페이지 불일치 응답은 기존 계정 캐시를 보존하며 읽기 전용으로 실패한다', async t => {
+	const corruptions: [string, (page: SnapshotResponse) => unknown][] = [
+		['응답 누락', () => null],
+		['장소 배열 누락', page => ({ ...page, data: { regions: [] } })],
+		[
+			'지역 배열 누락',
+			page => ({ ...page, data: { places: page.data.places } }),
+		],
+		[
+			'total 문자열',
+			page => ({ ...page, pagination: { ...page.pagination, total: '51' } }),
+		],
+		[
+			'total 음수',
+			page => ({ ...page, pagination: { ...page.pagination, total: -1 } }),
+		],
+		[
+			'total 200 초과',
+			page => ({ ...page, pagination: { ...page.pagination, total: 201 } }),
+		],
+		[
+			'잘못된 offset',
+			page => ({ ...page, pagination: { ...page.pagination, offset: 1 } }),
+		],
+		[
+			'잘못된 limit',
+			page => ({ ...page, pagination: { ...page.pagination, limit: 100 } }),
+		],
+		[
+			'잘린 페이지',
+			page => ({
+				...page,
+				data: { ...page.data, places: page.data.places.slice(1) },
+			}),
+		],
+		[
+			'페이지 개수 초과',
+			page => ({
+				...page,
+				data: { ...page.data, places: [...page.data.places, place] },
+			}),
+		],
+		[
+			'방문 배열 누락',
+			page => {
+				delete page.data.places[0].visits
+				return page
+			},
+		],
+		[
+			'방문 배열 손상',
+			page => ({
+				...page,
+				data: {
+					...page.data,
+					places: [{ ...place, visits: null }, ...page.data.places.slice(1)],
+				},
+			}),
+		],
+		[
+			'장소당 방문 100 초과',
+			page => {
+				page.data.places[0].visits = Array.from({ length: 101 }, (_, i) => ({
+					...visit,
+					id: `visit-${i}`,
+				}))
+				return page
+			},
+		],
+		[
+			'방문 중복',
+			page => {
+				page.data.places[0].visits = [visit, visit]
+				return page
+			},
+		],
+		[
+			'방문 날짜 손상',
+			page => {
+				page.data.places[0].visits = [{ ...visit, date: '2026-02-30' }]
+				return page
+			},
+		],
+		[
+			'장소 좌표 손상',
+			page => {
+				page.data.places[0].lat = 999
+				return page
+			},
+		],
+		[
+			'한 페이지 장소 중복',
+			page => {
+				page.data.places[1] = page.data.places[0]
+				return page
+			},
+		],
+		[
+			'페이지 간 장소 중복',
+			page => {
+				if (page.pagination.offset) page.data.places[0].id = 'saved-000'
+				return page
+			},
+		],
+		[
+			'페이지 간 total 변경',
+			page => {
+				if (page.pagination.offset) page.pagination.total = 52
+				return page
+			},
+		],
+		[
+			'페이지 간 지역 변경',
+			page => {
+				if (page.pagination.offset)
+					page.data.regions = [
+						{ regionId: '32060', visited: true, color: null },
+					]
+				return page
+			},
+		],
+		[
+			'지역 행 누락',
+			page => ({ ...page, data: { ...page.data, regions: [null] } }),
+		],
+		[
+			'지역 중복',
+			page => ({
+				...page,
+				data: {
+					...page.data,
+					regions: Array(2).fill({
+						regionId: '32060',
+						visited: true,
+						color: null,
+					}),
+				},
+			}),
+		],
+		[
+			'지역 한도 초과',
+			page => ({
+				...page,
+				data: {
+					...page.data,
+					regions: Array(1001).fill({
+						regionId: '32060',
+						visited: true,
+						color: null,
+					}),
+				},
+			}),
+		],
+	]
+	for (const [name, corrupt] of corruptions) {
+		await t.test(name, async () => {
+			const f = fixture(),
+				storage = memory()
+			f.user('a').places.set(place.id, { ...place, visits: [visit] })
+			const initial = new AccountTravelStore('a', index, f.api('a'), storage)
+			await initial.refresh()
+			const cache = storage.getItem('baro.travel-account.v1.a')
+			f.user('a').places.clear()
+			seedPlaces(f, 51)
+			const store = new AccountTravelStore(
+				'a',
+				index,
+				snapshotApi(f, corrupt),
+				storage,
+			)
+			await store.refresh()
+			assert.equal(store.getSnapshot().connected, false)
+			assert.ok(store.getSnapshot().error)
+			assert.deepEqual(store.getSnapshot().items, initial.getSnapshot().items)
+			assert.equal(storage.getItem('baro.travel-account.v1.a'), cache)
+			assert.ok(await store.savePlace({ ...place, note: '보내지 않는 변경' }))
+			assert.ok(
+				f.calls.every(
+					c => c.route === '/travel-snapshot' && c.method === 'GET',
+				),
+			)
+		})
+	}
+})
+
+test('지역 객체 필드·배열 순서가 달라도 의미가 같은 페이지는 보존한다', async () => {
+	const f = fixture()
+	seedPlaces(f, 51)
+	f.user('a').regions.set('32060', {
+		regionId: '32060',
+		visited: true,
+		color: null,
+	})
+	f.user('a').regions.set('11', {
+		regionId: '11',
+		visited: false,
+		color: 'red',
+	})
+	const snapshot = await fetchCloudSnapshot(
+		snapshotApi(f, page => {
+			if (page.pagination.offset)
+				page.data.regions = page.data.regions
+					.reverse()
+					.map(({ color, visited, regionId }) => ({ color, visited, regionId }))
+			return page
+		}),
+		index,
+		new AbortController().signal,
+	)
+	assert.equal(snapshot.items.length, 51)
+	assert.deepEqual(snapshot.record.visitedDistrictIds, ['32060'])
+	assert.deepEqual(snapshot.record.regionColors, { '11': 'red' })
+})
+
+test('401·403·429·5xx·일반 404·네트워크·JSON 오류는 구 API로 재시도하지 않는다', async t => {
+	const failures: [string, () => Response | Promise<Response>][] = [
+		...[401, 403, 429, 500, 503].map(
+			status =>
+				[
+					String(status),
+					() =>
+						Response.json(
+							{ error: { code: 'NOT_FOUND', message: '실패' } },
+							{ status },
+						),
+				] as [string, () => Response],
+		),
+		[
+			'404 without code',
+			() => Response.json({ error: { message: '없음' } }, { status: 404 }),
+		],
+		[
+			'404 other code',
+			() =>
+				Response.json({ error: { code: 'PLACE_NOT_FOUND' } }, { status: 404 }),
+		],
+		['network', () => Promise.reject(new TypeError('network failure'))],
+		[
+			'JSON',
+			() =>
+				new Response('{broken', {
+					headers: { 'content-type': 'application/json' },
+				}),
+		],
+	]
+	for (const [name, response] of failures) {
+		await t.test(name, async () => {
+			const paths: string[] = []
+			const api = createTravelApiClient(
+				'https://example.test',
+				'public',
+				async () => 'a',
+				async input => {
+					paths.push(new URL(String(input)).pathname)
+					return response()
+				},
+			)
+			await assert.rejects(
+				fetchCloudSnapshot(api, index, new AbortController().signal),
+			)
+			assert.deepEqual(paths, ['/travel-snapshot'])
+		})
+	}
+})
+
+test('첫 페이지 이후 404 NOT_FOUND 또는 실패·중단이 나도 구 API 재시도와 부분 캐시 저장을 하지 않는다', async t => {
+	for (const kind of ['not-found', 'server', 'network', 'abort']) {
+		await t.test(kind, async () => {
+			const f = fixture(),
+				storage = memory(),
+				controller = new AbortController()
+			f.user('a').places.set(place.id, { ...place, visits: [visit] })
+			const initial = new AccountTravelStore('a', index, f.api('a'), storage)
+			await initial.refresh()
+			const cache = storage.getItem('baro.travel-account.v1.a')
+			f.user('a').places.clear()
+			seedPlaces(f, 51)
+			let secondStarted = false
+			const api = createTravelApiClient(
+				'https://example.supabase.co/functions/v1/travel-api',
+				'test-public-key',
+				async () => 'a',
+				async (input, init) => {
+					if (new URL(String(input)).searchParams.get('offset') === '50') {
+						secondStarted = true
+						if (kind === 'network') throw new TypeError('network failure')
+						if (kind === 'abort') {
+							controller.abort()
+							// Return a complete response even when a transport ignores cancellation.
+							return f.fetcher(input, init)
+						}
+						return Response.json(
+							{ error: { code: 'NOT_FOUND' } },
+							{ status: kind === 'not-found' ? 404 : 503 },
+						)
+					}
+					return f.fetcher(input, init)
+				},
+			)
+			// AccountTravelStore owns its AbortController; route its signal through
+			// this external cancellation as well, like the real client transport.
+			const cancellable: TravelApi = {
+				request: (path, method, body, signal) =>
+					api.request(
+						path,
+						method,
+						body,
+						AbortSignal.any([controller.signal, ...(signal ? [signal] : [])]),
+					),
+			}
+			const store = new AccountTravelStore('a', index, cancellable, storage)
+			await store.refresh()
+			assert.equal(secondStarted, true)
+			assert.equal(store.getSnapshot().connected, false)
+			assert.deepEqual(store.getSnapshot().items, initial.getSnapshot().items)
+			assert.equal(storage.getItem('baro.travel-account.v1.a'), cache)
+			assert.ok(f.calls.every(c => c.route === '/travel-snapshot'))
+		})
+	}
+})
+
+test('오류 코드를 보존하며 취소된 미지원 요청은 fallback capability를 기억하지 않는다', async () => {
+	const f = fixture({ legacy: true }),
+		controller = new AbortController()
+	let cancel = true
+	const api = createTravelApiClient(
+		'https://example.supabase.co/functions/v1/travel-api',
+		'test-public-key',
+		async () => 'a',
+		async (input, init) => {
+			const response = await f.fetcher(input, init)
+			if (cancel) controller.abort()
+			return response
+		},
+	)
+	await assert.rejects(fetchCloudSnapshot(api, index, controller.signal), {
+		name: 'AbortError',
+	})
+	cancel = false
+	await fetchCloudSnapshot(api, index, new AbortController().signal)
+	assert.equal(f.calls.filter(c => c.route === '/travel-snapshot').length, 2)
+	await assert.rejects(
+		api.request('/travel-snapshot'),
+		error =>
+			error instanceof TravelApiError &&
+			error.status === 404 &&
+			error.code === 'NOT_FOUND',
+	)
+})
 
 test('로그인 계정별 캐시를 분리하고 손상·다른 계정·다른 경계 캐시는 서버로 업로드하지 않는다', async () => {
 	const storage = memory(),
@@ -426,18 +873,25 @@ test('계정 전환·언마운트 뒤 늦게 완료된 응답을 무시하고 �
 	assert.equal(f.calls.length, count)
 })
 
-test('100개씩 페이지를 읽고 방문 조회 동시 요청은 4개로 제한한다', async () => {
-	const f = fixture()
+test('이전 API만 지원하면 클라이언트마다 한 번 확인한 뒤 100개 페이지와 최대 4개 방문 조회를 사용한다', async () => {
+	const f = fixture({ legacy: true })
 	for (let i = 0; i < 105; i++)
 		f.user('a').places.set(`saved-${i}`, { ...place, id: `saved-${i}` })
+	const api = f.api('a')
 	const result = await fetchCloudSnapshot(
-		f.api('a'),
+		api,
 		index,
 		new AbortController().signal,
 	)
 	assert.equal(result.items.length, 105)
 	assert.equal(f.calls.filter(c => c.route === '/places').length, 2)
 	assert.ok(f.peak() <= 4)
+	await fetchCloudSnapshot(api, index, new AbortController().signal)
+	assert.equal(f.calls.filter(c => c.route === '/travel-snapshot').length, 1)
+	await fetchCloudSnapshot(f.api('b'), index, new AbortController().signal)
+	assert.equal(f.calls.filter(c => c.route === '/travel-snapshot').length, 2)
+	await fetchCloudSnapshot(f.api('a'), index, new AbortController().signal)
+	assert.equal(f.calls.filter(c => c.route === '/travel-snapshot').length, 3)
 })
 
 test('이관되지 않은 지역과 미래 형식의 가져오기 메타데이터는 원본을 덮어쓰거나 부분 업로드하지 않는다', async () => {

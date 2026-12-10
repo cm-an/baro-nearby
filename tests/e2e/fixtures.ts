@@ -206,3 +206,48 @@ export async function holdWrites(page: Page, key: string) {
 		},
 	}
 }
+
+export async function seedAccount(context: BrowserContext) {
+	const owner = '11111111-1111-4111-8111-111111111111'
+	const session = {
+		access_token: [
+			Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString(
+				'base64url',
+			),
+			Buffer.from(
+				JSON.stringify({
+					sub: owner,
+					exp: Math.floor(Date.now() / 1000) + 3600,
+					aud: 'authenticated',
+					role: 'authenticated',
+				}),
+			).toString('base64url'),
+			'fixture-signature',
+		].join('.'),
+		refresh_token: 'browser-fixture-refresh-only',
+		expires_in: 3600,
+		expires_at: Math.floor(Date.now() / 1000) + 3600,
+		token_type: 'bearer',
+		user: {
+			id: owner,
+			aud: 'authenticated',
+			role: 'authenticated',
+			created_at: '2026-01-01T00:00:00.000Z',
+			app_metadata: { provider: 'kakao', providers: ['kakao'] },
+			user_metadata: { nickname: '브라우저 테스트 계정' },
+		},
+	}
+	await context.addInitScript(
+		({ base, session }) => {
+			if (
+				location.origin !== base ||
+				localStorage.getItem('baro.browser-auth-fixture.v1')
+			)
+				return
+			localStorage.setItem('baro.auth.v1', JSON.stringify(session))
+			localStorage.setItem('baro.browser-auth-fixture.v1', '1')
+		},
+		{ base: origin, session },
+	)
+	return owner
+}
