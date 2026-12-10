@@ -1,55 +1,75 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { BRAND_GROUPS_KEY, type BrandGroup } from '../model/brandGroups'
 import {
-	BRAND_GROUPS_KEY,
-	restoreBrandGroups,
-	serializeBrandGroups,
-	upsertBrandGroup,
-	type BrandGroup,
-} from '../model/brandGroups'
+	createGuestBrandGroupsStore,
+	saveGuestBrandGroup,
+	removeGuestBrandGroup,
+} from '../model/guestSearchStorage'
+import {
+	browserGuestStorageLock,
+	type GuestStorageSnapshot,
+} from '../model/guestTravelStorage'
 
+type Store = ReturnType<typeof createGuestBrandGroupsStore>
 export function useBrandGroups() {
-	const [items, setItems] = useState<BrandGroup[]>([])
-	const [ready, setReady] = useState(false)
-	const [storageAvailable, setStorageAvailable] = useState(true)
-	const current = useRef(items)
+	const [snapshot, setSnapshot] = useState<GuestStorageSnapshot<BrandGroup[]>>({
+		value: [],
+		ready: false,
+		readOnly: false,
+		warning: '',
+	})
+	const store = useRef<Store | null>(null)
 	useEffect(() => {
-		try {
-			current.current = restoreBrandGroups(
-				localStorage.getItem(BRAND_GROUPS_KEY),
-			)
-			setItems(current.current)
-		} catch {
-			setStorageAvailable(false)
+		const active = createGuestBrandGroupsStore({
+			readRaw: key => localStorage.getItem(key),
+			writeRaw: (key, raw) => localStorage.setItem(key, raw),
+			withLock: browserGuestStorageLock(),
+		})
+		store.current = active
+		const update = () => setSnapshot(active.getSnapshot())
+		const unsubscribe = active.subscribe(update)
+		active.refresh()
+		update()
+		const onStorage = (event: StorageEvent) => {
+			if (event.storageArea && event.storageArea !== localStorage) return
+			if (event.key === BRAND_GROUPS_KEY || event.key === null) active.refresh()
 		}
-		setReady(true)
+		window.addEventListener('storage', onStorage)
+		return () => {
+			unsubscribe()
+			window.removeEventListener('storage', onStorage)
+		}
 	}, [])
-	function persist(next: BrandGroup[]) {
-		current.current = next
-		setItems(next)
-		try {
-			localStorage.setItem(BRAND_GROUPS_KEY, serializeBrandGroups(next))
-			setStorageAvailable(true)
-			return true
-		} catch {
-			setStorageAvailable(false)
-			return false
-		}
-	}
 	return {
-		items,
-		ready,
-		storageAvailable,
-		save(
+		items: snapshot.value,
+		ready: snapshot.ready,
+		readOnly: snapshot.readOnly,
+		warning: snapshot.warning,
+		storageAvailable: !snapshot.memoryOnly,
+		async save(
 			value: BrandGroup,
-		): { group: BrandGroup; persisted: boolean } | { error: string } {
-			if (!ready) return { error: '브랜드 묶음을 불러온 후 다시 시도해주세요.' }
+			original?: BrandGroup | null,
+		): Promise<
+			| { group: BrandGroup; persisted: boolean; message: string }
+			| { error: string }
+		> {
+			const active = store.current
+			if (!active)
+				return { error: '브랜드 묶음을 불러온 후 다시 시도해주세요.' }
+			const baseline =
+				original === undefined
+					? snapshot.value.find(item => item.id === value.id) || null
+					: original
 			try {
-				const next = upsertBrandGroup(current.current, value)
+				const error = await active.update(saveGuestBrandGroup(value, baseline))
+				if (error) return { error }
+				const state = active.getSnapshot()
 				return {
-					group: next.find(item => item.id === value.id)!,
-					persisted: persist(next),
+					group: state.value.find(item => item.id === value.id)!,
+					persisted: !state.memoryOnly,
+					message: state.warning,
 				}
 			} catch (error) {
 				return {
@@ -60,8 +80,16 @@ export function useBrandGroups() {
 				}
 			}
 		},
-		remove(id: string) {
-			return ready && persist(current.current.filter(item => item.id !== id))
+		async remove(
+			id: string,
+		): Promise<{ persisted: boolean; message: string } | { error: string }> {
+			const active = store.current
+			if (!active)
+				return { error: '브랜드 묶음을 불러온 후 다시 시도해주세요.' }
+			const error = await active.update(removeGuestBrandGroup(id))
+			if (error) return { error }
+			const state = active.getSnapshot()
+			return { persisted: !state.memoryOnly, message: state.warning }
 		},
 	}
 }

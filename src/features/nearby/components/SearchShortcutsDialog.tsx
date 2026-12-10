@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
@@ -12,10 +12,15 @@ type Props = {
 	create: boolean
 	canSaveCurrent: boolean
 	storageAvailable: boolean
+	readOnly: boolean
+	warning: string
 	summary: (item: SearchShortcut) => string
-	onSave: (item: SearchShortcut) => string | null
+	onSave: (
+		item: SearchShortcut,
+		original: SearchShortcut | null,
+	) => Promise<string | null>
 	onChoose: (item: SearchShortcut) => void
-	onRemove: (id: string) => void
+	onRemove: (id: string) => Promise<string | null>
 	onClose: () => void
 }
 
@@ -24,6 +29,9 @@ export default function SearchShortcutsDialog(props: Props) {
 		props.create ? { ...props.current, id: crypto.randomUUID() } : null,
 	)
 	const [message, setMessage] = useState('')
+	const original = useRef<SearchShortcut | null>(null)
+	const pending = useRef(false)
+	const [busy, setBusy] = useState(false)
 	const [confirmDelete, setConfirmDelete] = useState(false)
 	const { register, handleSubmit, reset, setFocus } = useForm<{ name: string }>(
 		{ defaultValues: { name: props.create ? props.current.name : '' } },
@@ -31,9 +39,12 @@ export default function SearchShortcutsDialog(props: Props) {
 	useEffect(() => {
 		if (draft) setFocus('name')
 	}, [draft, setFocus])
-	const editing = !!draft && props.items.some(item => item.id === draft.id)
+	const editing = !!original.current
 	function start(item?: SearchShortcut) {
-		const next = item || { ...props.current, id: crypto.randomUUID() }
+		original.current = item ? structuredClone(item) : null
+		const next = item
+			? structuredClone(item)
+			: { ...props.current, id: crypto.randomUUID() }
 		reset({ name: next.name })
 		setMessage('')
 		setConfirmDelete(false)
@@ -50,20 +61,31 @@ export default function SearchShortcutsDialog(props: Props) {
 			}
 			kicker='자주 쓰는 조건을 한 번에'
 			className='shortcuts-dialog'
-			onClose={props.onClose}
+			onClose={() => {
+				if (!pending.current) props.onClose()
+			}}
 			footer={
-				props.storageAvailable
-					? '검색 조합은 이 브라우저에만 보관돼요.'
-					: '기기에 저장할 수 없어 이번 방문에서만 유지돼요.'
+				props.readOnly
+					? props.warning
+					: props.storageAvailable
+						? '검색 조합은 이 브라우저에만 보관돼요.'
+						: '기기에 저장할 수 없어 이번 방문에서만 유지돼요.'
 			}
 		>
 			<div className='shortcuts-dialog-content'>
+				{props.readOnly && (
+					<p className='location-error' role='alert'>
+						{props.warning}
+					</p>
+				)}
 				{draft ? (
 					<>
 						<button
 							className='text-button shortcut-back'
+							disabled={busy}
 							onClick={() => {
 								setDraft(null)
+								original.current = null
 								setMessage('')
 								setConfirmDelete(false)
 							}}
@@ -84,6 +106,7 @@ export default function SearchShortcutsDialog(props: Props) {
 						{editing && props.canSaveCurrent && (
 							<button
 								className='shortcut-replace'
+								disabled={busy || props.readOnly}
 								onClick={() => {
 									setDraft({ ...props.current, id: draft.id, name: draft.name })
 									setMessage('')
@@ -94,14 +117,26 @@ export default function SearchShortcutsDialog(props: Props) {
 						)}
 						<form
 							className='location-name-form'
-							onSubmit={handleSubmit(({ name }) => {
-								const error = props.onSave({ ...draft, name })
-								if (error) setMessage(error)
+							onSubmit={handleSubmit(async ({ name }) => {
+								if (pending.current || props.readOnly) return
+								pending.current = true
+								setBusy(true)
+								try {
+									const error = await props.onSave(
+										{ ...draft, name },
+										original.current,
+									)
+									if (error) setMessage(error)
+								} finally {
+									pending.current = false
+									setBusy(false)
+								}
 							})}
 						>
 							<label htmlFor='shortcut-name'>검색 조합 이름</label>
 							<input
 								id='shortcut-name'
+								disabled={busy || props.readOnly}
 								maxLength={20}
 								placeholder='예: 회사 편의점'
 								autoComplete='off'
@@ -114,7 +149,11 @@ export default function SearchShortcutsDialog(props: Props) {
 									{message}
 								</p>
 							)}
-							<button type='submit' className='location-save-button'>
+							<button
+								type='submit'
+								className='location-save-button'
+								disabled={busy || props.readOnly}
+							>
 								{editing ? '변경 내용 저장' : '검색 조합 저장'}
 							</button>
 						</form>
@@ -122,6 +161,7 @@ export default function SearchShortcutsDialog(props: Props) {
 							(!confirmDelete ? (
 								<button
 									className='text-button location-delete'
+									disabled={busy || props.readOnly}
 									onClick={() => setConfirmDelete(true)}
 								>
 									이 검색 조합 삭제
@@ -133,13 +173,32 @@ export default function SearchShortcutsDialog(props: Props) {
 									aria-label='검색 조합 삭제 확인'
 								>
 									<p>‘{draft.name}’ 검색 조합을 삭제할까요?</p>
-									<button onClick={() => setConfirmDelete(false)}>취소</button>
 									<button
-										onClick={() => {
-											props.onRemove(draft.id)
-											setDraft(null)
-											setConfirmDelete(false)
-											setMessage('')
+										disabled={busy}
+										onClick={() => setConfirmDelete(false)}
+									>
+										취소
+									</button>
+									<button
+										disabled={busy || props.readOnly}
+										onClick={async () => {
+											if (pending.current || props.readOnly) return
+											pending.current = true
+											setBusy(true)
+											try {
+												const error = await props.onRemove(draft.id)
+												if (error) {
+													setMessage(error)
+													return
+												}
+												original.current = null
+												setDraft(null)
+												setConfirmDelete(false)
+												setMessage('')
+											} finally {
+												pending.current = false
+												setBusy(false)
+											}
 										}}
 									>
 										삭제하기
@@ -151,7 +210,7 @@ export default function SearchShortcutsDialog(props: Props) {
 					<>
 						<button
 							className='shortcut-create'
-							disabled={!props.canSaveCurrent}
+							disabled={!props.canSaveCurrent || props.readOnly}
 							onClick={() => start()}
 						>
 							<Icon name='plus' />
@@ -180,6 +239,7 @@ export default function SearchShortcutsDialog(props: Props) {
 								<button
 									className='text-button'
 									aria-label={`${item.name} 검색 조합 수정`}
+									disabled={props.readOnly}
 									onClick={() => start(item)}
 								>
 									수정

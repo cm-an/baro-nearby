@@ -807,7 +807,11 @@ function NearbyContent({
 											})}
 											<button
 												className='shortcut-tile shortcut-add'
-												disabled={!shortcuts.ready || !!focusedPlace}
+												disabled={
+													!shortcuts.ready ||
+													shortcuts.readOnly ||
+													!!focusedPlace
+												}
 												onClick={() => openShortcuts(true)}
 												aria-label='현재 검색 조건으로 조합 저장'
 											>
@@ -848,7 +852,7 @@ function NearbyContent({
 											<button
 												className='favorite add'
 												aria-label='새 브랜드 묶음 만들기'
-												disabled={!groups.ready}
+												disabled={!groups.ready || groups.readOnly}
 												onClick={() => openGroups(true)}
 											>
 												<span className='brand-mark'>
@@ -893,14 +897,16 @@ function NearbyContent({
 							</div>
 						</div>
 					</section>
-					{!shortcuts.storageAvailable && (
+					{(shortcuts.readOnly || !shortcuts.storageAvailable) && (
 						<p className='result-status' role='status'>
-							검색 조합을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.
+							{shortcuts.warning ||
+								'검색 조합을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.'}
 						</p>
 					)}
-					{!groups.storageAvailable && (
+					{(groups.readOnly || !groups.storageAvailable) && (
 						<p className='result-status' role='status'>
-							브랜드 묶음을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.
+							{groups.warning ||
+								'브랜드 묶음을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.'}
 						</p>
 					)}
 					{!preferences.storageAvailable && (
@@ -1185,26 +1191,27 @@ function NearbyContent({
 					categories={catalog.catalog.categories}
 					create={creatingGroup}
 					storageAvailable={groups.storageAvailable}
+					readOnly={groups.readOnly}
+					warning={groups.warning}
 					catalogStale={catalog.stale}
 					onRetryCatalog={catalog.retry}
 					onChoose={chooseGroup}
-					onSave={item => {
-						const saved = groups.save(item)
+					onSave={async (item, original) => {
+						const saved = await groups.save(item, original)
 						if ('error' in saved) return saved.error
 						chooseGroup(saved.group)
-						if (!saved.persisted)
-							notify(
-								'브랜드 묶음을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.',
-							)
+						if (!saved.persisted) notify(saved.message)
 						return null
 					}}
-					onRemove={id => {
-						const persisted = groups.remove(id)
+					onRemove={async id => {
+						const result = await groups.remove(id)
+						if ('error' in result) return result.error
 						notify(
-							persisted
+							result.persisted
 								? '브랜드 묶음을 삭제했어요. 현재 검색과 저장한 검색 조합은 유지돼요.'
-								: '기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.',
+								: result.message,
 						)
+						return null
 					}}
 					onClose={() => setModal(null)}
 				/>
@@ -1216,10 +1223,12 @@ function NearbyContent({
 					create={creatingShortcut}
 					canSaveCurrent={!focusedPlace && shortcuts.ready}
 					storageAvailable={shortcuts.storageAvailable}
+					readOnly={shortcuts.readOnly}
+					warning={shortcuts.warning}
 					summary={summary}
 					onChoose={chooseShortcut}
-					onSave={item => {
-						const error = shortcuts.save(item)
+					onSave={async (item, original) => {
+						const error = await shortcuts.save(item, original)
 						if (!error) {
 							setFavoriteSection('shortcuts')
 							setModal(null)

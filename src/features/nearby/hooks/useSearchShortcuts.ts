@@ -3,50 +3,73 @@
 import { useEffect, useRef, useState } from 'react'
 import {
 	SEARCH_SHORTCUTS_KEY,
-	restoreSearchShortcuts,
-	serializeSearchShortcuts,
-	upsertSearchShortcut,
 	type SearchShortcut,
 } from '../model/searchShortcuts'
+import {
+	createGuestSearchShortcutsStore,
+	saveGuestSearchShortcut,
+	removeGuestSearchShortcut,
+} from '../model/guestSearchStorage'
+import {
+	browserGuestStorageLock,
+	type GuestStorageSnapshot,
+} from '../model/guestTravelStorage'
 
+type Store = ReturnType<typeof createGuestSearchShortcutsStore>
 export function useSearchShortcuts(notify: (message: string) => void) {
-	const [items, setItems] = useState<SearchShortcut[]>([])
-	const [ready, setReady] = useState(false)
-	const [storageAvailable, setStorageAvailable] = useState(true)
-	const current = useRef(items)
+	const [snapshot, setSnapshot] = useState<
+		GuestStorageSnapshot<SearchShortcut[]>
+	>({ value: [], ready: false, readOnly: false, warning: '' })
+	const store = useRef<Store | null>(null)
 	useEffect(() => {
-		try {
-			current.current = restoreSearchShortcuts(
-				localStorage.getItem(SEARCH_SHORTCUTS_KEY),
-			)
-			setItems(current.current)
-		} catch {
-			setStorageAvailable(false)
+		const active = createGuestSearchShortcutsStore({
+			readRaw: key => localStorage.getItem(key),
+			writeRaw: (key, raw) => localStorage.setItem(key, raw),
+			withLock: browserGuestStorageLock(),
+		})
+		store.current = active
+		const update = () => setSnapshot(active.getSnapshot())
+		const unsubscribe = active.subscribe(update)
+		active.refresh()
+		update()
+		const onStorage = (event: StorageEvent) => {
+			if (event.storageArea && event.storageArea !== localStorage) return
+			if (event.key === SEARCH_SHORTCUTS_KEY || event.key === null)
+				active.refresh()
 		}
-		setReady(true)
+		window.addEventListener('storage', onStorage)
+		return () => {
+			unsubscribe()
+			window.removeEventListener('storage', onStorage)
+		}
 	}, [])
-	function persist(next: SearchShortcut[], message: string) {
-		current.current = next
-		setItems(next)
-		try {
-			localStorage.setItem(SEARCH_SHORTCUTS_KEY, serializeSearchShortcuts(next))
-			setStorageAvailable(true)
-			notify(message)
-		} catch {
-			setStorageAvailable(false)
-			notify('검색 조합을 기기에 저장하지 못했어요. 이번 방문에서만 유지돼요.')
-		}
-	}
 	return {
-		items,
-		ready,
-		storageAvailable,
-		save(item: SearchShortcut): string | null {
-			if (!ready) return '검색 조합을 불러온 후 다시 시도해주세요.'
+		items: snapshot.value,
+		ready: snapshot.ready,
+		readOnly: snapshot.readOnly,
+		warning: snapshot.warning,
+		storageAvailable: !snapshot.memoryOnly,
+		async save(
+			item: SearchShortcut,
+			original?: SearchShortcut | null,
+		): Promise<string | null> {
+			const active = store.current
+			if (!active) return '검색 조합을 불러온 후 다시 시도해주세요.'
+			const baseline =
+				original === undefined
+					? snapshot.value.find(value => value.id === item.id) || null
+					: original
 			try {
-				persist(
-					upsertSearchShortcut(current.current, item),
-					`${item.name} 검색 조합을 저장했어요`,
+				const error = await active.update(
+					saveGuestSearchShortcut(item, baseline),
+				)
+				if (error) return error
+				const state = active.getSnapshot()
+				const saved = state.value.find(value => value.id === item.id)!
+				notify(
+					state.memoryOnly
+						? state.warning
+						: `${saved.name} 검색 조합을 저장했어요`,
 				)
 				return null
 			} catch (error) {
@@ -55,12 +78,14 @@ export function useSearchShortcuts(notify: (message: string) => void) {
 					: '검색 조건을 확인해주세요.'
 			}
 		},
-		remove(id: string) {
-			if (!ready) return
-			persist(
-				current.current.filter(item => item.id !== id),
-				'검색 조합을 삭제했어요',
-			)
+		async remove(id: string): Promise<string | null> {
+			const active = store.current
+			if (!active) return '검색 조합을 불러온 후 다시 시도해주세요.'
+			const error = await active.update(removeGuestSearchShortcut(id))
+			if (error) return error
+			const state = active.getSnapshot()
+			notify(state.memoryOnly ? state.warning : '검색 조합을 삭제했어요')
+			return null
 		},
 	}
 }

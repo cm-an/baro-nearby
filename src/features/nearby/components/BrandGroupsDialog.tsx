@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import Modal from '@components/Modal'
 import Icon from '@components/Icon'
@@ -18,11 +18,16 @@ type Props = {
 	categories: Category[]
 	create: boolean
 	storageAvailable: boolean
+	readOnly: boolean
+	warning: string
 	catalogStale: boolean
 	onRetryCatalog: () => void
-	onSave: (group: BrandGroup) => string | null
+	onSave: (
+		group: BrandGroup,
+		original: BrandGroup | null,
+	) => Promise<string | null>
 	onChoose: (group: BrandGroup) => void
-	onRemove: (id: string) => void
+	onRemove: (id: string) => Promise<string | null>
 	onClose: () => void
 }
 
@@ -33,6 +38,9 @@ export default function BrandGroupsDialog(props: Props) {
 	const [selected, setSelected] = useState<Brand[]>([])
 	const [category, setCategory] = useState('all')
 	const [message, setMessage] = useState('')
+	const original = useRef<BrandGroup | null>(null)
+	const pending = useRef(false)
+	const [busy, setBusy] = useState(false)
 	const [confirmDelete, setConfirmDelete] = useState(false)
 	const { register, control, reset, handleSubmit, setFocus } = useForm<{
 		name: string
@@ -42,7 +50,7 @@ export default function BrandGroupsDialog(props: Props) {
 		.normalize('NFC')
 		.trim()
 		.toLowerCase()
-	const editing = props.items.find(item => item.id === id)
+	const editing = original.current
 	const available = props.brands.filter(
 		brand =>
 			(category === 'all' || brand.category === category) &&
@@ -55,6 +63,7 @@ export default function BrandGroupsDialog(props: Props) {
 		if (id) setFocus('name')
 	}, [id, setFocus])
 	function start(group?: BrandGroup) {
+		original.current = group ? structuredClone(group) : null
 		reset({ name: group?.name || '', query: '' })
 		setSelected(group ? resolveBrandGroup(group, props.brands).brands : [])
 		setCategory('all')
@@ -63,6 +72,7 @@ export default function BrandGroupsDialog(props: Props) {
 		setId(group?.id || crypto.randomUUID())
 	}
 	function toggle(brand: Brand) {
+		if (busy || props.readOnly) return
 		setMessage('')
 		if (selected.some(item => item.id === brand.id))
 			setSelected(selected.filter(item => item.id !== brand.id))
@@ -81,26 +91,47 @@ export default function BrandGroupsDialog(props: Props) {
 			}
 			kicker='원하는 브랜드만 함께 찾기'
 			className='brand-groups-dialog'
-			onClose={props.onClose}
+			onClose={() => {
+				if (!pending.current) props.onClose()
+			}}
 			footer={
-				props.storageAvailable
-					? '현재 위치·반경에서 검색해요. 이 브라우저에만 저장돼요.'
-					: '기기에 저장할 수 없어 이번 방문에서만 유지돼요.'
+				props.readOnly
+					? props.warning
+					: props.storageAvailable
+						? '현재 위치·반경에서 검색해요. 이 브라우저에만 저장돼요.'
+						: '기기에 저장할 수 없어 이번 방문에서만 유지돼요.'
 			}
 		>
 			<div className='brand-groups-content'>
+				{props.readOnly && (
+					<p className='location-error' role='alert'>
+						{props.warning}
+					</p>
+				)}
 				{id ? (
 					<form
 						className='brand-group-editor'
-						onSubmit={handleSubmit(({ name }) => {
-							const error = props.onSave({ id, name, brands: selected })
-							if (error) setMessage(error)
+						onSubmit={handleSubmit(async ({ name }) => {
+							if (pending.current || props.readOnly) return
+							pending.current = true
+							setBusy(true)
+							try {
+								const error = await props.onSave(
+									{ id, name, brands: selected },
+									original.current,
+								)
+								if (error) setMessage(error)
+							} finally {
+								pending.current = false
+								setBusy(false)
+							}
 						})}
 					>
 						<div className='group-name-field location-name-form'>
 							<label htmlFor='brand-group-name'>묶음 이름</label>
 							<input
 								id='brand-group-name'
+								disabled={busy || props.readOnly}
 								maxLength={20}
 								autoComplete='off'
 								placeholder='예: 내가 좋아하는 카페'
@@ -115,6 +146,7 @@ export default function BrandGroupsDialog(props: Props) {
 										key={brand.id}
 										onClick={() => toggle(brand)}
 										aria-label={`${brand.name} 선택 해제`}
+										disabled={busy || props.readOnly}
 									>
 										{brand.name}
 										<Icon name='close' className='small' />
@@ -174,6 +206,7 @@ export default function BrandGroupsDialog(props: Props) {
 											checked={selected.some(item => item.id === brand.id)}
 											onChange={() => toggle(brand)}
 											aria-label={`${brand.name} 선택`}
+											disabled={busy || props.readOnly}
 										/>
 										<BrandMark brand={brand} />
 										<span>{brand.name}</span>
@@ -198,7 +231,11 @@ export default function BrandGroupsDialog(props: Props) {
 							<span>
 								{selected.length}/{MAX_GROUP_BRANDS}개 선택
 							</span>
-							<button type='submit' className='location-save-button'>
+							<button
+								type='submit'
+								className='location-save-button'
+								disabled={busy || props.readOnly}
+							>
 								저장하고 검색
 							</button>
 						</div>
@@ -207,6 +244,7 @@ export default function BrandGroupsDialog(props: Props) {
 								<button
 									type='button'
 									className='text-button group-delete'
+									disabled={busy || props.readOnly}
 									onClick={() => setConfirmDelete(true)}
 								>
 									이 브랜드 묶음 삭제
@@ -221,16 +259,34 @@ export default function BrandGroupsDialog(props: Props) {
 										‘{editing.name}’ 묶음을 삭제할까요? 저장한 검색 조합은
 										유지돼요.
 									</p>
-									<button type='button' onClick={() => setConfirmDelete(false)}>
+									<button
+										type='button'
+										disabled={busy}
+										onClick={() => setConfirmDelete(false)}
+									>
 										취소
 									</button>
 									<button
 										type='button'
-										onClick={() => {
-											props.onRemove(editing.id)
-											setId(null)
-											setConfirmDelete(false)
-											setMessage('')
+										disabled={busy || props.readOnly}
+										onClick={async () => {
+											if (pending.current || props.readOnly) return
+											pending.current = true
+											setBusy(true)
+											try {
+												const error = await props.onRemove(editing.id)
+												if (error) {
+													setMessage(error)
+													return
+												}
+												original.current = null
+												setId(null)
+												setConfirmDelete(false)
+												setMessage('')
+											} finally {
+												pending.current = false
+												setBusy(false)
+											}
 										}}
 									>
 										삭제하기
@@ -240,7 +296,11 @@ export default function BrandGroupsDialog(props: Props) {
 					</form>
 				) : (
 					<div className='group-manager'>
-						<button className='shortcut-create' onClick={() => start()}>
+						<button
+							className='shortcut-create'
+							disabled={props.readOnly}
+							onClick={() => start()}
+						>
 							<Icon name='plus' />새 브랜드 묶음 만들기
 						</button>
 						{!props.items.length && (
@@ -264,6 +324,7 @@ export default function BrandGroupsDialog(props: Props) {
 								<button
 									className='text-button'
 									aria-label={`${item.name} 브랜드 묶음 수정`}
+									disabled={props.readOnly}
 									onClick={() => start(item)}
 								>
 									수정
