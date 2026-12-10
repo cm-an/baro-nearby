@@ -12,7 +12,7 @@
 
 ## 실행
 
-Node.js 22와 pnpm 10을 기준으로 한다.
+Node.js 22.18 이상과 pnpm 10.14.0을 기준으로 한다. `.nvmrc`와 GitHub Actions는 Node.js 22를 사용한다.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -43,6 +43,28 @@ pnpm build:sites
 `out/`에 배포 파일을 생성한다. 이 명령에만 정적 export를 적용하고, 일반 개발 및 빌드는 기존 Next.js 설정을 사용한다. 카카오를 사용하려면 빌드 환경에 `NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY`를 설정한다. 키는 브라우저용 배포 파일에 반영되므로 `out/`과 환경 파일을 Git에 추가하지 않는다.
 
 페이지의 `html`과 `body`에는 `overscroll-behavior-y: none`을 적용해 페이지 끝에서 시작한 세로 제스처가 브라우저의 당겨서 새로고침으로 이어지지 않도록 한다. 목록·드로어·모달의 내부 스크롤과 지도 조작은 기존 설정을 유지한다. 390×844 로컬 화면에서 루트 설정·페이지 높이 유지·모달 목록 스크롤·여행 드로어 열기를 확인했다. 실제 휴대폰의 브라우저 새로고침 제스처는 미검증이며 Safari의 동작 차이는 별도 확인이 필요하다.
+
+## 브라우저 회귀 테스트와 CI
+
+처음에는 잠금 파일 기준으로 개발 의존성과 전용 Chromium을 설치한다.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm test:e2e
+```
+
+`playwright.config.ts`와 `tests/e2e/`는 실제 React 화면을 Chromium의 데스크톱·모바일 화면 크기에서 검사한다. 테스트 서버는 시스템 임시 폴더에 필요한 공개 소스를 복사하고 고정된 모의 공개 설정으로 정적 빌드 한 번을 생성해 `127.0.0.1:4173`에서 제공한다. `.env*`, Git 정보와 사용자 기록은 복사하지 않는다. 기존 프로젝트의 `out/`·`.next/`는 보존하며 테스트 종료 시 테스트 전용 임시 출력만 정리한다. 테스트 포트를 다른 프로그램이 사용 중이면 해당 프로그램을 임의로 종료하지 않는다.
+
+인증·데이터·외부 검색 응답은 테스트 컨텍스트에서 통제한다. 실제 카카오 로그인·Supabase·개인 브라우저 세션이나 운영 키가 필요하지 않다. 브라우저의 실제 UI·Web Locks·storage 이벤트를 검증하는 범위이며, 실제 휴대폰·운영 인증·실제 Supabase 결합 검증과는 구분한다. 보고서·실패 진단은 무시되는 `playwright-report/`, `test-results/`에 기록한다.
+
+회귀 범위는 두 탭의 지역·장소 동시 저장, 다른 탭 변경 후 오래된 폼의 필드 병합·삭제 거절, 위치 저장 Quota 실패·복구 안내, 다른 탭의 로그아웃 시 진행 중 계정 요청 취소·게스트 화면과 캐시 보호, 지역 경로·드로어 키보드 조작의 6가지다. 각 시나리오를 1440×900과 390×844에서 실행해 총 12개를 검사한다. 삭제 검사는 상대 탭의 이벤트 수신과 React 화면 갱신을 기다린 뒤 저장하며, 로그아웃 검사는 실제 요청의 취소 완료와 렌더 경계 뒤의 상태를 확인한다. 취소되지 않고 성공 전달된 오래된 응답까지 이 브라우저 검사가 보장하는 것은 아니다. 테스트는 [`regressions.spec.ts`](../tests/e2e/regressions.spec.ts), 모의 응답과 격리는 [`fixtures.ts`](../tests/e2e/fixtures.ts)에 있다.
+
+[`.github/workflows/ci.yml`](../.github/workflows/ci.yml)은 PR·main push·수동 실행에서 frozen 의존성 설치, 모델 테스트, 타입 검사, Chromium 설치, 브라우저 테스트를 순서대로 실행한다. 브라우저 명령 안에서 정적 빌드를 실행하므로 CI는 별도 빌드를 중복하지 않는다. 권한은 `contents: read`이고 같은 변경의 중복 실행은 취소한다. 실패한 브라우저 진단 파일만 7일 보관하며 환경 파일·정적 배포 출력은 업로드하지 않는다. 자동 배포나 GitHub Secrets는 포함하지 않는다.
+
+실제 GitHub 실행 결과는 [Frontend CI](https://github.com/cm-an/baro-nearby/actions/workflows/ci.yml)에서 해당 소스 커밋의 실행을 확인한다. 로컬 명령 통과와 GitHub runner 성공은 구분한다. 필수 검사로 main 병합을 막는 branch protection 지정은 별도의 저장소 설정이다. Sites·Supabase 배포는 계속 사용자의 명시적 요청으로만 수행한다.
+
+2026-12-10 로컬 Node.js 22.23.5에서 기존 모델 테스트 140개·타입 검사·일반 빌드와 Playwright 1.65.2의 Chromium 브라우저 회귀 12개가 통과했다. frozen lockfile 설치와 새 설정 파일 형식 검사도 통과했다. 브라우저 실행에는 임시 정적 빌드가 포함된다. 브라우저 실행 전후 기존 `out/` 335개와 `.next/BUILD_ID`의 해시가 같았고 테스트용 임시 폴더가 남지 않았다. GitHub Ubuntu runner·Windows와 실제 휴대폰·운영 서비스의 검증 결과는 아니다.
 
 ## 백엔드 프로젝트
 

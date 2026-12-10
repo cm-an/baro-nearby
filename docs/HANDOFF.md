@@ -105,6 +105,10 @@ npx --yes pnpm@10.14.0 check:types
 npx --yes pnpm@10.14.0 build
 ```
 
+브라우저 회귀 테스트는 개발 의존성 설치 후 `pnpm exec playwright install chromium`, `pnpm test:e2e` 순서로 실행한다. 시스템 임시 폴더에서 모의 공개 설정으로 정적 빌드를 만들고 4173 포트의 격리된 브라우저 컨텍스트를 사용한다. 기존 `out/`·`.next/`, `.env*`·개인 세션·실제 계정 기록을 사용하거나 덮지 않는다. 자세한 범위와 진단 파일은 [개발 가이드](DEVELOPMENT.md#브라우저-회귀-테스트와-ci)를 따른다.
+
+`.github/workflows/ci.yml`과 `.nvmrc`는 Node.js 22·pnpm 10.14.0의 PR/main 자동 검증을 준비한다. 모델·타입·정적 앱·브라우저만 검사하고 배포하지 않는다. 로컬 파일 작성과 GitHub Actions 실제 실행, branch protection의 필수 검사 지정은 각각 별도 단계다.
+
 UI·지도 변경은 모바일 화면에서도 확인한다. 계정 테스트는 새 테스트 기록으로 수행하고, 삭제는 승인 후 그 테스트 기록만 대상으로 한다. 기존 사용자의 즐겨찾기·집/회사·여행 기록을 테스트 데이터로 쓰지 않는다.
 
 ## 배포할 때

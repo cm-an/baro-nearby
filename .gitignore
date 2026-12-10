@@ -10,3 +10,5 @@ dist/
 next-env.d.ts
 coverage/
 .hallmark/
+playwright-report/
+test-results/
