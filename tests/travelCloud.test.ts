@@ -57,7 +57,7 @@ function memory() {
 		},
 	}
 }
-function fixture({ legacy = false } = {}) {
+function fixture({ legacy = false, conditionalWrites = true } = {}) {
 	const users = new Map<
 		string,
 		{
@@ -87,8 +87,55 @@ function fixture({ legacy = false } = {}) {
 		calls.push({ owner, route, method })
 		if (fail?.(route, method))
 			return Response.json({ error: { message: '연결 실패' } }, { status: 503 })
-		const body = init?.body ? JSON.parse(String(init.body)) : null
+		let body = init?.body ? JSON.parse(String(init.body)) : null
 		if (body) assert.equal('user_id' in body, false)
+		function guard(current: Record<string, unknown>) {
+			if (!conditionalWrites)
+				return Response.json(
+					{
+						error: {
+							code: 'INVALID_INPUT',
+							message: '지원하지 않는 expected 필드',
+						},
+					},
+					{ status: 400 },
+				)
+			const { expected, ...patch } = body || {}
+			if (!expected)
+				return Response.json(
+					{
+						error: {
+							code: 'PRECONDITION_REQUIRED',
+							message: '원본 비교가 필요해요.',
+						},
+					},
+					{ status: 428 },
+				)
+			assert.deepEqual(Object.keys(expected).sort(), Object.keys(patch).sort())
+			const location = ['address', 'lat', 'lng']
+			const hasLocation = location.some(key => key in patch)
+			const locationMatches =
+				!hasLocation ||
+				location.every(key => current[key] === expected[key]) ||
+				location.every(key => current[key] === patch[key])
+			const mismatch =
+				!locationMatches ||
+				Object.keys(patch).some(
+					key => current[key] !== expected[key] && current[key] !== patch[key],
+				)
+			if (mismatch)
+				return Response.json(
+					{
+						error: {
+							code: 'WRITE_CONFLICT',
+							message: '다른 기기에서 같은 내용을 수정했어요.',
+						},
+					},
+					{ status: 409 },
+				)
+			body = patch
+			return null
+		}
 		const parts = route.split('/').filter(Boolean),
 			id = parts[1],
 			visitId = parts[3]
@@ -121,12 +168,24 @@ function fixture({ legacy = false } = {}) {
 		if (parts[0] === 'regions') {
 			if (method === 'GET')
 				return Response.json({ data: [...state.regions.values()] })
+			const current = state.regions.get(id) || {
+				regionId: id,
+				visited: false,
+				color: null,
+			}
 			if (method === 'DELETE') {
+				body = { visited: false, color: null, expected: body?.expected }
+				const rejected = guard(current)
+				if (rejected) return rejected
 				state.regions.delete(id)
 				return new Response(null, { status: 204 })
 			}
-			state.regions.set(id, { regionId: id, ...body })
-			return Response.json({ data: state.regions.get(id) })
+			const rejected = guard(current)
+			if (rejected) return rejected
+			const next = { ...current, ...body }
+			if (!next.visited && !next.color) state.regions.delete(id)
+			else state.regions.set(id, next)
+			return Response.json({ data: next })
 		}
 		if (!id && method === 'GET') {
 			const all = [...state.places.values()]
@@ -160,6 +219,13 @@ function fixture({ legacy = false } = {}) {
 			}
 			if (method === 'POST' && current) return conflict()
 			if (method === 'PATCH' && !current) return notFound()
+			if (method === 'PATCH') {
+				const rejected = guard({
+					...current,
+					inTimeline: current?.inTimeline !== false,
+				})
+				if (rejected) return rejected
+			}
 			const next = { ...current, ...body, id: visitId || body.id }
 			item.visits = [next, ...visits.filter(v => v.id !== next.id)]
 			return Response.json({ data: next })
@@ -175,6 +241,10 @@ function fixture({ legacy = false } = {}) {
 		}
 		if (method === 'POST' && item) return conflict()
 		if (method === 'PATCH' && !item) return notFound()
+		if (method === 'PATCH') {
+			const rejected = guard(item!)
+			if (rejected) return rejected
+		}
 		const next = { ...item, ...body, id: id || body.id }
 		state.places.set(next.id, next)
 		return Response.json({ data: { ...next, visits: undefined } })
@@ -682,8 +752,8 @@ test('다른 기기에서 추가·수정·삭제한 장소·방문·지역 설�
 
 // Two independent account stores intentionally keep their form-open snapshots.
 // The shared fixture applies PATCH atomically, as the existing backend does.
-async function editingPair() {
-	const f = fixture()
+async function editingPair(options: { conditionalWrites?: boolean } = {}) {
+	const f = fixture(options)
 	f.user('a').places.set(place.id, { ...place, visits: [{ ...visit }] })
 	const requests: { path: string; method: string; body: unknown }[] = []
 	const api = (): TravelApi => {
@@ -701,6 +771,251 @@ async function editingPair() {
 	requests.length = 0
 	return { f, first, second, requests }
 }
+
+test('계정 충돌: 같은 장소·방문 메모의 오래된 편집은 먼저 저장된 내용을 덮지 않는다', async t => {
+	for (const kind of ['place', 'visit'] as const) {
+		await t.test(kind, async () => {
+			const { f, first, second, requests } = await editingPair()
+			const original = structuredClone(second.getSnapshot().items[0])
+			const baseVisit = original.visits![0]
+			const write = (store: AccountTravelStore, note: string) =>
+				kind === 'place'
+					? store.savePlace({ ...original, note }, undefined, original)
+					: store.saveVisit(place.id, { ...baseVisit, note }, baseVisit)
+			assert.equal(await write(first, 'A 기기 먼저 저장'), null)
+			const error = await write(second, 'B 기기 충돌 입력')
+			assert.match(error || '', /다른 기기|충돌/)
+			const saved = f.user('a').places.get(place.id)!
+			assert.equal(
+				kind === 'place' ? saved.note : saved.visits![0].note,
+				'A 기기 먼저 저장',
+			)
+			assert.equal(second.getSnapshot().connected, true)
+			assert.equal(second.getSnapshot().busy, false)
+			assert.equal(
+				kind === 'place'
+					? second.getSnapshot().items[0].note
+					: second.getSnapshot().items[0].visits![0].note,
+				kind === 'place' ? original.note : baseVisit.note,
+			)
+			const afterConflict = requests.length
+			await second.refresh()
+			assert.ok(
+				requests
+					.slice(afterConflict)
+					.every(request => request.method === 'GET'),
+			)
+			assert.match(
+				(await write(second, 'B 기기 충돌 입력')) || '',
+				/다른 기기|충돌/,
+			)
+			const latest = structuredClone(second.getSnapshot().items[0])
+			assert.equal(
+				kind === 'place'
+					? await second.savePlace(
+							{ ...latest, note: '최신 확인 후 새 입력' },
+							undefined,
+							latest,
+						)
+					: await second.saveVisit(
+							place.id,
+							{ ...latest.visits![0], note: '최신 확인 후 새 입력' },
+							latest.visits![0],
+						),
+				null,
+			)
+			const final = f.user('a').places.get(place.id)!
+			assert.equal(
+				kind === 'place' ? final.note : final.visits![0].note,
+				'최신 확인 후 새 입력',
+			)
+		})
+	}
+})
+
+test('계정 충돌: 한 필드가 충돌하면 같은 요청의 다른 변경도 일부 저장하지 않는다', async t => {
+	for (const kind of ['place', 'visit'] as const) {
+		await t.test(kind, async () => {
+			const { f, first, second } = await editingPair()
+			const original = structuredClone(second.getSnapshot().items[0])
+			const baseline = original.visits![0]
+			if (kind === 'place') {
+				assert.equal(
+					await first.savePlace(
+						{ ...original, note: '먼저 쓴 메모' },
+						undefined,
+						original,
+					),
+					null,
+				)
+				assert.ok(
+					await second.savePlace(
+						{ ...original, name: '저장되면 안 되는 이름', note: '충돌 메모' },
+						undefined,
+						original,
+					),
+				)
+				assert.equal(f.user('a').places.get(place.id)?.name, original.name)
+				assert.equal(f.user('a').places.get(place.id)?.note, '먼저 쓴 메모')
+			} else {
+				assert.equal(
+					await first.saveVisit(
+						place.id,
+						{ ...baseline, note: '먼저 쓴 방문 메모' },
+						baseline,
+					),
+					null,
+				)
+				assert.ok(
+					await second.saveVisit(
+						place.id,
+						{
+							...baseline,
+							date: '2026-12-02',
+							note: '충돌 방문 메모',
+							inTimeline: true,
+						},
+						baseline,
+					),
+				)
+				assert.deepEqual(f.user('a').places.get(place.id)?.visits?.[0], {
+					...baseline,
+					note: '먼저 쓴 방문 메모',
+				})
+			}
+		})
+	}
+})
+
+test('계정 충돌: 같은 목표 값의 재시도는 멱등 성공하고 빈 메모 원본도 조건에 포함한다', async () => {
+	const { f, first, second, requests } = await editingPair()
+	const original = structuredClone(second.getSnapshot().items[0])
+	assert.equal(
+		await first.savePlace({ ...original, note: '' }, undefined, original),
+		null,
+	)
+	assert.equal(
+		await second.savePlace({ ...original, note: '' }, undefined, original),
+		null,
+	)
+	await first.refresh()
+	await second.refresh()
+	const empty = structuredClone(first.getSnapshot().items[0])
+	assert.equal(
+		await first.savePlace({ ...empty, note: '빈 값 이후 A' }, undefined, empty),
+		null,
+	)
+	assert.ok(
+		await second.savePlace(
+			{ ...empty, note: '빈 값 이후 B' },
+			undefined,
+			empty,
+		),
+	)
+	assert.deepEqual((requests.at(-1)!.body as { expected: unknown }).expected, {
+		note: '',
+	})
+	assert.equal(f.user('a').places.get(place.id)?.note, '빈 값 이후 A')
+})
+
+test('계정 충돌: 주소·좌표의 일부가 겹쳐도 다른 위치 선택은 하나의 필드로 충돌한다', async () => {
+	const { f, first, second } = await editingPair()
+	const original = structuredClone(second.getSnapshot().items[0])
+	const a = { ...original, address: '겹치는 주소', lng: 129 }
+	const b = { ...a, lat: 39 }
+	assert.equal(await first.savePlace(a, undefined, original), null)
+	assert.ok(await second.savePlace(b, undefined, original))
+	assert.deepEqual(f.user('a').places.get(place.id), {
+		...a,
+		visits: original.visits,
+	})
+	// The whole desired location already present is a safe repeat of the same choice.
+	assert.equal(await second.savePlace(a, undefined, original), null)
+})
+
+test('계정 충돌: 구 API가 expected를 거절하면 보호 없는 PATCH로 전환하지 않는다', async t => {
+	for (const kind of ['place', 'visit', 'region'] as const) {
+		await t.test(kind, async () => {
+			const { f, second, requests } = await editingPair({
+				conditionalWrites: false,
+			})
+			const original = structuredClone(second.getSnapshot().items[0])
+			const error =
+				kind === 'place'
+					? await second.savePlace(
+							{ ...original, note: '구 API에 보내지 않음' },
+							undefined,
+							original,
+						)
+					: kind === 'visit'
+						? await second.saveVisit(
+								place.id,
+								{ ...visit, note: '구 API에 보내지 않음' },
+								visit,
+							)
+						: await second.saveRecord(
+								toggleTravelMapVisit(
+									second.getSnapshot().record,
+									index,
+									'32060',
+								),
+							)
+			assert.ok(error)
+			assert.equal(
+				requests.filter(request => request.method !== 'GET').length,
+				1,
+			)
+			assert.equal(f.user('a').places.get(place.id)?.note, original.note)
+			assert.equal(
+				f.user('a').places.get(place.id)?.visits?.[0].note,
+				visit.note,
+			)
+			assert.equal(f.user('a').regions.size, 0)
+		})
+	}
+})
+
+test('계정 충돌: 같은 지역의 방문·색상은 독립 병합하고 초기화도 조건부 PUT으로 처리한다', async () => {
+	const { f, first, second, requests } = await editingPair()
+	const initial = structuredClone(second.getSnapshot().record)
+	assert.equal(
+		await first.saveRecord({ ...initial, visitedDistrictIds: ['32060'] }),
+		null,
+	)
+	assert.equal(
+		await second.saveRecord({ ...initial, regionColors: { '32060': 'red' } }),
+		null,
+	)
+	assert.deepEqual(f.user('a').regions.get('32060'), {
+		regionId: '32060',
+		visited: true,
+		color: 'red',
+	})
+	assert.ok(second.getSnapshot().record.visitedDistrictIds.includes('32060'))
+	assert.equal(second.getSnapshot().record.regionColors?.['32060'], 'red')
+	const writes = requests.filter(request => request.method !== 'GET')
+	assert.deepEqual(
+		writes.map(request => request.body),
+		[
+			{ visited: true, expected: { visited: false } },
+			{ color: 'red', expected: { color: null } },
+		],
+	)
+	requests.length = 0
+	assert.equal(await second.saveRecord({ ...initial }), null)
+	assert.equal(f.user('a').regions.has('32060'), false)
+	assert.deepEqual(requests, [
+		{
+			path: '/regions/32060',
+			method: 'PUT',
+			body: {
+				visited: false,
+				color: null,
+				expected: { visited: true, color: 'red' },
+			},
+		},
+	])
+})
 
 test('계정 편집: 오래된 장소 폼은 다른 기기의 메모를 보존하고 이름·주소 변경만 보낸다', async () => {
 	const { f, first, second, requests } = await editingPair()
@@ -734,6 +1049,12 @@ test('계정 편집: 오래된 장소 폼은 다른 기기의 메모를 보존�
 				address: changed.address,
 				lat: changed.lat,
 				lng: changed.lng,
+				expected: {
+					name: original.name,
+					address: original.address,
+					lat: original.lat,
+					lng: original.lng,
+				},
 			},
 		},
 	])
@@ -757,6 +1078,11 @@ test('계정 편집: 오래된 장소 폼은 다른 기기의 메모를 보존�
 				address: locationBaseline.address,
 				lat: 37.6,
 				lng: locationBaseline.lng,
+				expected: {
+					address: locationBaseline.address,
+					lat: locationBaseline.lat,
+					lng: locationBaseline.lng,
+				},
 			},
 		},
 	])
@@ -788,7 +1114,11 @@ test('계정 편집: 오래된 방문 폼의 날짜·타임라인 변경은 다�
 		{
 			path: `/places/${place.id}/visits/${visit.id}`,
 			method: 'PATCH',
-			body: { date: '2026-12-02', inTimeline: true },
+			body: {
+				date: '2026-12-02',
+				inTimeline: true,
+				expected: { date: original.date, inTimeline: false },
+			},
 		},
 	])
 	assert.deepEqual(f.user('a').places.get(place.id)?.visits?.[0], {
@@ -872,7 +1202,7 @@ test('계정 편집: 메모를 명시적으로 비우고 기본 타임라인 값
 	assert.deepEqual(requests.pop(), {
 		path: `/places/${place.id}`,
 		method: 'PATCH',
-		body: { note: '' },
+		body: { note: '', expected: { note: original.note } },
 	})
 	assert.equal(f.user('a').places.get(place.id)?.note, '')
 	assert.equal(
@@ -882,7 +1212,7 @@ test('계정 편집: 메모를 명시적으로 비우고 기본 타임라인 값
 	assert.deepEqual(requests.pop(), {
 		path: `/places/${place.id}/visits/${visit.id}`,
 		method: 'PATCH',
-		body: { note: '' },
+		body: { note: '', expected: { note: visit.note } },
 	})
 	const defaultVisit = { ...visit, inTimeline: undefined }
 	f.user('a').places.get(place.id)!.visits = [{ ...defaultVisit }]

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
@@ -20,8 +20,11 @@ import {
 	type TravelVisit,
 } from '../model/travelPlaces'
 import type { TravelIndex } from '../model/travel'
+import { TRAVEL_WRITE_CONFLICT_MESSAGE } from '../model/travelCloud'
 
 type SaveResult = string | null | Promise<string | null>
+type LatestPlaceResult = { place: TravelPlace } | { error: string }
+type LoadLatestPlace = (id: string) => Promise<LatestPlaceResult>
 
 type Props = {
 	items: TravelPlace[]
@@ -38,6 +41,7 @@ type Props = {
 	warning: string
 	accountStorage?: boolean
 	onRetrySync?: () => void
+	onLoadLatest?: LoadLatestPlace
 	timelineDefault: boolean
 	onTimelineDefaultChange: (checked: boolean) => void
 	findLocations?: MapController['findLocations']
@@ -70,7 +74,15 @@ export default function TravelPlacesDialog(props: Props) {
 	const [message, setMessage] = useState('')
 	const [copied, setCopied] = useState('')
 	const item = props.items.find(place => place.id === id)
-	const visit = item?.visits?.find(v => v.id === visitId)
+	const lastItem = useRef(item)
+	useEffect(() => {
+		if (item) lastItem.current = item
+	}, [item])
+	// An explicit refresh may reveal a remote deletion. Keep the open editor
+	// mounted so its draft and fixed original are not lost in that case.
+	const editorItem =
+		item || (lastItem.current?.id === id ? lastItem.current : undefined)
+	const visit = editorItem?.visits?.find(v => v.id === visitId)
 	const title =
 		view === 'visit'
 			? visit
@@ -110,29 +122,35 @@ export default function TravelPlacesDialog(props: Props) {
 						)}
 					</div>
 				)}
-				{view === 'visit' && item ? (
+				{view === 'visit' && editorItem ? (
 					<TravelVisitEditor
 						key={visitId || 'new-visit'}
-						place={item}
+						place={editorItem}
 						initial={visit}
 						readOnly={props.readOnly}
 						onSave={async (value, original) => {
-							const error = await props.onSaveVisit(item.id, value, original)
+							const error = await props.onSaveVisit(
+								editorItem.id,
+								value,
+								original,
+							)
 							if (!error) {
 								setView('detail')
 								setVisitId(undefined)
 							}
 							return error
 						}}
+						onLoadLatest={props.onLoadLatest}
 						onBack={() => setView('detail')}
 					/>
 				) : view === 'edit' ? (
 					<TravelPlaceEditor
 						key={id || 'new'}
-						initial={item}
+						initial={editorItem}
 						findLocations={props.findLocations}
 						readOnly={props.readOnly}
 						onSave={props.onSave}
+						onLoadLatest={props.onLoadLatest}
 						timelineDefault={props.timelineDefault}
 						onTimelineDefaultChange={props.onTimelineDefaultChange}
 						onBack={() => setView(item ? 'detail' : 'list')}
@@ -519,17 +537,90 @@ export function TravelPlaceSearch(props: SearchProps) {
 	)
 }
 
+function TravelConflictReview<T>({
+	onLoad,
+	onUseLatest,
+	render,
+	disabled,
+}: {
+	onLoad: () => Promise<{ value: T } | { error: string }>
+	onUseLatest: (value: T) => void
+	render: (value: T) => ReactNode
+	disabled: boolean
+}) {
+	const [latest, setLatest] = useState<T | null>(null)
+	const [loading, setLoading] = useState(false)
+	const [message, setMessage] = useState('')
+	return (
+		<div
+			className='travel-warning'
+			role='region'
+			aria-label='다른 기기의 최신 기록'
+		>
+			<p>입력은 그대로 두고 다른 기기의 최신 내용을 먼저 확인하세요.</p>
+			<button
+				type='button'
+				className='text-button'
+				disabled={loading || disabled}
+				onClick={async () => {
+					setLoading(true)
+					setMessage('')
+					try {
+						const result = await onLoad()
+						if ('error' in result) {
+							setLatest(null)
+							setMessage(result.error)
+						} else setLatest(result.value)
+					} catch {
+						setMessage(
+							'최신 기록을 불러오지 못했어요. 입력을 유지했으니 다시 시도해주세요.',
+						)
+					} finally {
+						setLoading(false)
+					}
+				}}
+			>
+				{loading ? '최신 기록 확인 중…' : '최신 기록 확인'}
+			</button>
+			{message && (
+				<p className='location-error' role='alert'>
+					{message}
+				</p>
+			)}
+			{latest && (
+				<>
+					{render(latest)}
+					<p>
+						아래 버튼을 누르면 현재 입력이 최신 내용으로 초기화돼요. 확인한
+						내용을 기준으로 다시 수정할 수 있어요.
+					</p>
+					<button
+						type='button'
+						className='text-button'
+						disabled={loading || disabled}
+						onClick={() => onUseLatest(latest)}
+					>
+						최신 내용으로 다시 작성 (현재 입력 초기화)
+					</button>
+				</>
+			)}
+		</div>
+	)
+}
+
 function TravelVisitEditor({
 	place,
 	initial,
 	readOnly,
 	onSave,
+	onLoadLatest,
 	onBack,
 }: {
 	place: TravelPlace
 	initial?: TravelVisit
 	readOnly: boolean
 	onSave: (visit: TravelVisit, original: TravelVisit | null) => SaveResult
+	onLoadLatest?: LoadLatestPlace
 	onBack: () => void
 }) {
 	const original = useRef(initial ?? null)
@@ -610,6 +701,7 @@ function TravelVisitEditor({
 				rows={4}
 				maxLength={MAX_TRAVEL_PLACE_NOTE}
 				placeholder='이번에 기억하고 싶은 일을 남겨보세요.'
+				disabled={readOnly || form.formState.isSubmitting}
 				{...form.register('note', { maxLength: MAX_TRAVEL_PLACE_NOTE })}
 			/>
 			{message && (
@@ -617,12 +709,55 @@ function TravelVisitEditor({
 					{message}
 				</p>
 			)}
+			{message === TRAVEL_WRITE_CONFLICT_MESSAGE && onLoadLatest && (
+				<TravelConflictReview<TravelVisit>
+					disabled={form.formState.isSubmitting}
+					onLoad={async () => {
+						const result = await onLoadLatest(place.id)
+						if ('error' in result) return result
+						const latest = result.place.visits?.find(visit => visit.id === id)
+						return latest
+							? { value: latest }
+							: {
+									error:
+										'다른 기기에서 방문 기록이 삭제됐어요. 현재 입력은 유지돼요.',
+								}
+					}}
+					onUseLatest={latest => {
+						original.current = structuredClone(latest)
+						form.reset({
+							date: latest.date,
+							note: latest.note,
+							inTimeline: latest.inTimeline !== false,
+						})
+						setMessage('')
+					}}
+					render={latest => (
+						<dl className='place-details-info'>
+							<div>
+								<dt>방문 날짜</dt>
+								<dd>{formatTravelVisitDate(latest.date)}</dd>
+							</div>
+							{latest.note && (
+								<div>
+									<dt>방문 메모</dt>
+									<dd>{latest.note}</dd>
+								</div>
+							)}
+							<div>
+								<dt>타임라인</dt>
+								<dd>{latest.inTimeline !== false ? '표시' : '숨김'}</dd>
+							</div>
+						</dl>
+					)}
+				/>
+			)}
 			<button
 				type='submit'
 				className='location-save-button'
 				disabled={readOnly || form.formState.isSubmitting}
 			>
-				{initial ? '방문 기록 수정' : '방문 기록 저장'}
+				{original.current ? '방문 기록 수정' : '방문 기록 저장'}
 			</button>
 		</form>
 	)
@@ -633,6 +768,7 @@ function TravelPlaceEditor({
 	findLocations,
 	readOnly,
 	onSave,
+	onLoadLatest,
 	onBack,
 	timelineDefault,
 	onTimelineDefaultChange,
@@ -641,6 +777,7 @@ function TravelPlaceEditor({
 	findLocations?: MapController['findLocations']
 	readOnly: boolean
 	onSave: Props['onSave']
+	onLoadLatest?: LoadLatestPlace
 	onBack: () => void
 	timelineDefault: boolean
 	onTimelineDefaultChange: Props['onTimelineDefaultChange']
@@ -943,10 +1080,54 @@ function TravelPlaceEditor({
 						{message}
 					</p>
 				)}
+				{message === TRAVEL_WRITE_CONFLICT_MESSAGE && onLoadLatest && (
+					<TravelConflictReview<TravelPlace>
+						disabled={form.formState.isSubmitting}
+						onLoad={async () => {
+							const result = await onLoadLatest(id)
+							return 'error' in result ? result : { value: result.place }
+						}}
+						onUseLatest={latest => {
+							original.current = structuredClone(latest)
+							cancelSearch()
+							setPoint(latest)
+							searching.reset({ query: latest.address })
+							form.reset({
+								name: latest.name,
+								note: latest.note,
+								date: '',
+								inTimeline: timelineDefault,
+							})
+						}}
+						render={latest => (
+							<dl className='place-details-info'>
+								<div>
+									<dt>장소 이름</dt>
+									<dd>{latest.name}</dd>
+								</div>
+								<div>
+									<dt>주소</dt>
+									<dd>{latest.address}</dd>
+								</div>
+								{latest.note && (
+									<div>
+										<dt>메모</dt>
+										<dd>{latest.note}</dd>
+									</div>
+								)}
+							</dl>
+						)}
+					/>
+				)}
 				<button
 					type='submit'
 					className='location-save-button'
-					disabled={!point || readOnly || status === 'loading'}
+					disabled={
+						!point ||
+						readOnly ||
+						status === 'loading' ||
+						form.formState.isSubmitting
+					}
 				>
 					저장하고 지도에서 보기
 				</button>

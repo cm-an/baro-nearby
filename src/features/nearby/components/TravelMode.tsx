@@ -1198,6 +1198,27 @@ function TravelMap({
 					readOnly={places.readOnly}
 					accountStorage={!!auth.user}
 					onRetrySync={store ? () => void store.refresh() : undefined}
+					onLoadLatest={
+						store
+							? async id => {
+									await store.refresh()
+									const latest = store.getSnapshot()
+									if (!latest.connected || latest.loading || latest.busy)
+										return {
+											error:
+												latest.error ||
+												'최신 기록을 불러오지 못했어요. 다시 시도해주세요.',
+										}
+									const place = latest.items.find(item => item.id === id)
+									return place
+										? { place: structuredClone(place) }
+										: {
+												error:
+													'다른 기기에서 장소가 삭제됐어요. 현재 입력은 유지돼요.',
+											}
+								}
+							: undefined
+					}
 					warning={places.warning}
 					timelineDefault={places.timelineDefault}
 					onTimelineDefaultChange={places.setTimelineDefault}

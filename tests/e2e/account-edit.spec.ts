@@ -13,7 +13,7 @@ import type { BrowserContext, Page } from '@playwright/test'
 import type { TravelPlace } from '../../src/features/nearby/model/travelPlaces'
 
 // All account traffic is handled here; the suite's network guard rejects real APIs.
-async function account(context: BrowserContext) {
+async function account(context: BrowserContext, conditionalWrites = true) {
 	await seed(context, [])
 	const owner = await seedAccount(context)
 	const state: { place: TravelPlace | null } = {
@@ -36,6 +36,47 @@ async function account(context: BrowserContext) {
 	}
 	const writes: { path: string; method: string; body: unknown }[] = []
 	const unexpected: string[] = []
+	// Compare and apply before any asynchronous route fulfillment, mirroring the
+	// backend's atomic write rather than a racy GET followed by an update.
+	function rejected(
+		current: Record<string, unknown>,
+		body: Record<string, unknown>,
+	) {
+		if (!conditionalWrites)
+			return {
+				status: 400,
+				code: 'INVALID_INPUT',
+				message: '지원하지 않는 expected 필드',
+			}
+		const { expected, ...patch } = body as Record<string, unknown> & {
+			expected?: Record<string, unknown>
+		}
+		if (!expected)
+			return {
+				status: 428,
+				code: 'PRECONDITION_REQUIRED',
+				message: '원본 비교가 필요해요.',
+			}
+		expect(Object.keys(expected).sort()).toEqual(Object.keys(patch).sort())
+		const location = ['address', 'lat', 'lng']
+		const hasLocation = location.some(key => key in patch)
+		const locationMatches =
+			!hasLocation ||
+			location.every(key => current[key] === expected[key]) ||
+			location.every(key => current[key] === patch[key])
+		if (
+			!locationMatches ||
+			Object.keys(patch).some(
+				key => current[key] !== expected[key] && current[key] !== patch[key],
+			)
+		)
+			return {
+				status: 409,
+				code: 'WRITE_CONFLICT',
+				message: '다른 기기에서 같은 내용을 수정했어요.',
+			}
+		return null
+	}
 	await context.route(apiPrefix + '/**', async route => {
 		const req = route.request()
 		const url = new URL(req.url())
@@ -67,8 +108,13 @@ async function account(context: BrowserContext) {
 			)
 		if (path === '/places/account-edit-place') {
 			if (!state.place) return notFound()
-			if (method === 'PATCH')
-				state.place = { ...state.place, ...req.postDataJSON() }
+			if (method === 'PATCH') {
+				const input = req.postDataJSON()
+				const error = rejected(state.place, input)
+				if (error) return json(route, { error }, error.status)
+				const { expected: _, ...patch } = input
+				state.place = { ...state.place, ...patch }
+			}
 			if (method === 'GET' || method === 'PATCH')
 				return json(route, { data: { ...state.place, visits: undefined } })
 		}
@@ -78,7 +124,14 @@ async function account(context: BrowserContext) {
 			)
 			if (!current) return notFound()
 			if (method === 'PATCH') {
-				const next = { ...current, ...req.postDataJSON() }
+				const input = req.postDataJSON()
+				const error = rejected(
+					{ ...current, inTimeline: current.inTimeline !== false },
+					input,
+				)
+				if (error) return json(route, { error }, error.status)
+				const { expected: _, ...patch } = input
+				const next = { ...current, ...patch }
 				state.place!.visits = [next]
 				return json(route, { data: next })
 			}
@@ -151,12 +204,18 @@ test('계정의 두 탭에서 열린 장소·방문 폼은 각자 바꾼 필드�
 		{
 			path: '/places/account-edit-place',
 			method: 'PATCH',
-			body: { note: 'A가 저장한 새 장소 메모' },
+			body: {
+				note: 'A가 저장한 새 장소 메모',
+				expected: { note: '원본 장소 메모' },
+			},
 		},
 		{
 			path: '/places/account-edit-place',
 			method: 'PATCH',
-			body: { name: 'B가 저장한 장소 이름' },
+			body: {
+				name: 'B가 저장한 장소 이름',
+				expected: { name: '계정 회귀 장소' },
+			},
 		},
 	])
 	await Promise.all([
@@ -184,12 +243,19 @@ test('계정의 두 탭에서 열린 장소·방문 폼은 각자 바꾼 필드�
 		{
 			path: '/places/account-edit-place/visits/account-edit-visit',
 			method: 'PATCH',
-			body: { note: 'A가 저장한 새 방문 메모' },
+			body: {
+				note: 'A가 저장한 새 방문 메모',
+				expected: { note: '원본 방문 메모' },
+			},
 		},
 		{
 			path: '/places/account-edit-place/visits/account-edit-visit',
 			method: 'PATCH',
-			body: { date: '2026-12-02', inTimeline: false },
+			body: {
+				date: '2026-12-02',
+				inTimeline: false,
+				expected: { date: '2026-12-01', inTimeline: true },
+			},
 		},
 	])
 	expect(f.unexpected).toEqual([])
@@ -223,7 +289,10 @@ test('계정에서 삭제된 장소의 열린 폼은 입력을 유지하고 새 
 		{
 			path: '/places/account-edit-place',
 			method: 'PATCH',
-			body: { note: '삭제 후 남아야 하는 장소 입력' },
+			body: {
+				note: '삭제 후 남아야 하는 장소 입력',
+				expected: { note: '원본 장소 메모' },
+			},
 		},
 	])
 	expect(f.unexpected).toEqual([])
@@ -252,7 +321,124 @@ test('계정에서 삭제된 방문의 열린 폼은 입력을 유지하고 새 
 		{
 			path: '/places/account-edit-place/visits/account-edit-visit',
 			method: 'PATCH',
-			body: { note: '삭제 후 남아야 하는 방문 입력' },
+			body: {
+				note: '삭제 후 남아야 하는 방문 입력',
+				expected: { note: '원본 방문 메모' },
+			},
+		},
+	])
+	expect(f.unexpected).toEqual([])
+})
+
+for (const kind of ['place', 'visit'] as const) {
+	test(`계정 ${kind === 'place' ? '장소' : '방문'}의 같은 메모 충돌은 입력을 지키고 최신 확인 후 명시적으로 다시 편집한다`, async ({
+		context,
+		page,
+	}) => {
+		const f = await account(context)
+		const other = await context.newPage()
+		await Promise.all([ready(page, f.owner), ready(other, f.owner)])
+		const open = (p: Page) =>
+			kind === 'place'
+				? editPlace(p, '계정 회귀 장소')
+				: visitForm(p, '계정 회귀 장소')
+		const input = (p: Page) =>
+			p.getByLabel(
+				kind === 'place' ? '내 메모 (선택)' : '이번 방문 메모 (선택)',
+				{ exact: true },
+			)
+		const submit = kind === 'place' ? savePlace : saveVisit
+		const savedNote = () =>
+			kind === 'place' ? f.state.place?.note : f.state.place?.visits?.[0].note
+		await Promise.all([open(page), open(other)])
+		await input(page).fill('A가 먼저 저장한 메모')
+		await input(other).fill('B의 보존할 충돌 입력')
+		await submit(page)
+		await expect.poll(savedNote).toBe('A가 먼저 저장한 메모')
+		await submit(other)
+		await expect(other.getByRole('dialog').getByRole('alert')).toContainText(
+			'다른 기기',
+		)
+		await expect(input(other)).toHaveValue('B의 보존할 충돌 입력')
+		expect(savedNote()).toBe('A가 먼저 저장한 메모')
+		await other.evaluate(
+			() =>
+				new Promise<void>(resolve =>
+					requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+				),
+		)
+		expect(f.writes).toHaveLength(2)
+		await other
+			.getByRole('button', { name: '최신 기록 확인', exact: true })
+			.click()
+		await expect(
+			other.getByText('A가 먼저 저장한 메모', { exact: true }),
+		).toBeVisible()
+		await expect(input(other)).toHaveValue('B의 보존할 충돌 입력')
+		expect(f.writes).toHaveLength(2)
+		// Merely viewing server data must not silently rebase the user's draft.
+		await submit(other)
+		await expect(other.getByRole('dialog').getByRole('alert')).toContainText(
+			'다른 기기',
+		)
+		expect(savedNote()).toBe('A가 먼저 저장한 메모')
+		expect(f.writes).toHaveLength(3)
+		await other
+			.getByRole('button', {
+				name: '최신 내용으로 다시 작성 (현재 입력 초기화)',
+				exact: true,
+			})
+			.click()
+		await expect(input(other)).toHaveValue('A가 먼저 저장한 메모')
+		await input(other).fill('최신 확인 후 C 메모')
+		await submit(other)
+		await expect.poll(savedNote).toBe('최신 확인 후 C 메모')
+		expect(f.writes).toHaveLength(4)
+		expect(f.writes[3].body).toEqual({
+			note: '최신 확인 후 C 메모',
+			expected: { note: 'A가 먼저 저장한 메모' },
+		})
+		expect(f.unexpected).toEqual([])
+		expect(await stored(other, 'baro.travel-places.v1')).toEqual({
+			version: 1,
+			items: [],
+		})
+		await other.close()
+	})
+}
+
+test('충돌 보호를 지원하지 않는 구 API에서는 입력을 유지하고 무조건 저장으로 전환하지 않는다', async ({
+	context,
+	page,
+}) => {
+	const f = await account(context, false)
+	await ready(page, f.owner)
+	await editPlace(page, '계정 회귀 장소')
+	await page
+		.getByLabel('내 메모 (선택)', { exact: true })
+		.fill('구 API에서 보존할 입력')
+	await savePlace(page)
+	await expect(page.getByRole('dialog').getByRole('alert')).toContainText(
+		/API|업데이트|버전/,
+	)
+	await expect(page.getByLabel('내 메모 (선택)', { exact: true })).toHaveValue(
+		'구 API에서 보존할 입력',
+	)
+	await page.evaluate(
+		() =>
+			new Promise<void>(resolve =>
+				requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+			),
+	)
+	expect(f.state.place?.note).toBe('원본 장소 메모')
+	expect(f.writes).toEqual([
+		{
+			path: '/places/account-edit-place',
+			method: 'PATCH',
+			body: {
+				note: '구 API에서 보존할 입력',
+				expected: { note: '원본 장소 메모' },
+			},
 		},
 	])
 	expect(f.unexpected).toEqual([])

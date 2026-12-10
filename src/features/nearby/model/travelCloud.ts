@@ -11,6 +11,11 @@ import {
 	type TravelRecord,
 } from './travel.ts'
 
+export const TRAVEL_WRITE_CONFLICT_MESSAGE =
+	'다른 기기에서 같은 내용을 먼저 수정했어요. 입력은 유지했으니 최신 기록을 확인해주세요.'
+const writeProtectionMessage =
+	'안전한 저장 조건을 확인하지 못했어요. 서버가 최신 버전인지 확인한 뒤 다시 시도해주세요. 입력은 유지돼요.'
+
 export class TravelApiError extends Error {
 	status: number
 	code?: string
@@ -143,6 +148,12 @@ function visitPatch(visit: TravelVisit, original: TravelVisit) {
 			? { inTimeline: next.inTimeline }
 			: {}),
 	}
+}
+function withExpected<T extends object>(patch: Partial<T>, original: T) {
+	const expected: Partial<T> = {}
+	for (const key of Object.keys(patch) as (keyof T)[])
+		expected[key] = original[key]
+	return { ...patch, expected }
 }
 const regionValue = (record: TravelRecord, id: string) => ({
 	visited: record.visitedDistrictIds.includes(id),
@@ -519,9 +530,13 @@ export class AccountTravelStore {
 			return null
 		} catch (error) {
 			const message =
-				error instanceof Error
-					? error.message
-					: '계정 저장을 완료하지 못했어요.'
+				error instanceof TravelApiError && error.code === 'WRITE_CONFLICT'
+					? error.message.startsWith(TRAVEL_WRITE_CONFLICT_MESSAGE)
+						? error.message
+						: TRAVEL_WRITE_CONFLICT_MESSAGE
+					: error instanceof Error
+						? error.message
+						: '계정 저장을 완료하지 못했어요.'
 			if (epoch !== this.epoch) return '계정이 변경되어 작업을 중단했어요.'
 			this.update({
 				error: message,
@@ -534,6 +549,29 @@ export class AccountTravelStore {
 			return message
 		} finally {
 			if (epoch === this.epoch) this.update({ busy: false, progress: '' })
+		}
+	}
+	private async protectedRequest<T>(
+		path: string,
+		method: string,
+		body: unknown,
+	) {
+		try {
+			return await this.request<T>(path, method, body)
+		} catch (error) {
+			// Older APIs reject the unknown expected object. Never remove the guard
+			// and retry a write merely to make an incompatible server accept it.
+			if (
+				error instanceof TravelApiError &&
+				((error.status === 400 && error.code === 'INVALID_INPUT') ||
+					error.status === 428)
+			)
+				throw new TravelApiError(
+					error.status,
+					writeProtectionMessage,
+					'WRITE_PROTECTION_REQUIRED',
+				)
+			throw error
 		}
 	}
 	private rememberPlace(item: TravelPlace) {
@@ -566,11 +604,17 @@ export class AccountTravelStore {
 		let saved: TravelPlace
 		try {
 			saved = (
-				await this.request<{ data: TravelPlace }>(
-					path,
-					baseline ? (Object.keys(body).length ? 'PATCH' : 'GET') : 'POST',
-					Object.keys(body).length ? body : undefined,
-				)
+				baseline && Object.keys(body).length
+					? await this.protectedRequest<{ data: TravelPlace }>(
+							path,
+							'PATCH',
+							withExpected(body, placeBody(baseline)),
+						)
+					: await this.request<{ data: TravelPlace }>(
+							path,
+							baseline ? 'GET' : 'POST',
+							baseline ? undefined : body,
+						)
 			).data
 		} catch (error) {
 			if (
@@ -640,11 +684,17 @@ export class AccountTravelStore {
 		let saved: TravelVisit
 		try {
 			saved = (
-				await this.request<{ data: TravelVisit }>(
-					path,
-					baseline ? (Object.keys(body).length ? 'PATCH' : 'GET') : 'POST',
-					Object.keys(body).length ? body : undefined,
-				)
+				baseline && Object.keys(body).length
+					? await this.protectedRequest<{ data: TravelVisit }>(
+							path,
+							'PATCH',
+							withExpected(body, visitBody(baseline)),
+						)
+					: await this.request<{ data: TravelVisit }>(
+							path,
+							baseline ? 'GET' : 'POST',
+							baseline ? undefined : body,
+						)
 			).data
 		} catch (error) {
 			if (
@@ -699,6 +749,69 @@ export class AccountTravelStore {
 					visits: place.visits?.filter(v => v.id !== id),
 				})
 		})
+	private async saveRegionCore(
+		id: string,
+		value: ReturnType<typeof regionValue>,
+		prior: ReturnType<typeof regionValue>,
+	) {
+		const patch = {
+			...(value.visited !== prior.visited ? { visited: value.visited } : {}),
+			...(value.color !== prior.color ? { color: value.color } : {}),
+		}
+		if (!Object.keys(patch).length) return
+		let saved: RegionRow
+		try {
+			const result = await this.protectedRequest<{ data: RegionRow }>(
+				`/regions/${id}`,
+				'PUT',
+				withExpected(patch, prior),
+			)
+			saved = validateRegions([result.data])[0]
+			if (saved.regionId !== id)
+				throw new Error('지역 기록을 확인하지 못했어요.')
+		} catch (error) {
+			if (error instanceof TravelApiError && error.code === 'WRITE_CONFLICT') {
+				// A rejected map action must show the server's region values, not an
+				// optimistic retry. Other places and unsaved editor drafts stay intact.
+				try {
+					const { data } = await this.request<{ data: RegionRow[] }>('/regions')
+					const fresh = snapshotFromRows(
+						this.state.items,
+						validateRegions(data),
+						this.index,
+					)
+					this.update({ record: fresh.record })
+					this.persist()
+				} catch (refreshError) {
+					if (
+						refreshError instanceof DOMException &&
+						refreshError.name === 'AbortError'
+					)
+						throw refreshError
+					this.update({ connected: false })
+					throw new TravelApiError(
+						409,
+						`${TRAVEL_WRITE_CONFLICT_MESSAGE} 최신 지역 기록을 불러오지 못했어요. 다시 동기화해주세요.`,
+						'WRITE_CONFLICT',
+					)
+				}
+			}
+			throw error
+		}
+		const colors = { ...this.state.record.regionColors }
+		if (saved.color) colors[id] = saved.color
+		else delete colors[id]
+		this.update({
+			record: {
+				...this.state.record,
+				visitedDistrictIds: saved.visited
+					? [...new Set([...this.state.record.visitedDistrictIds, id])]
+					: this.state.record.visitedDistrictIds.filter(v => v !== id),
+				regionColors: colors,
+			},
+		})
+		this.persist()
+	}
 	saveRecord = (next: TravelRecord) =>
 		this.mutate(async () => {
 			const prior = this.state.record
@@ -711,24 +824,7 @@ export class AccountTravelStore {
 				const value = regionValue(next, id)
 				if (same(regionValue(prior, id), value)) continue
 				if (!this.index.byId.has(id)) continue
-				await this.request(
-					`/regions/${id}`,
-					!value.visited && !value.color ? 'DELETE' : 'PUT',
-					!value.visited && !value.color ? undefined : value,
-				)
-				const colors = { ...this.state.record.regionColors }
-				if (value.color) colors[id] = value.color
-				else delete colors[id]
-				this.update({
-					record: {
-						...this.state.record,
-						visitedDistrictIds: value.visited
-							? [...new Set([...this.state.record.visitedDistrictIds, id])]
-							: this.state.record.visitedDistrictIds.filter(v => v !== id),
-						regionColors: colors,
-					},
-				})
-				this.persist()
+				await this.saveRegionCore(id, value, regionValue(prior, id))
 			}
 		})
 	importGuest = (guest: CloudSnapshot) =>
@@ -858,8 +954,7 @@ export class AccountTravelStore {
 						prior.color ||
 						(guest.record.regionColors?.[id] ? ('red' as const) : null),
 				}
-				if (!same(prior, value))
-					await this.request(`/regions/${id}`, 'PUT', value)
+				if (!same(prior, value)) await this.saveRegionCore(id, value, prior)
 			}
 			const fresh = await fetchCloudSnapshot(
 				this.api,
