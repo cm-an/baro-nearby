@@ -18,13 +18,19 @@ type Restored<T> = {
 	warning: string
 	needsWrite?: boolean
 }
-export type GuestStorageSnapshot<T> = Restored<T> & { ready: boolean }
+export type GuestStorageSnapshot<T> = Restored<T> & {
+	ready: boolean
+	memoryOnly?: boolean
+}
 type Options<T> = {
 	key: string
 	initial: T
 	read: () => Restored<T>
 	write: (value: T) => void
 	withLock?: GuestStorageLock
+	// Nearby lists retry queued intents only on another explicit user update.
+	// Travel records keep their existing memory-only behavior by default.
+	retryMemoryOnUpdate?: boolean
 }
 
 const temporaryWarning =
@@ -51,13 +57,15 @@ export function createGuestStorage<T>(options: Options<T>) {
 	let memoryOnly = false
 	let memoryWarning = ''
 	let queue = Promise.resolve()
+	let pendingMutations: ((value: T) => T)[] = []
 	const listeners = new Set<() => void>()
 	function publish(next: GuestStorageSnapshot<T>) {
-		snapshot = next
+		snapshot = { ...next, memoryOnly }
 		for (const listener of listeners) listener()
 	}
 	function keepInMemory(mutation: (value: T) => T, warning: string) {
 		const value = mutation(snapshot.value)
+		if (options.retryMemoryOnUpdate) pendingMutations.push(mutation)
 		memoryOnly = true
 		memoryWarning ||= warning
 		publish({ ...snapshot, value, ready: true, warning: memoryWarning })
@@ -67,7 +75,7 @@ export function createGuestStorage<T>(options: Options<T>) {
 		if (!snapshot.ready) return '기록을 불러온 후 다시 시도해주세요.'
 		if (snapshot.readOnly) return readOnlyError
 		try {
-			if (memoryOnly)
+			if (memoryOnly && !options.retryMemoryOnUpdate)
 				return keepInMemory(mutation, memoryWarning || temporaryWarning)
 			if (!options.withLock) return keepInMemory(mutation, lockWarning)
 			let entered = false
@@ -81,22 +89,37 @@ export function createGuestStorage<T>(options: Options<T>) {
 						return keepInMemory(mutation, temporaryWarning)
 					}
 					if (latest.readOnly) {
-						publish({ ...latest, ready: true })
+						publish({
+							...latest,
+							...(memoryOnly ? { value: snapshot.value } : {}),
+							ready: true,
+						})
 						return latest.warning || readOnlyError
 					}
 					let value: T
+					const mutations = options.retryMemoryOnUpdate
+						? [...pendingMutations, mutation]
+						: [mutation]
 					try {
-						value = mutation(latest.value)
+						value = mutations.reduce((next, apply) => apply(next), latest.value)
 					} catch (error) {
-						publish({ ...latest, ready: true })
+						publish({
+							...latest,
+							...(memoryOnly ? { value: snapshot.value } : {}),
+							ready: true,
+						})
 						throw error
 					}
 					try {
 						options.write(value)
+						pendingMutations = []
+						memoryOnly = false
+						memoryWarning = ''
 						publish({ value, ready: true, readOnly: false, warning: '' })
 					} catch {
 						memoryOnly = true
 						memoryWarning = temporaryWarning
+						if (options.retryMemoryOnUpdate) pendingMutations = mutations
 						publish({
 							value,
 							ready: true,

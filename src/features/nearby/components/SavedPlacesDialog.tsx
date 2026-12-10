@@ -22,6 +22,7 @@ type Props = {
 		id: string,
 		note: string,
 		tags: string[],
+		original?: PlaceFavorite,
 	) => string | null | Promise<string | null>
 	onChoose: (item: PlaceFavorite) => void
 	onReorder: () => void
@@ -37,6 +38,9 @@ const tagParts = (text: string) =>
 export default function SavedPlacesDialog(props: Props) {
 	const initial = props.items.find(item => item.id === props.initialId)
 	const [editingId, setEditingId] = useState<string | null>(initial?.id || null)
+	const [original, setOriginal] = useState<PlaceFavorite | null>(
+		initial || null,
+	)
 	const [tags, setTags] = useState(initial?.tags || [])
 	const [tagFilter, setTagFilter] = useState<string | null>(null)
 	const [message, setMessage] = useState('')
@@ -49,7 +53,9 @@ export default function SavedPlacesDialog(props: Props) {
 	)
 	const note = useWatch({ control: form.control, name: 'note' }) || ''
 	const tagInput = useWatch({ control: form.control, name: 'tag' }) || ''
-	const editing = props.items.find(item => item.id === editingId)
+	const editing = editingId
+		? props.items.find(item => item.id === editingId) || original
+		: null
 	const allTags = [
 		...new Map(
 			props.items.flatMap(item =>
@@ -78,6 +84,7 @@ export default function SavedPlacesDialog(props: Props) {
 		if (editingId) form.setFocus('note')
 	}, [editingId, form.setFocus])
 	function start(item: PlaceFavorite) {
+		setOriginal(item)
 		form.reset({ note: item.note || '', tag: '' })
 		setTags(item.tags || [])
 		setMessage('')
@@ -127,10 +134,12 @@ export default function SavedPlacesDialog(props: Props) {
 						<form
 							className='place-notes-form'
 							onSubmit={form.handleSubmit(async ({ note, tag }) => {
-								const error = await props.onSave(editing.id, note, [
-									...tags,
-									...tagParts(tag),
-								])
+								const error = await props.onSave(
+									editing.id,
+									note,
+									[...tags, ...tagParts(tag)],
+									original || editing,
+								)
 								if (error) setMessage(error)
 								else {
 									setEditingId(null)

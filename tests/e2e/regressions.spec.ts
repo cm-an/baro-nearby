@@ -216,7 +216,7 @@ test('위치 저장 Quota 실패는 성공으로 안내하지 않고 메모리�
 	await saveLocation('서울 시청', '임시 위치')
 	const warning = page
 		.getByRole('status')
-		.filter({ hasText: '이번 방문에서만 유지' })
+		.filter({ hasText: /이번 방문에서만 (?:기록이 )?유지/ })
 	await expect(warning).toBeVisible()
 	await expect(warning).not.toContainText('저장했어요')
 	expect(await stored(page, locationsKey)).toBeNull()

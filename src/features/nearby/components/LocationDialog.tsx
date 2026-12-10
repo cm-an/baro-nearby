@@ -24,7 +24,10 @@ type Props = {
 	locating: boolean
 	onLocate: () => void
 	onChoose: (point: LocationPoint, savedId?: string) => void
-	onSave: (location: SavedLocation) => string | null | Promise<string | null>
+	onSave: (
+		location: SavedLocation,
+		original?: SavedLocation | null,
+	) => string | null | Promise<string | null>
 	onRemove: (id: string) => void | string | null | Promise<string | null>
 	onClose: () => void
 }
@@ -41,6 +44,7 @@ export default function LocationDialog(props: Props) {
 	const [message, setMessage] = useState('')
 	const [confirmDelete, setConfirmDelete] = useState(false)
 	const pending = useRef<AbortController | null>(null)
+	const original = useRef<SavedLocation | null>(null)
 	const naming = useForm<{ name: string }>({ defaultValues: { name: '' } })
 	const searching = useForm<{ query: string }>({ defaultValues: { query: '' } })
 	useEffect(() => () => pending.current?.abort(), [])
@@ -57,6 +61,7 @@ export default function LocationDialog(props: Props) {
 		setMessage('')
 	}
 	function start(name: string, existing?: SavedLocation) {
+		original.current = existing ? { ...existing } : null
 		cancelSearch()
 		setConfirmDelete(false)
 		naming.reset({ name })
@@ -330,11 +335,14 @@ export default function LocationDialog(props: Props) {
 							className='location-name-form'
 							onSubmit={naming.handleSubmit(async ({ name }) => {
 								if (!point) return
-								const error = await props.onSave({
-									...point,
-									id: form.id,
-									name,
-								})
+								const error = await props.onSave(
+									{
+										...point,
+										id: form.id,
+										name,
+									},
+									original.current,
+								)
 								if (error) setMessage(error)
 							})}
 						>

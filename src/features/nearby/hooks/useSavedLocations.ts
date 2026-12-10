@@ -1,62 +1,81 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { LOCATIONS_STORAGE_KEY, upsertSavedLocation } from '../model/locations'
+import { LOCATIONS_STORAGE_KEY } from '../model/locations'
 import {
-	persistSavedLocations,
-	type SavedLocationPersistence,
-} from '../model/locationStorage'
+	createGuestLocationsStore,
+	removeGuestLocation,
+	saveGuestLocation,
+} from '../model/guestNearbyStorage'
+import {
+	browserGuestStorageLock,
+	type GuestStorageSnapshot,
+} from '../model/guestTravelStorage'
 import type { SavedLocation } from '../model/types'
-import { readStoredLocations } from '../model/nearbyProfile'
+import type { SavedLocationPersistence } from '../model/locationStorage'
+
+type Store = ReturnType<typeof createGuestLocationsStore>
 
 export function useSavedLocations() {
-	const [locations, setLocations] = useState<SavedLocation[]>([])
-	const [storageAvailable, setStorageAvailable] = useState(true)
-	const [readOnly, setReadOnly] = useState(false)
-	const [loaded, setLoaded] = useState(false)
-	const current = useRef(locations)
-	const ready = useRef(false)
+	const [snapshot, setSnapshot] = useState<
+		GuestStorageSnapshot<SavedLocation[]>
+	>({
+		value: [],
+		ready: false,
+		readOnly: false,
+		warning: '',
+	})
+	const store = useRef<Store | null>(null)
 	useEffect(() => {
-		try {
-			const raw = localStorage.getItem(LOCATIONS_STORAGE_KEY)
-			current.current = raw ? readStoredLocations(raw) : []
-			setLocations(current.current)
-		} catch {
-			setStorageAvailable(false)
-			setReadOnly(true)
+		const active = createGuestLocationsStore({
+			readRaw: key => localStorage.getItem(key),
+			writeRaw: (key, raw) => localStorage.setItem(key, raw),
+			withLock: browserGuestStorageLock(),
+		})
+		store.current = active
+		const update = () => setSnapshot(active.getSnapshot())
+		const unsubscribe = active.subscribe(update)
+		active.refresh()
+		update()
+		const onStorage = (event: StorageEvent) => {
+			if (event.storageArea && event.storageArea !== localStorage) return
+			if (event.key === LOCATIONS_STORAGE_KEY || event.key === null)
+				active.refresh()
 		}
-		ready.current = true
-		setLoaded(true)
+		window.addEventListener('storage', onStorage)
+		return () => {
+			unsubscribe()
+			window.removeEventListener('storage', onStorage)
+		}
 	}, [])
-	function persist(next: SavedLocation[], message: string) {
-		current.current = next
-		setLocations(next)
-		const result = persistSavedLocations(next, message, raw =>
-			localStorage.setItem(LOCATIONS_STORAGE_KEY, raw),
-		)
-		setStorageAvailable(result.persisted)
-		return result
-	}
 	return {
-		locations,
-		ready: loaded,
-		readOnly,
-		storageAvailable,
-		save(
+		locations: snapshot.value,
+		ready: snapshot.ready,
+		readOnly: snapshot.readOnly,
+		storageAvailable: !snapshot.memoryOnly,
+		async save(
 			value: SavedLocation,
-		):
+			original?: SavedLocation | null,
+		): Promise<
 			| ({ location: SavedLocation } & SavedLocationPersistence)
-			| { error: string } {
-			if (!ready.current)
+			| { error: string }
+		> {
+			const active = store.current
+			if (!active)
 				return { error: '저장한 위치를 불러온 후 다시 시도해주세요.' }
-			if (readOnly)
-				return { error: '기기 위치 원본을 보존하기 위해 편집을 잠갔어요.' }
+			const baseline =
+				original === undefined
+					? snapshot.value.find(item => item.id === value.id) || null
+					: original
 			try {
-				const next = upsertSavedLocation(current.current, value)
-				const location = next.find(item => item.id === value.id)!
+				const error = await active.update(saveGuestLocation(value, baseline))
+				if (error) return { error }
+				const state = active.getSnapshot()
+				const location = state.value.find(item => item.id === value.id)!
 				return {
 					location,
-					...persist(next, `${location.name} 위치를 저장했어요`),
+					persisted: !state.memoryOnly,
+					message: state.warning || `${location.name} 위치를 저장했어요`,
 				}
 			} catch (error) {
 				return {
@@ -67,17 +86,21 @@ export function useSavedLocations() {
 				}
 			}
 		},
-		remove(id: string): SavedLocationPersistence | { error: string } {
-			if (!ready.current)
+		async remove(
+			id: string,
+		): Promise<SavedLocationPersistence | { error: string }> {
+			const active = store.current
+			if (!active)
 				return { error: '저장한 위치를 불러온 후 다시 시도해주세요.' }
-			if (readOnly)
-				return { error: '기기 위치 원본을 보존하기 위해 편집을 잠갔어요.' }
-			const location = current.current.find(item => item.id === id)
+			const location = snapshot.value.find(item => item.id === id)
 			if (!location) return { error: '삭제할 위치를 찾지 못했어요.' }
-			return persist(
-				current.current.filter(item => item.id !== id),
-				`${location.name} 위치를 삭제했어요`,
-			)
+			const error = await active.update(removeGuestLocation(id))
+			if (error) return { error }
+			const state = active.getSnapshot()
+			return {
+				persisted: !state.memoryOnly,
+				message: state.warning || `${location.name} 위치를 삭제했어요`,
+			}
 		},
 	}
 }

@@ -1149,8 +1149,8 @@ function NearbyContent({
 						updateOrigin(point, point.name, false, savedId)
 						setModal(null)
 					}}
-					onSave={async location => {
-						const result = await savedLocations.save(location)
+					onSave={async (location, original) => {
+						const result = await savedLocations.save(location, original)
 						if ('error' in result) return result.error
 						updateOrigin(
 							result.location,

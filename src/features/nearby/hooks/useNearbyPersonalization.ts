@@ -9,7 +9,13 @@ import {
 	refreshFavorites,
 } from '../model/favorites'
 import { upsertSavedLocation } from '../model/locations'
-import type { Brand, Favorite, Place, SavedLocation } from '../model/types'
+import type {
+	Brand,
+	Favorite,
+	Place,
+	PlaceFavorite,
+	SavedLocation,
+} from '../model/types'
 
 export function useNearbyPersonalization(
 	account: ReturnType<typeof useAccountNearby>,
@@ -39,8 +45,7 @@ export function useNearbyPersonalization(
 	}
 	async function toggle(item: Favorite) {
 		if (!server) {
-			guest.toggle(item)
-			return null
+			return guest.toggle(item)
 		}
 		const enabled = !favorites.some(v => v.id === item.id)
 		return run(
@@ -88,24 +93,29 @@ export function useNearbyPersonalization(
 			)
 			return error ? null : favorite
 		},
-		async savePlaceNotes(id: string, note: string, tags: string[]) {
+		async savePlaceNotes(
+			id: string,
+			note: string,
+			tags: string[],
+			original?: PlaceFavorite,
+		) {
 			return server
 				? run(
 						() => account.store!.saveNotes(id, note, tags),
 						'메모와 태그를 저장했어요',
 					)
-				: guest.savePlaceNotes(id, note, tags)
+				: guest.savePlaceNotes(id, note, tags, original)
 		},
 		async move(id: string, delta: number) {
 			if (server) return run(() => account.store!.moveFavorite(id, delta))
-			guest.move(id, delta)
-			return null
+			return guest.move(id, delta)
 		},
 		async saveLocation(
 			value: SavedLocation,
+			original?: SavedLocation | null,
 		): Promise<{ location: SavedLocation } | { error: string }> {
 			if (!server) {
-				const result = guestLocations.save(value)
+				const result = await guestLocations.save(value, original)
 				if ('location' in result) notify(result.message)
 				return result
 			}
@@ -135,7 +145,7 @@ export function useNearbyPersonalization(
 					() => account.store!.removeLocation(id),
 					'저장한 위치를 삭제했어요',
 				)
-			const result = guestLocations.remove(id)
+			const result = await guestLocations.remove(id)
 			if ('error' in result) return result.error
 			notify(result.message)
 			return null

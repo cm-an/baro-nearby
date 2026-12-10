@@ -12,6 +12,7 @@ export const apiPrefix = authOrigin + '/functions/v1/travel-api'
 export const placeKey = 'baro.travel-places.v1'
 export const recordKey = 'baro.travel.v2'
 export const locationsKey = 'baro.locations.v1'
+export const favoritesKey = 'baro.favorites.v4'
 export const fixturePlaces = [
 	{
 		id: 'browser-a',

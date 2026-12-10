@@ -50,6 +50,10 @@ export function useSearchPreferences(
 			(savedLocations && !savedLocations.ready)
 		)
 			return
+		// A save can publish locations and select its new ID between render and
+		// this effect. Never resolve that newer selection against older props.
+		// The state dependency retries with a matching committed render instead.
+		if (hydrated.current && state !== latest.current) return
 		if (!initialized.current) {
 			try {
 				const raw = localStorage.getItem(SEARCH_PREFERENCES_KEY)
@@ -129,6 +133,7 @@ export function useSearchPreferences(
 		catalog.settled,
 		groups.items,
 		groups.ready,
+		state,
 		savedLocations?.items,
 		savedLocations?.ready,
 		savedLocations?.scope,
