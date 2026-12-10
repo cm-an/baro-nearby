@@ -1205,7 +1205,7 @@ function TravelMap({
 					onSaveVisit={(placeId, visit, original) =>
 						auth.user
 							? store
-								? store.saveVisit(placeId, visit)
+								? store.saveVisit(placeId, visit, original)
 								: Promise.resolve('계정 연결을 확인한 후 다시 시도해주세요.')
 							: guestPlaces.saveVisit(placeId, visit, original)
 					}
@@ -1214,7 +1214,7 @@ function TravelMap({
 					onSave={async (place, initialVisit, original) => {
 						const error = await (auth.user
 							? store
-								? store.savePlace(place, initialVisit)
+								? store.savePlace(place, initialVisit, original)
 								: Promise.resolve('계정 연결을 확인한 후 다시 시도해주세요.')
 							: guestPlaces.save(place, initialVisit, original))
 						if (!error) {

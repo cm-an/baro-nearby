@@ -680,6 +680,257 @@ test('다른 기기에서 추가·수정·삭제한 장소·방문·지역 설�
 	assert.equal(f.user('b').places.size, 0)
 })
 
+// Two independent account stores intentionally keep their form-open snapshots.
+// The shared fixture applies PATCH atomically, as the existing backend does.
+async function editingPair() {
+	const f = fixture()
+	f.user('a').places.set(place.id, { ...place, visits: [{ ...visit }] })
+	const requests: { path: string; method: string; body: unknown }[] = []
+	const api = (): TravelApi => {
+		const inner = f.api('a')
+		return {
+			request(path, method = 'GET', body, signal) {
+				requests.push({ path, method, body: structuredClone(body) })
+				return inner.request(path, method, body, signal)
+			},
+		}
+	}
+	const first = new AccountTravelStore('a', index, api(), memory())
+	const second = new AccountTravelStore('a', index, api(), memory())
+	await Promise.all([first.refresh(), second.refresh()])
+	requests.length = 0
+	return { f, first, second, requests }
+}
+
+test('계정 편집: 오래된 장소 폼은 다른 기기의 메모를 보존하고 이름·주소 변경만 보낸다', async () => {
+	const { f, first, second, requests } = await editingPair()
+	const original = structuredClone(second.getSnapshot().items[0])
+	assert.equal(
+		await first.savePlace(
+			{ ...original, note: 'A 기기의 새 메모' },
+			undefined,
+			original,
+		),
+		null,
+	)
+	// A refresh must not replace the baseline of the already-open B form.
+	await second.refresh()
+	requests.length = 0
+	const changed = {
+		...original,
+		name: 'B가 수정한 이름',
+		address: '새 주소',
+		lat: 37.5,
+		lng: 127.1,
+	}
+	assert.equal(await second.savePlace(changed, undefined, original), null)
+	assert.equal(f.user('a').places.get(place.id)?.note, 'A 기기의 새 메모')
+	assert.deepEqual(requests, [
+		{
+			path: `/places/${place.id}`,
+			method: 'PATCH',
+			body: {
+				name: changed.name,
+				address: changed.address,
+				lat: changed.lat,
+				lng: changed.lng,
+			},
+		},
+	])
+	assert.equal(second.getSnapshot().items[0].note, 'A 기기의 새 메모')
+	assert.equal(second.getSnapshot().items[0].visits?.[0].id, visit.id)
+	const locationBaseline = structuredClone(second.getSnapshot().items[0])
+	requests.length = 0
+	assert.equal(
+		await second.savePlace(
+			{ ...locationBaseline, lat: 37.6 },
+			undefined,
+			locationBaseline,
+		),
+		null,
+	)
+	assert.deepEqual(requests, [
+		{
+			path: `/places/${place.id}`,
+			method: 'PATCH',
+			body: {
+				address: locationBaseline.address,
+				lat: 37.6,
+				lng: locationBaseline.lng,
+			},
+		},
+	])
+	assert.equal(f.user('a').places.get(place.id)?.note, 'A 기기의 새 메모')
+})
+
+test('계정 편집: 오래된 방문 폼의 날짜·타임라인 변경은 다른 기기의 메모를 보존한다', async () => {
+	const { f, first, second, requests } = await editingPair()
+	const original = structuredClone(second.getSnapshot().items[0].visits![0])
+	assert.equal(
+		await first.saveVisit(
+			place.id,
+			{ ...original, note: 'A의 방문 메모' },
+			original,
+		),
+		null,
+	)
+	await second.refresh()
+	requests.length = 0
+	assert.equal(
+		await second.saveVisit(
+			place.id,
+			{ ...original, date: '2026-12-02', inTimeline: true },
+			original,
+		),
+		null,
+	)
+	assert.deepEqual(requests, [
+		{
+			path: `/places/${place.id}/visits/${visit.id}`,
+			method: 'PATCH',
+			body: { date: '2026-12-02', inTimeline: true },
+		},
+	])
+	assert.deepEqual(f.user('a').places.get(place.id)?.visits?.[0], {
+		...original,
+		date: '2026-12-02',
+		inTimeline: true,
+		note: 'A의 방문 메모',
+	})
+	assert.equal(second.getSnapshot().items[0].visits?.[0].note, 'A의 방문 메모')
+})
+
+test('계정 편집: 변경 없는 오래된 폼은 쓰지 않고 최신 장소·방문을 조회한다', async () => {
+	const { f, second, requests } = await editingPair()
+	const original = structuredClone(second.getSnapshot().items[0])
+	f.user('a').places.set(place.id, {
+		...original,
+		note: '서버의 새 장소 메모',
+		visits: [{ ...visit, note: '서버의 새 방문 메모' }],
+	})
+	assert.equal(await second.savePlace(original, undefined, original), null)
+	assert.equal(second.getSnapshot().items[0].note, '서버의 새 장소 메모')
+	assert.equal(await second.saveVisit(place.id, visit, visit), null)
+	assert.equal(
+		second.getSnapshot().items[0].visits?.[0].note,
+		'서버의 새 방문 메모',
+	)
+	assert.deepEqual(
+		requests.map(({ path, method }) => ({ path, method })),
+		[
+			{ path: `/places/${place.id}`, method: 'GET' },
+			{ path: `/places/${place.id}/visits/${visit.id}`, method: 'GET' },
+		],
+	)
+})
+
+test('계정 편집: 원격 삭제와 재동기화 후에도 오래된 장소·방문 폼은 POST로 부활시키지 않는다', async t => {
+	for (const refresh of [false, true]) {
+		await t.test(
+			refresh ? '삭제 후 재동기화함' : '삭제 후 캐시가 남음',
+			async () => {
+				const { f, second, requests } = await editingPair()
+				const original = structuredClone(second.getSnapshot().items[0])
+				f.user('a').places.get(place.id)!.visits = []
+				if (refresh) await second.refresh()
+				requests.length = 0
+				assert.ok(
+					await second.saveVisit(
+						place.id,
+						{ ...visit, note: '삭제 후 입력' },
+						visit,
+					),
+				)
+				assert.ok(await second.saveVisit(place.id, visit, visit))
+				assert.equal(f.user('a').places.get(place.id)?.visits?.length, 0)
+				assert.ok(requests.every(r => r.method !== 'POST'))
+				f.user('a').places.delete(place.id)
+				if (refresh) await second.refresh()
+				requests.length = 0
+				assert.ok(
+					await second.savePlace(
+						{ ...original, name: '삭제 후 입력' },
+						undefined,
+						original,
+					),
+				)
+				assert.ok(await second.savePlace(original, undefined, original))
+				assert.equal(f.user('a').places.size, 0)
+				assert.ok(requests.every(r => r.method !== 'POST'))
+			},
+		)
+	}
+})
+
+test('계정 편집: 메모를 명시적으로 비우고 기본 타임라인 값은 불필요하게 쓰지 않는다', async () => {
+	const { f, second, requests } = await editingPair()
+	const original = structuredClone(second.getSnapshot().items[0])
+	assert.equal(
+		await second.savePlace({ ...original, note: '' }, undefined, original),
+		null,
+	)
+	assert.deepEqual(requests.pop(), {
+		path: `/places/${place.id}`,
+		method: 'PATCH',
+		body: { note: '' },
+	})
+	assert.equal(f.user('a').places.get(place.id)?.note, '')
+	assert.equal(
+		await second.saveVisit(place.id, { ...visit, note: '' }, visit),
+		null,
+	)
+	assert.deepEqual(requests.pop(), {
+		path: `/places/${place.id}/visits/${visit.id}`,
+		method: 'PATCH',
+		body: { note: '' },
+	})
+	const defaultVisit = { ...visit, inTimeline: undefined }
+	f.user('a').places.get(place.id)!.visits = [{ ...defaultVisit }]
+	await second.refresh()
+	requests.length = 0
+	assert.equal(
+		await second.saveVisit(
+			place.id,
+			{ ...defaultVisit, inTimeline: true },
+			defaultVisit,
+		),
+		null,
+	)
+	assert.ok(requests.every(r => r.method === 'GET'))
+})
+
+test('계정 편집: 신규 원본 null은 기존 ID를 덮지 않고 첫 방문 부분 성공을 같은 ID로 재시도한다', async () => {
+	const { f, second, requests } = await editingPair()
+	const original = structuredClone(second.getSnapshot().items[0])
+	assert.ok(
+		await second.savePlace(
+			{ ...original, note: '다른 신규 입력' },
+			undefined,
+			null,
+		),
+	)
+	assert.equal(f.user('a').places.get(place.id)?.note, original.note)
+	assert.ok(
+		await second.saveVisit(
+			place.id,
+			{ ...visit, note: '다른 신규 방문' },
+			null,
+		),
+	)
+	assert.equal(f.user('a').places.get(place.id)?.visits?.[0].note, visit.note)
+	assert.ok(
+		requests.filter(r => r.method !== 'GET').every(r => r.method === 'POST'),
+	)
+	const added = { ...place, id: 'partial-new' }
+	f.fail((route, method) => route.endsWith('/visits') && method === 'POST')
+	assert.ok(await second.savePlace(added, visit, null))
+	f.fail(null)
+	await second.refresh()
+	assert.equal(await second.savePlace(added, visit, null), null)
+	assert.equal(f.user('a').places.size, 2)
+	assert.equal(f.user('a').places.get(added.id)?.visits?.length, 1)
+})
+
 test('지도 방문·해제를 계정에 저장하고 다른 기기에도 반영하며 다른 지역을 보존한다', async () => {
 	const f = fixture(),
 		first = new AccountTravelStore('a', index, f.api('a'), memory()),

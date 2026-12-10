@@ -116,6 +116,34 @@ const visitBody = (v: TravelVisit) => ({
 	inTimeline: v.inTimeline !== false,
 })
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+function placePatch(place: TravelPlace, original: TravelPlace) {
+	const next = placeBody(place),
+		prior = placeBody(original)
+	// An address and its coordinates describe one location, even when a newly
+	// chosen result happens to share an address or one coordinate with the old one.
+	const locationChanged =
+		next.address !== prior.address ||
+		next.lat !== prior.lat ||
+		next.lng !== prior.lng
+	return {
+		...(next.name !== prior.name ? { name: next.name } : {}),
+		...(next.note !== prior.note ? { note: next.note } : {}),
+		...(locationChanged
+			? { address: next.address, lat: next.lat, lng: next.lng }
+			: {}),
+	}
+}
+function visitPatch(visit: TravelVisit, original: TravelVisit) {
+	const next = visitBody(visit),
+		prior = visitBody(original)
+	return {
+		...(next.date !== prior.date ? { date: next.date } : {}),
+		...(next.note !== prior.note ? { note: next.note } : {}),
+		...(next.inTimeline !== prior.inTimeline
+			? { inTimeline: next.inTimeline }
+			: {}),
+	}
+}
 const regionValue = (record: TravelRecord, id: string) => ({
 	visited: record.visitedDistrictIds.includes(id),
 	color: record.regionColors?.[id] ? ('red' as const) : null,
@@ -515,19 +543,41 @@ export class AccountTravelStore {
 		})
 		this.persist()
 	}
-	private async savePlaceCore(place: TravelPlace, initialVisit?: TravelVisit) {
+	private async savePlaceCore(
+		place: TravelPlace,
+		initialVisit?: TravelVisit,
+		original?: TravelPlace | null,
+	) {
 		const prior = this.state.items.find(p => p.id === place.id)
+		// The editor's baseline stays fixed while a refresh may replace the cache.
+		// null explicitly means creation; omitted baselines retain internal callers.
+		const baseline = original === undefined ? prior : original
+		if (baseline && baseline.id !== place.id)
+			throw new TravelApiError(400, '수정할 장소를 확인하지 못했어요.')
+		if (baseline && !prior)
+			throw new TravelApiError(
+				404,
+				'다른 기기에서 기록이 삭제됐을 수 있어요. 다시 동기화해주세요.',
+			)
+		const body = baseline
+			? placePatch(place, baseline)
+			: { ...placeBody(place), id: place.id }
+		const path = `/places${baseline ? `/${place.id}` : ''}`
 		let saved: TravelPlace
 		try {
 			saved = (
 				await this.request<{ data: TravelPlace }>(
-					`/places${prior ? `/${place.id}` : ''}`,
-					prior ? 'PATCH' : 'POST',
-					{ ...placeBody(place), ...(prior ? {} : { id: place.id }) },
+					path,
+					baseline ? (Object.keys(body).length ? 'PATCH' : 'GET') : 'POST',
+					Object.keys(body).length ? body : undefined,
 				)
 			).data
 		} catch (error) {
-			if (!(error instanceof TravelApiError) || error.status !== 409 || prior)
+			if (
+				!(error instanceof TravelApiError) ||
+				error.status !== 409 ||
+				baseline
+			)
 				throw error
 			saved = (await this.request<{ data: TravelPlace }>(`/places/${place.id}`))
 				.data
@@ -547,7 +597,7 @@ export class AccountTravelStore {
 		this.rememberPlace({ ...saved, visits })
 		if (initialVisit) {
 			try {
-				await this.saveVisitCore(place.id, initialVisit)
+				await this.saveVisitCore(place.id, initialVisit, null)
 			} catch (error) {
 				if (error instanceof DOMException && error.name === 'AbortError')
 					throw error
@@ -558,27 +608,50 @@ export class AccountTravelStore {
 			}
 		}
 	}
-	savePlace = (place: TravelPlace, visit?: TravelVisit) =>
-		this.mutate(() => this.savePlaceCore(place, visit))
-	private async saveVisitCore(placeId: string, visit: TravelVisit) {
+	savePlace = (
+		place: TravelPlace,
+		visit?: TravelVisit,
+		original?: TravelPlace | null,
+	) => this.mutate(() => this.savePlaceCore(place, visit, original))
+	private async saveVisitCore(
+		placeId: string,
+		visit: TravelVisit,
+		original?: TravelVisit | null,
+	) {
 		const place = this.state.items.find(p => p.id === placeId)
 		if (!place)
 			throw new TravelApiError(
 				404,
 				'장소를 찾을 수 없어요. 다시 동기화해주세요.',
 			)
-		const prior = place.visits?.some(v => v.id === visit.id)
+		const prior = place.visits?.find(v => v.id === visit.id)
+		const baseline = original === undefined ? prior : original
+		if (baseline && baseline.id !== visit.id)
+			throw new TravelApiError(400, '수정할 방문 기록을 확인하지 못했어요.')
+		if (baseline && !prior)
+			throw new TravelApiError(
+				404,
+				'다른 기기에서 기록이 삭제됐을 수 있어요. 다시 동기화해주세요.',
+			)
+		const body = baseline
+			? visitPatch(visit, baseline)
+			: { ...visitBody(visit), id: visit.id }
+		const path = `/places/${placeId}/visits${baseline ? `/${visit.id}` : ''}`
 		let saved: TravelVisit
 		try {
 			saved = (
 				await this.request<{ data: TravelVisit }>(
-					`/places/${placeId}/visits${prior ? `/${visit.id}` : ''}`,
-					prior ? 'PATCH' : 'POST',
-					{ ...visitBody(visit), ...(prior ? {} : { id: visit.id }) },
+					path,
+					baseline ? (Object.keys(body).length ? 'PATCH' : 'GET') : 'POST',
+					Object.keys(body).length ? body : undefined,
 				)
 			).data
 		} catch (error) {
-			if (!(error instanceof TravelApiError) || error.status !== 409 || prior)
+			if (
+				!(error instanceof TravelApiError) ||
+				error.status !== 409 ||
+				baseline
+			)
 				throw error
 			saved = (
 				await this.request<{ data: TravelVisit }>(
@@ -596,8 +669,11 @@ export class AccountTravelStore {
 			visits: [saved, ...(place.visits || []).filter(v => v.id !== visit.id)],
 		})
 	}
-	saveVisit = (placeId: string, visit: TravelVisit) =>
-		this.mutate(() => this.saveVisitCore(placeId, visit))
+	saveVisit = (
+		placeId: string,
+		visit: TravelVisit,
+		original?: TravelVisit | null,
+	) => this.mutate(() => this.saveVisitCore(placeId, visit, original))
 	removePlace = (id: string) =>
 		this.mutate(async () => {
 			try {
