@@ -1502,3 +1502,553 @@ test('이관되지 않은 지역과 미래 형식의 가져오기 메타데이�
 	assert.equal(storage.getItem('baro.travel-import.v1.a'), raw)
 	assert.equal(f.calls.filter(c => c.method !== 'GET').length, 0)
 })
+
+test('가져오기 재시도: 부분 성공 후 계정 장소를 편집해도 같은 장소에 방문을 연결한다', async () => {
+	const f = fixture(),
+		storage = memory(),
+		store = new AccountTravelStore('a', index, f.api('a'), storage)
+	const guest = {
+		items: [{ ...place, visits: [visit] }],
+		record: emptyRecord(),
+	}
+	const originalGuest = JSON.stringify(guest)
+	await store.refresh()
+	f.fail((route, method) => route.endsWith('/visits') && method === 'POST')
+	assert.ok(await store.importGuest(guest))
+	const mappedId = JSON.parse(storage.getItem('baro.travel-import.v1.a')!)
+		.placeIds[place.id]
+	f.user('a').places.get(mappedId)!.note = '계정에서 따로 수정한 메모'
+	f.fail(null)
+	await store.refresh()
+	assert.equal(await store.importGuest(guest), null)
+	assert.equal(f.user('a').places.size, 1)
+	assert.equal(
+		f.user('a').places.get(mappedId)?.note,
+		'계정에서 따로 수정한 메모',
+	)
+	assert.deepEqual(f.user('a').places.get(mappedId)?.visits, [visit])
+	assert.equal(
+		JSON.parse(storage.getItem('baro.travel-import.v1.a')!).placeIds[place.id],
+		mappedId,
+	)
+	assert.equal(JSON.stringify(guest), originalGuest)
+})
+
+test('가져오기 재시도: 생성이 확인된 장소가 삭제되면 새 POST 없이 원본을 보존한다', async () => {
+	const f = fixture(),
+		storage = memory(),
+		store = new AccountTravelStore('a', index, f.api('a'), storage)
+	const guest = {
+		items: [{ ...place, visits: [visit] }],
+		record: emptyRecord(),
+	}
+	await store.refresh()
+	f.fail((route, method) => route.endsWith('/visits') && method === 'POST')
+	assert.ok(await store.importGuest(guest))
+	const before = storage.getItem('baro.travel-import.v1.a')
+	f.user('a').places.delete(place.id)
+	f.fail(null)
+	await store.refresh()
+	const writes = f.calls.filter(c => c.method !== 'GET').length
+	assert.ok(await store.importGuest(guest))
+	assert.equal(f.user('a').places.size, 0)
+	assert.equal(f.calls.filter(c => c.method !== 'GET').length, writes)
+	assert.equal(storage.getItem('baro.travel-import.v1.a'), before)
+})
+
+test('가져오기 재시도: 같은 방문 ID의 계정 편집은 재매핑하거나 덮어쓰지 않는다', async () => {
+	const f = fixture(),
+		storage = memory(),
+		store = new AccountTravelStore('a', index, f.api('a'), storage)
+	const second = { ...visit, id: 'visit-b', note: '다음 방문' }
+	const guest = {
+		items: [{ ...place, visits: [visit, second] }],
+		record: emptyRecord(),
+	}
+	await store.refresh()
+	let posts = 0
+	f.fail((route, method) =>
+		route.endsWith('/visits') && method === 'POST' ? ++posts === 2 : false,
+	)
+	assert.ok(await store.importGuest(guest))
+	f.user('a').places.get(place.id)!.visits![0].note = '계정에서 바꾼 방문 메모'
+	f.fail(null)
+	await store.refresh()
+	const before = storage.getItem('baro.travel-import.v1.a')
+	const writes = f.calls.filter(c => c.method !== 'GET').length
+	assert.ok(await store.importGuest(guest))
+	assert.equal(f.user('a').places.size, 1)
+	assert.deepEqual(f.user('a').places.get(place.id)?.visits, [
+		{ ...visit, note: '계정에서 바꾼 방문 메모' },
+	])
+	assert.equal(f.calls.filter(c => c.method !== 'GET').length, writes)
+	assert.equal(storage.getItem('baro.travel-import.v1.a'), before)
+})
+
+test('가져오기 재시도: 저장이 확인된 방문을 삭제하면 다시 생성하지 않는다', async () => {
+	const f = fixture(),
+		storage = memory()
+	const store = new AccountTravelStore('a', index, f.api('a'), storage)
+	const guest = {
+		items: [{ ...place, visits: [visit, { ...visit, id: 'visit-b' }] }],
+		record: emptyRecord(),
+	}
+	await store.refresh()
+	let posts = 0
+	f.fail((route, method) =>
+		route.endsWith('/visits') && method === 'POST' ? ++posts === 2 : false,
+	)
+	assert.ok(await store.importGuest(guest))
+	f.user('a').places.get(place.id)!.visits = []
+	f.fail(null)
+	await store.refresh()
+	const raw = storage.getItem('baro.travel-import.v1.a')
+	const writes = f.calls.filter(c => c.method !== 'GET').length
+	assert.ok(await store.importGuest(guest))
+	assert.deepEqual(f.user('a').places.get(place.id)?.visits, [])
+	assert.equal(f.calls.filter(c => c.method !== 'GET').length, writes)
+	assert.equal(storage.getItem('baro.travel-import.v1.a'), raw)
+})
+
+test('가져오기 재시도: 장소 또는 방문의 성공 응답이 유실되어도 기존 ID를 다시 사용한다', async t => {
+	for (const lost of ['place', 'visit'])
+		await t.test(lost, async () => {
+			const f = fixture(),
+				storage = memory(),
+				api = f.api('a')
+			let first = true
+			const interrupted: TravelApi = {
+				async request<T>(
+					route: string,
+					method = 'GET',
+					body?: unknown,
+					signal?: AbortSignal,
+				) {
+					const response = await api.request<T>(route, method, body, signal)
+					if (
+						first &&
+						method === 'POST' &&
+						(lost === 'place' ? route === '/places' : route.endsWith('/visits'))
+					) {
+						first = false
+						throw new TravelApiError(503, '서버 저장 후 응답 유실')
+					}
+					return response
+				},
+			}
+			const store = new AccountTravelStore('a', index, interrupted, storage)
+			const guest = {
+				items: [{ ...place, visits: [visit] }],
+				record: emptyRecord(),
+			}
+			await store.refresh()
+			assert.ok(await store.importGuest(guest))
+			const placePosts = f.calls.filter(
+				c => c.route === '/places' && c.method === 'POST',
+			).length
+			const visitPosts = f.calls.filter(
+				c => c.route.endsWith('/visits') && c.method === 'POST',
+			).length
+			await store.refresh()
+			assert.equal(await store.importGuest(guest), null)
+			assert.equal(f.user('a').places.size, 1)
+			assert.deepEqual(f.user('a').places.get(place.id)?.visits, [visit])
+			assert.equal(
+				f.calls.filter(c => c.route === '/places' && c.method === 'POST')
+					.length,
+				placePosts,
+			)
+			if (lost === 'visit')
+				assert.equal(
+					f.calls.filter(
+						c => c.route.endsWith('/visits') && c.method === 'POST',
+					).length,
+					visitPosts,
+				)
+		})
+})
+
+test('가져오기 재시도: 첫 ID 충돌로 분리한 장소도 재시도에서 매핑을 바꾸지 않는다', async () => {
+	const f = fixture(),
+		storage = memory()
+	f.user('a').places.set(place.id, {
+		...place,
+		note: '원래 계정 장소',
+		visits: [],
+	})
+	const store = new AccountTravelStore('a', index, f.api('a'), storage)
+	const guest = {
+		items: [{ ...place, visits: [visit] }],
+		record: emptyRecord(),
+	}
+	await store.refresh()
+	f.fail((route, method) => route.endsWith('/visits') && method === 'POST')
+	assert.ok(await store.importGuest(guest))
+	const mappedId = JSON.parse(storage.getItem('baro.travel-import.v1.a')!)
+		.placeIds[place.id]
+	assert.notEqual(mappedId, place.id)
+	f.user('a').places.get(mappedId)!.name = '가져온 뒤 계정에서 수정'
+	f.fail(null)
+	await store.refresh()
+	assert.equal(await store.importGuest(guest), null)
+	assert.equal(f.user('a').places.size, 2)
+	assert.equal(f.user('a').places.get(place.id)?.note, '원래 계정 장소')
+	assert.equal(
+		f.user('a').places.get(mappedId)?.name,
+		'가져온 뒤 계정에서 수정',
+	)
+	assert.deepEqual(f.user('a').places.get(mappedId)?.visits, [visit])
+	assert.equal(
+		JSON.parse(storage.getItem('baro.travel-import.v1.a')!).placeIds[place.id],
+		mappedId,
+	)
+})
+
+test('가져오기 재시도: v1 진행 원장은 동일한 기존 내용을 확인한 뒤에만 이어받는다', async t => {
+	for (const state of ['same', 'edited', 'deleted'])
+		await t.test(state, async () => {
+			const f = fixture(),
+				storage = memory()
+			const mappedId = 'legacy-import-target'
+			const raw = JSON.stringify({
+				version: 1,
+				owner: 'a',
+				completed: false,
+				placeIds: { [place.id]: mappedId },
+			})
+			storage.setItem('baro.travel-import.v1.a', raw)
+			if (state !== 'deleted')
+				f.user('a').places.set(mappedId, {
+					...place,
+					id: mappedId,
+					note: state === 'edited' ? '계정에서 편집' : place.note,
+					visits: [visit],
+				})
+			const store = new AccountTravelStore('a', index, f.api('a'), storage)
+			const guest = {
+				items: [{ ...place, visits: [visit, { ...visit, id: 'visit-b' }] }],
+				record: emptyRecord(),
+			}
+			await store.refresh()
+			const result = await store.importGuest(guest)
+			if (state === 'same') {
+				assert.equal(result, null)
+				assert.equal(f.user('a').places.size, 1)
+				assert.equal(f.user('a').places.get(mappedId)?.visits?.length, 2)
+				assert.equal(
+					JSON.parse(storage.getItem('baro.travel-import.v1.a')!).version,
+					2,
+				)
+				assert.equal(
+					f.calls.filter(c => c.route === '/places' && c.method === 'POST')
+						.length,
+					0,
+				)
+			} else {
+				assert.ok(result)
+				assert.equal(storage.getItem('baro.travel-import.v1.a'), raw)
+				assert.equal(f.calls.filter(c => c.method !== 'GET').length, 0)
+			}
+		})
+})
+
+test('가져오기 재시도: 미확정 매핑에 다른 장소가 있으면 ID를 바꾸거나 방문을 붙이지 않는다', async () => {
+	const f = fixture(),
+		storage = memory()
+	const mappedId = 'pending-import-target'
+	const raw = JSON.stringify({
+		version: 2,
+		owner: 'a',
+		completed: false,
+		placeIds: { [place.id]: mappedId },
+		confirmedPlaces: [],
+		confirmedVisits: {},
+	})
+	storage.setItem('baro.travel-import.v1.a', raw)
+	f.user('a').places.set(mappedId, {
+		...place,
+		id: mappedId,
+		note: '다른 클라이언트가 만든 별도 장소',
+		visits: [],
+	})
+	const store = new AccountTravelStore('a', index, f.api('a'), storage)
+	await store.refresh()
+	assert.ok(
+		await store.importGuest({
+			items: [{ ...place, visits: [visit] }],
+			record: emptyRecord(),
+		}),
+	)
+	assert.equal(f.user('a').places.size, 1)
+	assert.deepEqual(f.user('a').places.get(mappedId)?.visits, [])
+	assert.equal(storage.getItem('baro.travel-import.v1.a'), raw)
+	assert.equal(f.calls.filter(c => c.method !== 'GET').length, 0)
+})
+
+test('가져오기 재시도: 진행 원장을 저장하지 못하면 네트워크 쓰기를 시작하지 않는다', async () => {
+	const f = fixture(),
+		saved = memory()
+	let failing = true
+	const storage = {
+		getItem: saved.getItem,
+		setItem(key: string, value: string) {
+			if (failing && key === 'baro.travel-import.v1.a')
+				throw new Error('원장 저장 실패')
+			saved.setItem(key, value)
+		},
+	}
+	const store = new AccountTravelStore('a', index, f.api('a'), storage)
+	const guest = {
+		items: [{ ...place, visits: [visit] }],
+		record: emptyRecord(),
+	}
+	await store.refresh()
+	assert.ok(await store.importGuest(guest))
+	assert.equal(f.calls.filter(c => c.method !== 'GET').length, 0)
+	assert.equal(saved.getItem('baro.travel-import.v1.a'), null)
+	failing = false
+	await store.refresh()
+	assert.equal(await store.importGuest(guest), null)
+	assert.equal(f.user('a').places.size, 1)
+})
+
+test('가져오기 재시도: 생성 확인 저장 실패는 진행을 멈추고 동일한 서버 장소를 복구한다', async () => {
+	const f = fixture(),
+		saved = memory()
+	let failing = true
+	const storage = {
+		getItem: saved.getItem,
+		setItem(key: string, value: string) {
+			if (
+				failing &&
+				key === 'baro.travel-import.v1.a' &&
+				JSON.parse(value).confirmedPlaces?.includes(place.id)
+			)
+				throw new Error('확인 저장 실패')
+			saved.setItem(key, value)
+		},
+	}
+	const store = new AccountTravelStore('a', index, f.api('a'), storage)
+	const guest = {
+		items: [{ ...place, visits: [visit] }],
+		record: emptyRecord(),
+	}
+	await store.refresh()
+	assert.ok(await store.importGuest(guest))
+	assert.equal(f.user('a').places.size, 1)
+	assert.equal(
+		f.calls.filter(c => c.route.endsWith('/visits') && c.method === 'POST')
+			.length,
+		0,
+	)
+	const raw = JSON.parse(saved.getItem('baro.travel-import.v1.a')!)
+	assert.equal(raw.placeIds[place.id], place.id)
+	assert.deepEqual(raw.confirmedPlaces, [])
+	failing = false
+	await store.refresh()
+	assert.equal(await store.importGuest(guest), null)
+	assert.equal(f.user('a').places.size, 1)
+	assert.equal(
+		f.calls.filter(c => c.route === '/places' && c.method === 'POST').length,
+		1,
+	)
+	assert.deepEqual(f.user('a').places.get(place.id)?.visits, [visit])
+})
+
+test('가져오기 재시도: 손상되거나 다른 계정의 원장은 변경 없이 거절한다', async t => {
+	const valid = {
+		version: 2,
+		owner: 'a',
+		completed: false,
+		placeIds: { [place.id]: place.id },
+		confirmedPlaces: [place.id],
+		confirmedVisits: { [place.id]: [visit.id] },
+	}
+	for (const [label, ledger] of Object.entries({
+		owner: { ...valid, owner: 'b' },
+		future: { ...valid, version: 3 },
+		unmappedPlace: { ...valid, confirmedPlaces: ['unknown-place'] },
+		duplicatePlace: { ...valid, confirmedPlaces: [place.id, place.id] },
+		unmappedVisits: { ...valid, confirmedVisits: { unknown: [visit.id] } },
+		duplicateVisit: {
+			...valid,
+			confirmedVisits: { [place.id]: [visit.id, visit.id] },
+		},
+	}))
+		await t.test(label, async () => {
+			const f = fixture(),
+				storage = memory(),
+				raw = JSON.stringify(ledger)
+			storage.setItem('baro.travel-import.v1.a', raw)
+			const store = new AccountTravelStore('a', index, f.api('a'), storage)
+			await store.refresh()
+			assert.ok(
+				await store.importGuest({ items: [place], record: emptyRecord() }),
+			)
+			assert.equal(storage.getItem('baro.travel-import.v1.a'), raw)
+			assert.equal(f.calls.filter(c => c.method !== 'GET').length, 0)
+			assert.equal(f.user('b').places.size, 0)
+		})
+})
+
+test('가져오기 재시도: v1·v2 완료 원장은 새 기기 기록도 자동으로 재가져오지 않는다', async t => {
+	for (const version of [1, 2])
+		await t.test(String(version), async () => {
+			const f = fixture(),
+				storage = memory()
+			const raw = JSON.stringify({
+				version,
+				owner: 'a',
+				completed: true,
+				placeIds: { [place.id]: place.id },
+				...(version === 2
+					? {
+							confirmedPlaces: [place.id],
+							confirmedVisits: { [place.id]: [visit.id] },
+						}
+					: {}),
+			})
+			storage.setItem('baro.travel-import.v1.a', raw)
+			const store = new AccountTravelStore('a', index, f.api('a'), storage)
+			await store.refresh()
+			assert.equal(store.getSnapshot().imported, true)
+			assert.equal(
+				await store.importGuest({
+					items: [{ ...place, id: 'new-guest-place' }],
+					record: emptyRecord(),
+				}),
+				null,
+			)
+			assert.equal(f.user('a').places.size, 0)
+			assert.equal(storage.getItem('baro.travel-import.v1.a'), raw)
+			assert.equal(f.calls.filter(c => c.method !== 'GET').length, 0)
+		})
+})
+
+test('가져오기 재시도: 유효한 ID가 Object 상속 속성과 같아도 자기 매핑만 사용한다', async t => {
+	for (const id of ['constructor', 'toString'])
+		await t.test(id, async () => {
+			const f = fixture(),
+				storage = memory(),
+				store = new AccountTravelStore('a', index, f.api('a'), storage)
+			const item = { ...place, id, visits: [{ ...visit, id }] }
+			await store.refresh()
+			assert.equal(
+				await store.importGuest({ items: [item], record: emptyRecord() }),
+				null,
+			)
+			assert.equal(f.user('a').places.size, 1)
+			assert.equal(f.user('a').places.get(id)?.id, id)
+			assert.equal(f.user('a').places.get(id)?.visits?.[0].id, id)
+			const ledger = JSON.parse(storage.getItem('baro.travel-import.v1.a')!)
+			assert.equal(Object.hasOwn(ledger.placeIds, id), true)
+			assert.equal(ledger.placeIds[id], id)
+		})
+})
+test('가져오기 재시도: 마지막 조회에서 확정 장소의 삭제를 관찰하면 완료로 표시하지 않는다', async () => {
+	const f = fixture(),
+		storage = memory(),
+		api = f.api('a')
+	let removed = false
+	const removing: TravelApi = {
+		async request<T>(
+			route: string,
+			method = 'GET',
+			body?: unknown,
+			signal?: AbortSignal,
+		) {
+			if (
+				!removed &&
+				method === 'GET' &&
+				route.startsWith('/travel-snapshot') &&
+				f.user('a').places.get(place.id)?.visits?.length
+			) {
+				removed = true
+				f.user('a').places.delete(place.id)
+			}
+			return api.request<T>(route, method, body, signal)
+		},
+	}
+	const store = new AccountTravelStore('a', index, removing, storage)
+	const guest = {
+		items: [{ ...place, visits: [visit] }],
+		record: emptyRecord(),
+	}
+	await store.refresh()
+	assert.ok(await store.importGuest(guest))
+	assert.equal(removed, true)
+	assert.equal(f.user('a').places.size, 0)
+	assert.equal(store.getSnapshot().imported, false)
+	assert.equal(
+		JSON.parse(storage.getItem('baro.travel-import.v1.a')!).completed,
+		false,
+	)
+	assert.equal(
+		f.calls.filter(c => c.route === '/places' && c.method === 'POST').length,
+		1,
+	)
+})
+
+test('가져오기 재시도: 최신 조회 대기 중 다른 탭이 바꾼 완료·진행 원장을 덮어쓰지 않는다', async t => {
+	for (const completed of [true, false])
+		await t.test(completed ? 'completed' : 'mapping', async () => {
+			const f = fixture(),
+				storage = memory(),
+				api = f.api('a')
+			const initial = {
+				version: 2,
+				owner: 'a',
+				completed: false,
+				placeIds: { [place.id]: 'first-target' },
+				confirmedPlaces: [],
+				confirmedVisits: {},
+			}
+			storage.setItem('baro.travel-import.v1.a', JSON.stringify(initial))
+			const replacement = JSON.stringify({
+				version: 2,
+				owner: 'a',
+				completed,
+				placeIds: { [place.id]: 'other-tab-target' },
+				confirmedPlaces: completed ? [place.id] : [],
+				confirmedVisits: completed ? { [place.id]: [visit.id] } : {},
+			})
+			let interleave = false
+			const changing: TravelApi = {
+				async request<T>(
+					route: string,
+					method = 'GET',
+					body?: unknown,
+					signal?: AbortSignal,
+				) {
+					if (
+						interleave &&
+						method === 'GET' &&
+						route.startsWith('/travel-snapshot')
+					) {
+						interleave = false
+						storage.setItem('baro.travel-import.v1.a', replacement)
+						if (completed)
+							f.user('a').places.set('other-tab-target', {
+								...place,
+								id: 'other-tab-target',
+								visits: [visit],
+							})
+					}
+					return api.request<T>(route, method, body, signal)
+				},
+			}
+			const store = new AccountTravelStore('a', index, changing, storage)
+			await store.refresh()
+			interleave = true
+			const result = await store.importGuest({
+				items: [{ ...place, visits: [visit] }],
+				record: emptyRecord(),
+			})
+			if (completed) assert.equal(result, null)
+			else assert.ok(result)
+			assert.equal(store.getSnapshot().imported, completed)
+			assert.equal(storage.getItem('baro.travel-import.v1.a'), replacement)
+			assert.equal(f.calls.filter(c => c.method !== 'GET').length, 0)
+			assert.equal(f.user('a').places.has('first-target'), false)
+		})
+})

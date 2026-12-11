@@ -108,6 +108,82 @@ export type CloudState = CloudSnapshot & {
 }
 const cloudKey = (owner: string) => `baro.travel-account.v1.${owner}`
 const importKey = (owner: string) => `baro.travel-import.v1.${owner}`
+type ImportManifest = {
+	version: 2
+	owner: string
+	completed: boolean
+	placeIds: Record<string, string>
+	confirmedPlaces: string[]
+	confirmedVisits: Record<string, string[]>
+}
+const validImportId = (value: unknown): value is string =>
+	typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,79}$/i.test(value)
+const invalidImport = () =>
+	new TravelApiError(
+		400,
+		'가져오기 기록 형식을 확인하지 못했어요. 원본을 유지해요.',
+		'INVALID_IMPORT_STATE',
+	)
+function readImportManifest(storage: Storage, owner: string) {
+	let value
+	try {
+		value = JSON.parse(storage.getItem(importKey(owner)) || 'null')
+	} catch {
+		throw new Error('가져오기 상태를 읽지 못했어요. 원본을 보존했어요.')
+	}
+	if (value === null) return null
+	if (
+		typeof value !== 'object' ||
+		Array.isArray(value) ||
+		![1, 2].includes(value.version) ||
+		value.owner !== owner ||
+		typeof value.completed !== 'boolean' ||
+		!value.placeIds ||
+		typeof value.placeIds !== 'object' ||
+		Array.isArray(value.placeIds) ||
+		Object.entries(value.placeIds).some(
+			([key, target]) => !validImportId(key) || !validImportId(target),
+		)
+	)
+		throw invalidImport()
+	const placeIds = value.placeIds as Record<string, string>
+	if (new Set(Object.values(placeIds)).size !== Object.keys(placeIds).length)
+		throw invalidImport()
+	if (
+		value.version === 2 &&
+		(!Array.isArray(value.confirmedPlaces) ||
+			new Set(value.confirmedPlaces).size !== value.confirmedPlaces.length ||
+			value.confirmedPlaces.some(
+				(id: unknown) => !validImportId(id) || !Object.hasOwn(placeIds, id),
+			) ||
+			!value.confirmedVisits ||
+			typeof value.confirmedVisits !== 'object' ||
+			Array.isArray(value.confirmedVisits) ||
+			Object.entries(value.confirmedVisits).some(
+				([id, visits]) =>
+					!value.confirmedPlaces.includes(id) ||
+					!Array.isArray(visits) ||
+					new Set(visits).size !== visits.length ||
+					visits.some(v => !validImportId(v)),
+			))
+	)
+		throw invalidImport()
+	const confirmedVisits =
+		value.version === 2
+			? (value.confirmedVisits as Record<string, string[]>)
+			: {}
+	const manifest: ImportManifest = {
+		version: 2,
+		owner,
+		completed: value.completed,
+		placeIds: { ...placeIds },
+		confirmedPlaces: value.version === 2 ? [...value.confirmedPlaces] : [],
+		confirmedVisits: Object.fromEntries(
+			Object.entries(confirmedVisits).map(([id, visits]) => [id, [...visits]]),
+		),
+	}
+	return { manifest, legacy: value.version === 1 }
+}
 const placeBody = (p: TravelPlace) => ({
 	name: p.name,
 	address: p.address,
@@ -408,11 +484,7 @@ export class AccountTravelStore {
 		const cache = readAccountCache(storage, owner, index)
 		let imported = false
 		try {
-			const value = JSON.parse(storage.getItem(importKey(owner)) || 'null')
-			imported =
-				value?.version === 1 &&
-				value.owner === owner &&
-				value.completed === true
+			imported = readImportManifest(storage, owner)?.manifest.completed === true
 		} catch {}
 		this.state = {
 			items: cache?.items || [],
@@ -585,6 +657,7 @@ export class AccountTravelStore {
 		place: TravelPlace,
 		initialVisit?: TravelVisit,
 		original?: TravelPlace | null,
+		onSaved?: () => void,
 	) {
 		const prior = this.state.items.find(p => p.id === place.id)
 		// The editor's baseline stays fixed while a refresh may replace the cache.
@@ -630,6 +703,15 @@ export class AccountTravelStore {
 					409,
 					'같은 ID의 다른 장소가 있어요. 다시 동기화해주세요.',
 				)
+		}
+		if (onSaved) {
+			if (saved.id !== place.id || !same(placeBody(saved), placeBody(place)))
+				throw new TravelApiError(
+					400,
+					'가져온 장소의 저장 응답을 확인하지 못했어요.',
+				)
+			// The POST may have committed even if loading its visits fails next.
+			onSaved()
 		}
 		const visits =
 			prior?.visits ||
@@ -829,7 +911,11 @@ export class AccountTravelStore {
 		})
 	importGuest = (guest: CloudSnapshot) =>
 		this.mutate(async () => {
-			if (this.state.imported) return
+			const receipt = readImportManifest(this.storage, this.owner)
+			if (this.state.imported || receipt?.manifest.completed) {
+				this.update({ imported: true })
+				return
+			}
 			guest = validateCloudSnapshot(guest, this.index)
 			if (
 				guest.record.unmappedTownIds?.length ||
@@ -847,46 +933,80 @@ export class AccountTravelStore {
 					400,
 					'이전 경계에서 옮기지 못한 지역이 있어 가져오기를 멈췄어요. 이 기기의 원본 기록은 그대로 보존돼요.',
 				)
-			let manifest: {
-				version: number
-				owner: string
-				completed: boolean
-				placeIds: Record<string, string>
+			const manifest: ImportManifest = receipt?.manifest || {
+				version: 2,
+				owner: this.owner,
+				completed: false,
+				placeIds: {},
+				confirmedPlaces: [],
+				confirmedVisits: {},
 			}
-			try {
-				manifest = JSON.parse(
-					this.storage.getItem(importKey(this.owner)) || 'null',
+			const previousMappings = new Set(Object.keys(manifest.placeIds))
+			const epoch = this.epoch
+			const loadSnapshot = async () => {
+				const snapshot = await fetchCloudSnapshot(
+					this.api,
+					this.index,
+					this.controller.signal,
 				)
-			} catch {
-				throw new Error('가져오기 상태를 읽지 못했어요. 원본을 보존했어요.')
+				if (!this.active || epoch !== this.epoch)
+					throw new DOMException('계정 작업이 중단됐어요.', 'AbortError')
+				this.update({ ...snapshot, lastSyncedAt: Date.now() })
+				this.persist()
+				return snapshot
 			}
-			if (manifest && (manifest.version !== 1 || manifest.owner !== this.owner))
+			const snapshot = await loadSnapshot()
+			// Another tab can finish or advance the import while this read waits.
+			const latestReceipt = readImportManifest(this.storage, this.owner)
+			if (latestReceipt?.manifest.completed) {
+				this.update({ imported: true })
+				return
+			}
+			if (!same(latestReceipt, receipt))
 				throw new TravelApiError(
-					400,
-					'가져오기 기록 형식을 확인하지 못했어요. 원본을 유지해요.',
+					409,
+					'다른 창에서 가져오기 상태가 바뀌었어요. 원본을 보존했으니 다시 동기화한 뒤 시도해주세요.',
+					'IMPORT_CONFLICT',
 				)
-			if (!manifest)
-				manifest = {
-					version: 1,
-					owner: this.owner,
-					completed: false,
-					placeIds: {},
-				}
-			if (
-				!manifest.placeIds ||
-				typeof manifest.placeIds !== 'object' ||
-				Array.isArray(manifest.placeIds) ||
-				Object.entries(manifest.placeIds).some(
-					([key, value]) =>
-						!/^[a-z0-9][a-z0-9-]{0,79}$/i.test(key) ||
-						typeof value !== 'string' ||
-						!/^[a-z0-9][a-z0-9-]{0,79}$/i.test(value),
+			const confirmedVisits = (sourceId: string) =>
+				Object.hasOwn(manifest.confirmedVisits, sourceId)
+					? manifest.confirmedVisits[sourceId]
+					: []
+			const confirmPlace = (sourceId: string) => {
+				if (!manifest.confirmedPlaces.includes(sourceId))
+					manifest.confirmedPlaces.push(sourceId)
+			}
+			const confirmVisit = (sourceId: string, visitId: string) => {
+				confirmPlace(sourceId)
+				manifest.confirmedVisits[sourceId] = [
+					...new Set([...confirmedVisits(sourceId), visitId]),
+				]
+			}
+			const persistManifest = () =>
+				this.storage.setItem(importKey(this.owner), JSON.stringify(manifest))
+			const deleted = () =>
+				new TravelApiError(
+					404,
+					'가져오던 계정 기록을 확인할 수 없어요. 삭제됐을 수 있어 다시 만들지 않고 멈췄어요. 이 기기의 원본은 그대로 보존돼요.',
+					'TARGET_DELETED',
 				)
-			)
-				throw new TravelApiError(400, '가져오기 기록 형식을 확인하지 못했어요.')
+			const conflict = () =>
+				new TravelApiError(
+					409,
+					'가져오던 계정 기록의 내용이 달라졌어요. 기존 기록과 이 기기의 원본을 보존하고 멈췄어요.',
+					'IMPORT_CONFLICT',
+				)
+			const visitConflict = () =>
+				new TravelApiError(
+					409,
+					'같은 방문 ID의 내용이 달라 가져오기를 멈췄어요. 기존 기록은 보존됐어요.',
+					'IMPORT_CONFLICT',
+				)
+			// Collision separation is allowed only when this source ID has never
+			// received a mapping. A retry must keep the original target forever.
 			for (const place of guest.items) {
-				const target = manifest.placeIds[place.id] || place.id
-				const existing = this.state.items.find(p => p.id === target)
+				if (Object.hasOwn(manifest.placeIds, place.id)) continue
+				const existing = snapshot.items.find(p => p.id === place.id)
 				const collision =
 					existing &&
 					(!same(placeBody(existing), placeBody(place)) ||
@@ -894,21 +1014,38 @@ export class AccountTravelStore {
 							const found = existing.visits?.find(saved => saved.id === v.id)
 							return found && !same(visitBody(found), visitBody(v))
 						}))
-				manifest.placeIds[place.id] = collision ? crypto.randomUUID() : target
+				const target = collision ? crypto.randomUUID() : place.id
+				if (
+					Object.values(manifest.placeIds).includes(target) ||
+					(collision && snapshot.items.some(p => p.id === target))
+				)
+					throw conflict()
+				manifest.placeIds[place.id] = target
 			}
 			const additions = guest.items.filter(
 				p =>
-					!this.state.items.some(saved => saved.id === manifest.placeIds[p.id]),
+					!snapshot.items.some(saved => saved.id === manifest.placeIds[p.id]),
 			)
-			if (this.state.items.length + additions.length > 200)
+			if (snapshot.items.length + additions.length > MAX_TRAVEL_PLACES)
 				throw new TravelApiError(
 					409,
 					'가져오면 장소 200개를 초과해요. 계정 기록을 정리한 후 다시 시도해주세요.',
 				)
+			// Validate the entire retry before writing anything. Legacy mappings
+			// have no acknowledgement ledger, so edited/missing targets are ambiguous.
 			for (const place of guest.items) {
-				const existing = this.state.items.find(
+				const existing = snapshot.items.find(
 					p => p.id === manifest.placeIds[place.id],
 				)
+				const legacy = receipt?.legacy && previousMappings.has(place.id)
+				const confirmed = manifest.confirmedPlaces.includes(place.id)
+				if ((legacy || confirmed) && !existing) throw deleted()
+				if (
+					existing &&
+					(legacy || !confirmed) &&
+					!same(placeBody(existing), placeBody(place))
+				)
+					throw conflict()
 				if (
 					new Set([
 						...(existing?.visits || []).map(v => v.id),
@@ -919,26 +1056,38 @@ export class AccountTravelStore {
 						409,
 						'가져오면 장소별 방문 100개를 초과해요.',
 					)
+				for (const visit of place.visits || []) {
+					const saved = existing?.visits?.find(v => v.id === visit.id)
+					if (!saved && confirmedVisits(place.id).includes(visit.id))
+						throw deleted()
+					if (saved && !same(visitBody(saved), visitBody(visit)))
+						throw visitConflict()
+					if (saved) confirmVisit(place.id, visit.id)
+				}
+				if (existing) confirmPlace(place.id)
 			}
-			// Save stable collision mappings before the first network write, so a retry is idempotent.
-			this.storage.setItem(importKey(this.owner), JSON.stringify(manifest))
+			// Persist stable targets and adopted acknowledgements before a POST.
+			persistManifest()
 			for (const [i, place] of guest.items.entries()) {
 				this.update({
 					progress: `장소 ${i + 1}/${guest.items.length}곳 가져오는 중`,
 				})
 				const id = manifest.placeIds[place.id]
-				if (!this.state.items.some(p => p.id === id))
-					await this.savePlaceCore({ ...place, id })
+				if (!this.state.items.some(p => p.id === id)) {
+					await this.savePlaceCore({ ...place, id }, undefined, null, () => {
+						confirmPlace(place.id)
+						persistManifest()
+					})
+				}
 				for (const visit of place.visits || []) {
 					const existing = this.state.items
 						.find(p => p.id === id)
 						?.visits?.find(v => v.id === visit.id)
-					if (!existing) await this.saveVisitCore(id, visit)
+					if (!existing) await this.saveVisitCore(id, visit, null)
 					else if (!same(visitBody(existing), visitBody(visit)))
-						throw new TravelApiError(
-							409,
-							'같은 방문 ID의 내용이 달라 가져오기를 멈췄어요. 기존 기록은 보존됐어요.',
-						)
+						throw visitConflict()
+					confirmVisit(place.id, visit.id)
+					persistManifest()
 				}
 			}
 			const visited = new Set(guest.record.visitedDistrictIds)
@@ -956,17 +1105,22 @@ export class AccountTravelStore {
 				}
 				if (!same(prior, value)) await this.saveRegionCore(id, value, prior)
 			}
-			const fresh = await fetchCloudSnapshot(
-				this.api,
-				this.index,
-				this.controller.signal,
-			)
+			const fresh = await loadSnapshot()
+			for (const place of guest.items) {
+				const existing = fresh.items.find(
+					p => p.id === manifest.placeIds[place.id],
+				)
+				if (!existing) throw deleted()
+				for (const visit of place.visits || []) {
+					const saved = existing.visits?.find(v => v.id === visit.id)
+					if (!saved) throw deleted()
+					if (!same(visitBody(saved), visitBody(visit))) throw visitConflict()
+				}
+			}
 			manifest.completed = true
-			this.storage.setItem(importKey(this.owner), JSON.stringify(manifest))
+			persistManifest()
 			this.update({
-				...fresh,
 				imported: true,
-				lastSyncedAt: Date.now(),
 				notice: '이 기기 기록을 가져왔어요. 브라우저 원본도 그대로 보관돼요.',
 			})
 		})
