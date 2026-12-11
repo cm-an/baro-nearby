@@ -117,3 +117,64 @@ WCAG 상대 휘도 공식으로 계산한 기본 조합이다. 실제 최종 DOM
 - `focus-contract.json`: 지도/타임라인 종료 포커스 실제 assertion
 
 캡처는 reduced-motion 환경이다. 기존 모션 규칙 보존은 소스와 상태 전환으로 확인했으며 실기기의 일반 모션·핀치 품질을 검증했다고 주장하지 않는다. 원격 배포·Git 커밋·푸시·계정 데이터 변경은 수행하지 않았다.
+
+## 절제된 모션 추가 검증 — 2026-12-11
+
+위 절의 “캡처는 reduced-motion 환경”은 이전 정적 디자인 검증에 한정한다. 이번에는 일반 모션과 동작 줄이기를 각각 검증했다. 모션 명세는 같은 폴더 `DESIGN.md`의 7절을 따른다. 기존 지도 조작·저장 spring·목록과 drawer 전환을 재구현하지 않고 모달·지도 요약·지역 메뉴 진입과 도구 내부 아이콘 피드백을 검토했다.
+
+### 환경과 판정 기준
+
+부모 담당자가 실행한 키 없는 `http://127.0.0.1:3400` 예시 모드에서 격리 Chromium 컨텍스트를 사용했다. 1440×900, 390×844, 320×740 각각 `prefers-reduced-motion: no-preference`와 `reduce`를 적용한 6개 조합을 수행했다. 모바일 조합은 `isMobile`·`hasTouch`를 켰다. 서울/속초의 가상 장소 두 개만 별도 localStorage에 시드했고 외부 지도 이미지는 fixture로 대체, 그 외 외부 요청은 차단했다. 실제 계정·개인 데이터·카카오 검색·Supabase 호출은 사용하지 않았다. 새 설치나 과금 서비스 호출도 없었다.
+
+모션 전과 후에 같은 상태의 summary·modal·picker 바운딩을 비교했다. 모션 종료 후 6개 조합의 세 요소 모두 x/y/width/height가 기준과 정확히 같았다. summary와 지도 앵커 중심의 차이는 모두 0px였다. 최종 6개 조합과 기능 미지원 4개 조합이 전부 통과했고, 확인 상태의 document 가로 넘침과 uncaught application error는 0이었다. 카테고리 레일의 의도된 가로 스크롤은 제외한다.
+
+| 항목                    | 실제 확인                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PC 모달                 | 진입 200ms, 초기 scale .985. 완료 후 opacity 1·transform none, 기존 위치·크기 유지                                                                     |
+| 모바일 모달             | 진입 240ms, 초기 Y 14px. 완료 후 opacity 1·transform none, 320/390px 하단 정렬과 기존 높이 유지                                                        |
+| 모달 backdrop           | 일반 모션 140ms, 동작 줄이기에서 animation none. 기존 배경색·blur 유지                                                                                 |
+| 모달 종료와 재열기      | 진입 중 Escape로 즉시 제거, 요약의 자세히 보기로 포커스 복귀. 재열기·Tab 8회·Escape 정상. 여행 장소 종료는 기존 지도 포커스 계약 유지                  |
+| 지도 요약               | 180ms, opacity와 individual translate만 변화. 기존 translateX(-50%)가 진입 중·종료 후 모두 유지되며 상세 버튼 중심 hit test 정상                       |
+| 동일 장소 재렌더        | 상세 모달 열기/닫기 뒤 같은 summary DOM·ID 유지, 추가 WAAPI 호출 0                                                                                     |
+| 지도 엔진의 동기 재부착 | summary anchor를 같은 부모에서 remove→append한 뒤 같은 Animation 객체·startTime·호출 수 유지. 활성 모션 최대 1개                                       |
+| 다른 장소 선택          | PC에서 새 ID 선택 시 모션 1회만 추가. 개발 StrictMode 첫 mount의 setup→cancel→setup은 활성 모션 중복으로 판정하지 않음                                 |
+| 실행 중 동작 줄이기     | PC에서 summary 진입 중 reduce 변경 시 활성 모션 0·opacity 1·translate none. 일반 모션으로 복귀해도 소급 재생 없음                                      |
+| 지역 메뉴               | 진입 160ms·Y 4px. 종료 후 transform none. 전국→강원 내부 목록 전환에 메뉴 진입 모션 재생 없음, 속초 선택 후 메뉴 제거                                  |
+| 도구 press              | 모든 조합에서 외부 버튼 44×44px·transform none 유지. 일반 모션은 내부 icon scale 약 .94086, reduce는 scale none                                        |
+| 모바일 drawer           | 실제 pointer drag 중 data-dragging=true·transition none·0s. ArrowDown으로 접힘 확인 후 지역 메뉴 진입                                                  |
+| touch/hover             | PC fine/hover=true, 모바일 false. favorite hover 이동은 fine·hover·일반 모션 조건으로만 적용되는 소스 가드 확인                                        |
+| 지원 기능 없음          | animate, CSS.supports, media query addEventListener, removeEventListener를 각각 사용할 수 없게 한 4개 격리 실행에서 정적 요약 표시·앵커 정합·오류 없음 |
+
+최초 검증에서 기존 `.map-control:active`의 외부 scale .96이 버튼을 42.24px로 줄이고, 동작 줄이기에서도 남는 문제를 발견했다. 담당자가 그 외부 scale을 제거한 최종 소스로 재검증해 44px 유지와 내부 아이콘 피드백을 확인했다. 초기에 320px 지역 메뉴 클릭이 실패한 것은 QA 스크립트가 지원되지 않는 Home키로 drawer를 닫으려 했기 때문이다. 실제 지원하는 ArrowDown과 `data-open=false` assertion으로 바로잡은 뒤 전 조합이 통과했다. 메뉴와 펼친 drawer를 동시에 여는 별도 UX 개선으로 범위를 넓히지 않았다.
+
+### 시각 검토와 증거의 구분
+
+PC summary 중간·모바일 summary 완료·PC modal 중간·모바일 modal 완료 프레임을 직접 열어 정렬·앵커·크롭·최종 가독성을 확인했다. 설계 담당도 대표 중간/완료 프레임을 별도로 검토했다. 중간 프레임은 timing 값을 고정하려고 일시 정지한 분석용 이미지이며 자연 재생 품질의 근거로 취급하지 않는다. 별도 PC·모바일 WebM 두 개는 pause 없이 실제 예시 화면에서 summary→자세히 보기→Escape→여행 지역 메뉴를 조작한 자연 재생 기록이다. source에서 종료 타이머·새 패키지·지도 엔진 조작을 추가하지 않았고, 애니메이션 종료 후 잔여 translate/scale을 남기지 않는다.
+
+시스템 임시 폴더 `baro-motion-qa-ywf4ebu7`에 다음을 보관한다. 저장소와 상위 Project 폴더에 캡처·영상·QA 스크립트를 생성하지 않았다.
+
+- `baseline.mjs`, `baseline.json`, `before-{summary,modal,picker}-{1440,390}.png`: 동일 상태의 전후 기하 기준
+- `after.mjs`, `after-results.json`: 6개 환경과 4개 기능 미지원 실행, WAAPI/animation 이벤트와 실제 바운딩
+- `after-summary-{mid,settled}-{1440,390}.png`: 중간은 30ms 일시 정지 분석 프레임. X 앵커 유지와 Y/opacity 변화 확인
+- `after-modal-{mid,settled}-{1440,390}.png`: 중간은 70ms 일시 정지 분석 프레임. 완료 후 기존 레이아웃 복귀 확인
+- `visual.mjs`, `visual-results.json`, `motion-natural-1440.webm`, `motion-natural-390.webm`: 중간 프레임 분석과 pause 없는 예시 화면 영상
+
+이번 검증은 격리 Chromium의 모바일 에뮬레이션이다. 실제 휴대폰 Safari/Android·Mac 트랙패드·실제 카카오 타일·계정 동기화와 실기기 FPS를 검증했다는 뜻이 아니다. 전체 모델·브라우저 회귀·타입·빌드는 통합 담당의 별도 검증 결과를 따른다. 원격 배포·Git 커밋·푸시는 수행하지 않았다.
+
+## 하단 매장 목록 전환·스와이프 후속 검증 — 2026-12-11
+
+수정 전에는 `height`가 바뀌는데 `transform`만 전환해, 버튼 열기·닫기의 중간 높이 프레임이 없었다. 제목 드래그는 무반응이었고 손잡이를 놓으면 목표 높이로 바로 점프했다. 격리 예시 모드의 기준선과 회귀 테스트에서 먼저 재현했다.
+
+최종 소스의 새 브라우저 회귀 9개가 통과했다. 320×740·390×844·700×844의 일반 모션/reduce에서 버튼 전환과 제목·빈 헤더·손잡이의 양방향 드래그를 확인했다. 일반 모션에는 실제 중간 높이가 있고, reduce는 즉시 전환한다. 드래그 중 `transition: none`으로 따라가며 릴리스 첫 높이는 놓은 높이와 2px 미만 차이였다. 완료 뒤 임시 높이·드래그 속성을 남기지 않는다.
+
+390px 일반 모션에서는 Chromium CDP 터치 입력으로 제목을 위로·빈 헤더를 아래로 스와이프하는 왕복도 확인했다. 별·반경·목록 버튼은 시트를 끌지 않고 기존 조작을 수행하며, 목록 내부의 CDP 터치 스크롤은 시트 높이를 바꾸지 않았다. 취소·capture 상실·화면 크기 변경, Escape와 초점 복귀, 최대 88%와 배경 inert, 데스크톱 목록 확대·복원도 통과했다. 환경별로 해당하지 않는 9개는 명시적 skip이다.
+
+일반 모션에서 목록 매장을 선택한 뒤 시트가 접히고 요약이 지도 안에 표시되는 것을 확인했다. 앵커 중심 오차는 1px 미만이고 상세 버튼 hit test·기존 자동 초점도 유지됐다. 통합 담당이 모바일 중간 높이와 선택 후 요약 PNG를 직접 열어 정렬·크롭·내용을 확인했다. PNG는 최종 배치의 근거이며 모션의 시간적 연속성은 rAF 높이 표본으로 별도 검증했다.
+
+시스템 임시 폴더 `baro-sheet-qa-nn52u593`에 기준선·자연 재생 영상 `sheet-natural-{390,1440}.webm`과 `sheet-mobile-{peek,expanded,summary}.png`, `sheet-desktop-expanded.png`를 남겼다. 캡처·영상은 저장소와 상위 Project 폴더에 생성하지 않았다. 테스트는 로컬 정적 빌드·가상 기록·격리 Chromium을 사용하고 실제 계정·원격 API·휴대폰 Safari/Android·실기기 FPS 검증과 구분한다.
+
+### 속도와 놓기 경계 조정
+
+후속 피드백으로 하단 목록만 240→360ms로 늦췄다. 실제 표시 높이로 가까운 정지 높이를 선택하며 속도 예측·40px 강제 단계 이동은 제거했다. 모달의 240ms는 별도 토큰으로 유지한다. 수정 전 경계 아래 릴리스가 `collapsed` 대신 `peek`가 되는 것을 회귀에서 재현했다.
+
+최종 시트 회귀11개가 통과했다(환경별 skip11). 새로운 일반/reduce 두 케이스에서 인접 높이의 중간 경계 양쪽 12px에서 위·아래로 놓아 모두 예상 단계에 맞춰졌다. 일반 모션의 computed duration은0.36s, reduce는0s였다. 기존 320/390/700px 중간 프레임·릴리스 연속성·390px CDP 터치 왕복과 스크롤·취소/resize·PC 회귀도 유지했다. 타입 검사와 일반/격리 정적 빌드가 통과했으며, 앞선 전체79개 결과와 이번 시트 전용11개 결과를 구분한다. 실제 휴대폰·네이티브 UIKit과 동일한 물리 효과를 검증한 것은 아니다. 초기 자연 영상은 이전 240ms 동작 기록이므로 최종 360ms 속도 자료로 사용하지 않는다.

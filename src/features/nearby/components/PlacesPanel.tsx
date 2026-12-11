@@ -39,16 +39,16 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 	const list = useRef<HTMLDivElement>(null)
 	const drag = useRef<{
 		id: number
+		owner: HTMLElement
+		state: SheetState
 		y: number
 		height: number
 		min: number
 		max: number
 		peek: number
-		lastY: number
-		lastTime: number
-		velocity: number
 		moved: boolean
 	} | null>(null)
+	const snapFrame = useRef<number | null>(null)
 	const suppressClick = useRef(false)
 	const open = props.sheet !== 'collapsed'
 	const nextRadius = !props.savedPlace
@@ -58,7 +58,21 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 				? 5000
 				: null
 		: null
+	function resetDrag() {
+		const element = panel.current
+		const gesture = drag.current
+		drag.current = null
+		if (snapFrame.current !== null) cancelAnimationFrame(snapFrame.current)
+		snapFrame.current = null
+		if (element) {
+			delete element.dataset.dragging
+			element.style.removeProperty('--sheet-drag-height')
+		}
+		if (gesture?.owner.hasPointerCapture(gesture.id))
+			gesture.owner.releasePointerCapture(gesture.id)
+	}
 	function closeSheet() {
+		resetDrag()
 		props.onSheetChange('collapsed')
 		requestAnimationFrame(() =>
 			panel.current
@@ -68,89 +82,137 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 	}
 	function toggle() {
 		if (open) closeSheet()
-		else props.onSheetChange('peek')
+		else {
+			resetDrag()
+			props.onSheetChange('peek')
+		}
 	}
-	function startDrag(event: PointerEvent<HTMLButtonElement>) {
-		if (!event.isPrimary || event.button !== 0) return
+	function startDrag(event: PointerEvent<HTMLElement>) {
+		if (
+			!window.matchMedia('(max-width: 700px)').matches ||
+			!event.isPrimary ||
+			event.button !== 0 ||
+			drag.current ||
+			(!event.currentTarget.classList.contains('sheet-handle') &&
+				(event.target as Element).closest(
+					'button, input, select, textarea, a, label, [role="button"], [contenteditable="true"]',
+				))
+		)
+			return
 		const element = panel.current!
-		const min = 90 + parseFloat(getComputedStyle(element).paddingBottom)
+		if (snapFrame.current !== null) cancelAnimationFrame(snapFrame.current)
+		snapFrame.current = null
+		const height = element.getBoundingClientRect().height
+		const style = getComputedStyle(element)
+		const min = 90 + parseFloat(style.paddingBottom)
+		const viewportHeight = element.closest<HTMLElement>('.app')!.clientHeight
 		const max = Math.max(
 			min,
-			parseFloat(
-				getComputedStyle(element).getPropertyValue('--sheet-max-height'),
-			),
+			parseFloat(style.getPropertyValue('--sheet-max-height')) ||
+				viewportHeight * 0.88,
 		)
-		const viewportHeight = element.closest<HTMLElement>('.app')!.clientHeight
 		const inlineMax =
-			parseFloat(
-				getComputedStyle(element).getPropertyValue('--sheet-inline-max-height'),
-			) || max
+			parseFloat(style.getPropertyValue('--sheet-inline-max-height')) || max
 		drag.current = {
 			id: event.pointerId,
+			owner: event.currentTarget,
+			state: props.sheet,
 			y: event.clientY,
-			height: element.getBoundingClientRect().height,
+			height,
 			min,
 			max,
 			peek: Math.max(min, Math.min(max, inlineMax, viewportHeight * 0.42)),
-			lastY: event.clientY,
-			lastTime: event.timeStamp,
-			velocity: 0,
 			moved: false,
 		}
 		suppressClick.current = false
+		element.dataset.dragging = 'true'
+		element.style.setProperty('--sheet-drag-height', `${height}px`)
 		event.currentTarget.setPointerCapture(event.pointerId)
 	}
-	function moveDrag(event: PointerEvent<HTMLButtonElement>) {
+	function moveDrag(event: PointerEvent<HTMLElement>) {
 		const gesture = drag.current
 		if (!gesture || gesture.id !== event.pointerId) return
 		if (Math.abs(event.clientY - gesture.y) < 6 && !gesture.moved) return
 		gesture.moved = true
-		const elapsed = event.timeStamp - gesture.lastTime
-		if (elapsed > 0)
-			gesture.velocity = (gesture.lastY - event.clientY) / elapsed
-		gesture.lastY = event.clientY
-		gesture.lastTime = event.timeStamp
-		panel.current!.dataset.dragging = 'true'
 		panel.current!.style.setProperty(
 			'--sheet-drag-height',
 			`${Math.max(gesture.min, Math.min(gesture.max, gesture.height + gesture.y - event.clientY))}px`,
 		)
 	}
-	function finishDrag(
-		event: PointerEvent<HTMLButtonElement>,
-		cancelled = false,
-	) {
+	function finishDrag(event: PointerEvent<HTMLElement>, cancelled = false) {
 		const gesture = drag.current
 		if (!gesture || gesture.id !== event.pointerId) return
 		drag.current = null
 		suppressClick.current = gesture.moved
-		panel.current!.style.removeProperty('--sheet-drag-height')
-		delete panel.current!.dataset.dragging
+		const element = panel.current!
+		const releasedHeight = element.getBoundingClientRect().height
+		let next = gesture.state
 		if (!cancelled && gesture.moved) {
 			const states: SheetState[] = ['collapsed', 'peek', 'expanded']
 			const heights = [gesture.min, gesture.peek, gesture.max]
-			const delta = gesture.y - event.clientY
-			const velocity =
-				event.timeStamp - gesture.lastTime < 100 ? gesture.velocity : 0
-			const projected = Math.max(
-				gesture.min,
-				Math.min(gesture.max, gesture.height + delta + velocity * 140),
-			)
-			let index = heights.reduce(
+			// Adjacent stop midpoints decide the snap, regardless of flick speed.
+			const index = heights.reduce(
 				(best, height, i) =>
-					Math.abs(height - projected) < Math.abs(heights[best] - projected)
+					Math.abs(height - releasedHeight) <
+					Math.abs(heights[best] - releasedHeight)
 						? i
 						: best,
 				0,
 			)
-			const previous = states.indexOf(props.sheet)
-			if (index === previous && Math.abs(delta) > 40)
-				index = Math.max(0, Math.min(2, previous + (delta > 0 ? 1 : -1)))
-			props.onSheetChange(states[index])
+			next = states[index]
 		}
-		if (event.currentTarget.hasPointerCapture(event.pointerId))
-			event.currentTarget.releasePointerCapture(event.pointerId)
+		// Commit the released height before enabling its transition to the snap point.
+		element.style.setProperty('--sheet-drag-height', `${releasedHeight}px`)
+		delete element.dataset.dragging
+		void element.offsetHeight
+		if (gesture.moved && !cancelled) props.onSheetChange(next)
+		if (window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+			element.style.removeProperty('--sheet-drag-height')
+		else
+			snapFrame.current = requestAnimationFrame(() => {
+				snapFrame.current = null
+				element.style.removeProperty('--sheet-drag-height')
+			})
+		if (gesture.owner.hasPointerCapture(event.pointerId))
+			gesture.owner.releasePointerCapture(event.pointerId)
 	}
+	useEffect(() => {
+		const element = panel.current!
+		const content = element.querySelector<HTMLElement>('.results-body')!
+		const mobile = window.matchMedia('(max-width: 700px)')
+		const reduce = window.matchMedia('(prefers-reduced-motion: reduce)')
+		const updateContent = () => {
+			content.inert = mobile.matches && element.dataset.state === 'collapsed'
+		}
+		const changeViewport = () => {
+			resetDrag()
+			updateContent()
+		}
+		const changeMotion = () => {
+			if (reduce.matches) resetDrag()
+		}
+		const observer = new ResizeObserver(resetDrag)
+		observer.observe(element.closest<HTMLElement>('.app')!)
+		window.addEventListener('resize', changeViewport)
+		window.visualViewport?.addEventListener('resize', changeViewport)
+		mobile.addEventListener('change', changeViewport)
+		reduce.addEventListener('change', changeMotion)
+		updateContent()
+		return () => {
+			resetDrag()
+			observer.disconnect()
+			window.removeEventListener('resize', changeViewport)
+			window.visualViewport?.removeEventListener('resize', changeViewport)
+			mobile.removeEventListener('change', changeViewport)
+			reduce.removeEventListener('change', changeMotion)
+			content.inert = false
+		}
+	}, [])
+	useEffect(() => {
+		if (drag.current && drag.current.state !== props.sheet) resetDrag()
+		panel.current!.querySelector<HTMLElement>('.results-body')!.inert =
+			window.matchMedia('(max-width: 700px)').matches && !open
+	}, [open, props.sheet])
 	useEffect(() => {
 		const card = [
 			...(list.current?.querySelectorAll<HTMLElement>('[data-place]') || []),
@@ -181,7 +243,18 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 				className='results-panel'
 				aria-label='검색 결과'
 				data-state={props.sheet}
+				onPointerDownCapture={() => {
+					suppressClick.current = false
+				}}
+				onClickCapture={event => {
+					if (suppressClick.current && event.detail !== 0) {
+						suppressClick.current = false
+						event.preventDefault()
+						event.stopPropagation()
+					}
+				}}
 				onKeyDown={event => {
+					suppressClick.current = false
 					if (event.key === 'Escape' && open) {
 						event.preventDefault()
 						closeSheet()
@@ -198,13 +271,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 					onPointerUp={event => finishDrag(event)}
 					onPointerCancel={event => finishDrag(event, true)}
 					onLostPointerCapture={event => finishDrag(event, true)}
-					onClick={() => {
-						if (suppressClick.current) {
-							suppressClick.current = false
-							return
-						}
-						toggle()
-					}}
+					onClick={toggle}
 					onKeyDown={event => {
 						suppressClick.current = false
 						const next: Record<string, SheetState> = {
@@ -217,13 +284,21 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 						if (next[event.key]) {
 							event.preventDefault()
 							event.stopPropagation()
+							resetDrag()
 							props.onSheetChange(next[event.key])
 						}
 					}}
 				>
 					<span />
 				</button>
-				<div className='results-header'>
+				<div
+					className='results-header'
+					onPointerDown={startDrag}
+					onPointerMove={moveDrag}
+					onPointerUp={event => finishDrag(event)}
+					onPointerCancel={event => finishDrag(event, true)}
+					onLostPointerCapture={event => finishDrag(event, true)}
+				>
 					<div className='result-heading'>
 						<div className='result-title-line'>
 							<h2>
@@ -301,11 +376,12 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 								}
 								aria-expanded={props.sheet === 'expanded'}
 								aria-controls='places-content'
-								onClick={() =>
+								onClick={() => {
+									resetDrag()
 									props.onSheetChange(
 										props.sheet === 'expanded' ? 'peek' : 'expanded',
 									)
-								}
+								}}
 							>
 								{props.sheet === 'expanded' ? '목록 줄이기' : '목록 크게'}
 							</button>

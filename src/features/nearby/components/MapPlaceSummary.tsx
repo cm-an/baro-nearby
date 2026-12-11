@@ -1,3 +1,6 @@
+'use client'
+
+import { useLayoutEffect, useRef } from 'react'
 import Icon from '@components/Icon'
 import SaveButton from '@components/SaveButton'
 import { formatDistance } from '../model/search'
@@ -9,6 +12,53 @@ import {
 	type TravelPlace,
 	type TravelVisit,
 } from '../model/travelPlaces'
+
+function useSummaryEntrance(placeId: string) {
+	const ref = useRef<HTMLElement>(null)
+	useLayoutEffect(() => {
+		const surface = ref.current
+		if (
+			!surface ||
+			typeof surface.animate !== 'function' ||
+			typeof window.matchMedia !== 'function' ||
+			typeof CSS === 'undefined' ||
+			typeof CSS.supports !== 'function' ||
+			!CSS.supports('translate', '0 6px')
+		)
+			return
+		const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+		if (
+			motion.matches ||
+			typeof motion.addEventListener !== 'function' ||
+			typeof motion.removeEventListener !== 'function'
+		)
+			return
+		// Animate only this selection, not the map engine's reattached overlay.
+		// Independent translate keeps the card's translateX(-50%) anchor intact.
+		const animation = surface.animate(
+			[
+				{ opacity: 0, translate: '0 6px' },
+				{ opacity: 1, translate: '0 0' },
+			],
+			{
+				duration: 180,
+				easing:
+					getComputedStyle(surface).getPropertyValue('--ease-out').trim() ||
+					'cubic-bezier(0.2, 0.8, 0.2, 1)',
+				fill: 'none',
+			},
+		)
+		const cancelReducedMotion = () => {
+			if (motion.matches) animation.cancel()
+		}
+		motion.addEventListener('change', cancelReducedMotion)
+		return () => {
+			animation.cancel()
+			motion.removeEventListener('change', cancelReducedMotion)
+		}
+	}, [placeId])
+	return ref
+}
 
 export default function MapPlaceSummary({
 	place,
@@ -25,8 +75,10 @@ export default function MapPlaceSummary({
 	onDetails: () => void
 	onClear: () => void
 }) {
+	const surface = useSummaryEntrance(place.id)
 	return (
 		<section
+			ref={surface}
 			className='map-place-summary'
 			aria-label={`${place.name} 요약`}
 			onKeyDown={event => {
@@ -104,10 +156,12 @@ export function TravelPlaceSummary({
 	onDetails: () => void
 	onClear: () => void
 }) {
+	const surface = useSummaryEntrance(place.id)
 	const shownVisit = visit || latestTravelVisit(place)
 	const note = visit ? visit.note : place.note
 	return (
 		<section
+			ref={surface}
 			id='travel-place-summary'
 			className='map-place-summary travel-place-summary'
 			aria-label={`${place.name} 여행 장소 요약`}
