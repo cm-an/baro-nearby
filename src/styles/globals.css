@@ -3111,6 +3111,7 @@ input::placeholder {
 			var(--sheet-max-height, 88dvh)
 		);
 		min-height: var(--sheet-min-height);
+		max-height: 88dvh;
 		background: var(--paper);
 		border-top: 0;
 		border-radius: 22px 22px 0 0;
