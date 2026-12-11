@@ -8,7 +8,6 @@ import {
 	createSearchFavorite,
 	refreshFavorites,
 } from '../model/favorites'
-import { upsertSavedLocation } from '../model/locations'
 import type {
 	Brand,
 	Favorite,
@@ -101,7 +100,7 @@ export function useNearbyPersonalization(
 		) {
 			return server
 				? run(
-						() => account.store!.saveNotes(id, note, tags),
+						() => account.store!.saveNotes(id, note, tags, original),
 						'메모와 태그를 저장했어요',
 					)
 				: guest.savePlaceNotes(id, note, tags, original)
@@ -120,18 +119,13 @@ export function useNearbyPersonalization(
 				return result
 			}
 			try {
-				const location = upsertSavedLocation(locations, value).find(
-					v => v.id === value.id,
-				)!
-				const error = await run(
-					() =>
-						account.store!.saveLocation(
-							location,
-							locations.some(v => v.id === value.id),
-						),
-					`${location.name} 위치를 저장했어요`,
+				const result = await account.store!.saveLocation(value, original)
+				notify(
+					'error' in result
+						? result.error
+						: `${result.location.name} 위치를 저장했어요`,
 				)
-				return error ? { error } : { location }
+				return result
 			} catch (error) {
 				return {
 					error:

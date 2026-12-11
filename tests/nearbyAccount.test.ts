@@ -37,7 +37,10 @@ import {
 	resolveSearchShortcut,
 } from '../src/features/nearby/model/searchShortcuts.ts'
 import type { NearbyProfile } from '../src/features/nearby/model/nearbyProfile.ts'
-import type { Place } from '../src/features/nearby/model/types.ts'
+import type {
+	Place,
+	PlaceFavorite,
+} from '../src/features/nearby/model/types.ts'
 const home = {
 	id: 'home',
 	name: '집',
@@ -311,17 +314,329 @@ test('두 기기의 추가·순서·메모·위치 편집이 다음 동기화에
 	)
 	await b.saveNotes(shop.id, '주차 가능', ['추천'])
 	await a.moveFavorite(shop.id, -1)
-	await a.saveLocation(home, false)
+	await a.saveLocation(home, null)
 	await b.refresh()
 	assert.equal(b.getSnapshot().profile.favorites[0].id, shop.id)
 	const saved = b.getSnapshot().profile.favorites[0]
 	assert.equal('note' in saved && saved.note, '주차 가능')
-	await b.saveLocation({ ...home, name: '우리집' }, true)
+	await b.saveLocation({ ...home, name: '우리집' }, home)
 	await a.refresh()
 	assert.equal(a.getSnapshot().profile.locations[0].name, '우리집')
 	await b.removeLocation(home.id)
-	assert.match((await a.saveLocation(home, true))!, /삭제/)
+	const removed = await a.saveLocation(home, home)
+	assert.ok('error' in removed)
+	assert.match(removed.error, /삭제/)
 	assert.deepEqual(f.user('a').locations, [])
+})
+test('계정 주변 편집: 열린 두 폼의 메모·태그 변경은 각자가 바꾼 필드만 저장한다', async () => {
+	const f = fixture()
+	f.users.set('a', {
+		...emptyNearbyProfile(),
+		favorites: [withNotes('원본 메모', ['원본 태그'])],
+	})
+	const a = f.store(),
+		b = f.store()
+	await Promise.all([a.refresh(), b.refresh()])
+	const originalA = structuredClone(
+		a.getSnapshot().profile.favorites[0],
+	) as PlaceFavorite
+	const originalB = structuredClone(
+		b.getSnapshot().profile.favorites[0],
+	) as PlaceFavorite
+	assert.equal(
+		await a.saveNotes(
+			shop.id,
+			'A 기기 수정 메모',
+			originalA.tags || [],
+			originalA,
+		),
+		null,
+	)
+	assert.equal(
+		await b.saveNotes(
+			shop.id,
+			originalB.note || '',
+			['B 기기 태그'],
+			originalB,
+		),
+		null,
+	)
+	const saved = f.user('a').favorites[0] as PlaceFavorite
+	assert.equal(saved.note, 'A 기기 수정 메모')
+	assert.deepEqual(saved.tags, ['B 기기 태그'])
+})
+test('계정 주변 편집: 같은 메모·태그의 충돌은 PUT 없이 거절하고 같은 목표 값과 빈 값은 멱등 저장한다', async t => {
+	for (const field of ['note', 'tags'] as const) {
+		await t.test(field, async () => {
+			const f = fixture()
+			f.users.set('a', {
+				...emptyNearbyProfile(),
+				favorites: [withNotes('원본 메모', ['원본 태그'])],
+			})
+			const a = f.store(),
+				b = f.store()
+			await Promise.all([a.refresh(), b.refresh()])
+			const original = structuredClone(
+				b.getSnapshot().profile.favorites[0],
+			) as PlaceFavorite
+			const first = {
+				note: field === 'note' ? 'A 메모' : original.note!,
+				tags: field === 'tags' ? ['A 태그'] : original.tags!,
+			}
+			assert.equal(
+				await a.saveNotes(shop.id, first.note, first.tags, original),
+				null,
+			)
+			const writes = f.calls.filter(v => v.method === 'PUT').length
+			const error = await b.saveNotes(
+				shop.id,
+				field === 'note' ? 'B 메모' : original.note!,
+				field === 'tags' ? ['B 태그'] : original.tags!,
+				original,
+			)
+			assert.match(error || '', /충돌|다른 기기/)
+			assert.equal(f.calls.filter(v => v.method === 'PUT').length, writes)
+			assert.equal(b.getSnapshot().connected, true)
+			assert.equal(
+				await b.saveNotes(shop.id, first.note, first.tags, original),
+				null,
+			)
+			assert.equal(
+				f.calls.filter(v => v.method === 'PUT').length,
+				writes,
+				'동일 목표 값은 다시 쓰지 않음',
+			)
+			await b.refresh()
+			const latest = b.getSnapshot().profile.favorites[0] as PlaceFavorite
+			assert.equal(await b.saveNotes(shop.id, '', [], latest), null)
+			const emptied = f.user('a').favorites[0] as PlaceFavorite
+			assert.equal(emptied.note || '', '')
+			assert.deepEqual(emptied.tags || [], [])
+		})
+	}
+})
+test('계정 주변 편집: 이름·주소 좌표는 독립 병합하고 저장 결과도 최신 병합 위치를 반환한다', async () => {
+	const f = fixture()
+	f.users.set('a', { ...emptyNearbyProfile(), locations: [home] })
+	const a = f.store(),
+		b = f.store()
+	await Promise.all([a.refresh(), b.refresh()])
+	const original = structuredClone(b.getSnapshot().profile.locations[0])
+	const moved = { ...home, address: '바뀐 집 주소', lat: 37.61, lng: 126.91 }
+	assert.deepEqual(await a.saveLocation(moved, home), { location: moved })
+	assert.deepEqual(
+		await b.saveLocation({ ...original, name: '우리집' }, original),
+		{ location: { ...moved, name: '우리집' } },
+	)
+	assert.deepEqual(f.user('a').locations, [{ ...moved, name: '우리집' }])
+})
+test('계정 주변 편집: 같은 위치 이름·주소 좌표의 충돌은 거절하고 위치 묶음 일부 일치로 통과시키지 않는다', async t => {
+	for (const field of ['name', 'location'] as const) {
+		await t.test(field, async () => {
+			const f = fixture()
+			f.users.set('a', { ...emptyNearbyProfile(), locations: [home] })
+			const a = f.store(),
+				b = f.store()
+			await Promise.all([a.refresh(), b.refresh()])
+			const first =
+				field === 'name'
+					? { ...home, name: 'A의 집' }
+					: { ...home, address: '같은 주소', lng: 126.9 }
+			const second =
+				field === 'name'
+					? { ...home, name: 'B의 집' }
+					: { ...home, address: '같은 주소', lat: 37.7, lng: 126.9 }
+			assert.deepEqual(await a.saveLocation(first, home), { location: first })
+			const writes = f.calls.filter(v => v.method === 'PUT').length
+			const result = await b.saveLocation(second, home)
+			assert.ok('error' in result)
+			assert.match(result.error, /충돌|다른 기기/)
+			assert.equal(f.calls.filter(v => v.method === 'PUT').length, writes)
+			assert.deepEqual(f.user('a').locations, [first])
+			assert.deepEqual(await b.saveLocation(first, home), { location: first })
+			assert.equal(f.calls.filter(v => v.method === 'PUT').length, writes)
+		})
+	}
+})
+test('계정 주변 편집: 원격 삭제와 재조회 뒤에도 열린 매장·위치 폼은 기록을 재생성하지 않는다', async t => {
+	for (const refresh of [false, true]) {
+		await t.test(refresh ? '삭제 후 재조회' : '오래된 캐시', async () => {
+			const f = fixture()
+			f.users.set('a', {
+				...emptyNearbyProfile(),
+				favorites: [shop],
+				locations: [home],
+			})
+			const a = f.store(),
+				b = f.store()
+			await Promise.all([a.refresh(), b.refresh()])
+			const original = structuredClone(
+				b.getSnapshot().profile.favorites[0],
+			) as PlaceFavorite
+			await a.setFavorite(shop, false)
+			await a.removeLocation(home.id)
+			if (refresh) await b.refresh()
+			const writes = f.calls.filter(v => v.method === 'PUT').length
+			assert.match(
+				(await b.saveNotes(shop.id, '삭제 후 입력', [], original)) || '',
+				/삭제|해제/,
+			)
+			const result = await b.saveLocation(
+				{ ...home, name: '삭제 후 입력' },
+				home,
+			)
+			assert.ok('error' in result)
+			assert.match(result.error, /삭제/)
+			assert.equal(f.calls.filter(v => v.method === 'PUT').length, writes)
+			assert.deepEqual(f.user('a').favorites, [])
+			assert.deepEqual(f.user('a').locations, [])
+		})
+	}
+})
+test('계정 주변 편집: revision 충돌 재시도도 최초 원본으로 독립 필드만 합치고 같은 필드 변경은 멈춘다', async t => {
+	await t.test('메모 변경은 충돌 중 추가된 태그 보존', async () => {
+		const f = fixture()
+		f.users.set('a', {
+			...emptyNearbyProfile(),
+			favorites: [withNotes('원본', ['원본'])],
+		})
+		const store = f.store()
+		await store.refresh()
+		const original = structuredClone(
+			store.getSnapshot().profile.favorites[0],
+		) as PlaceFavorite
+		f.conflict(() =>
+			f.users.set('a', {
+				...f.user('a'),
+				revision: 1,
+				favorites: [withNotes('원본', ['원격 태그'])],
+			}),
+		)
+		assert.equal(
+			await store.saveNotes(shop.id, '사용자 메모', ['원본'], original),
+			null,
+		)
+		assert.deepEqual(f.user('a').favorites, [
+			withNotes('사용자 메모', ['원격 태그']),
+		])
+		assert.equal(f.calls.filter(v => v.method === 'PUT').length, 2)
+	})
+	await t.test('위치 이름 변경은 충돌 중 변경된 주소 보존', async () => {
+		const f = fixture()
+		f.users.set('a', { ...emptyNearbyProfile(), locations: [home] })
+		const store = f.store()
+		await store.refresh()
+		const moved = { ...home, address: '원격 주소', lat: 37.7, lng: 127.3 }
+		f.conflict(() =>
+			f.users.set('a', { ...f.user('a'), revision: 1, locations: [moved] }),
+		)
+		assert.deepEqual(
+			await store.saveLocation({ ...home, name: '새 이름' }, home),
+			{ location: { ...moved, name: '새 이름' } },
+		)
+		assert.equal(f.calls.filter(v => v.method === 'PUT').length, 2)
+	})
+	await t.test('재시도 중 같은 메모 변경은 두 번째 PUT 없이 중단', async () => {
+		const f = fixture()
+		f.users.set('a', {
+			...emptyNearbyProfile(),
+			favorites: [withNotes('원본', [])],
+		})
+		const store = f.store()
+		await store.refresh()
+		const original = structuredClone(
+			store.getSnapshot().profile.favorites[0],
+		) as PlaceFavorite
+		f.conflict(() =>
+			f.users.set('a', {
+				...f.user('a'),
+				revision: 1,
+				favorites: [withNotes('원격 메모', [])],
+			}),
+		)
+		assert.match(
+			(await store.saveNotes(shop.id, '사용자 메모', [], original)) || '',
+			/충돌|다른 기기/,
+		)
+		assert.equal(f.calls.filter(v => v.method === 'PUT').length, 1)
+		assert.equal((f.user('a').favorites[0] as PlaceFavorite).note, '원격 메모')
+	})
+})
+test('계정 주변 편집: 변경 없는 오래된 폼은 쓰지 않고 최신 기록·위치를 돌려준다', async () => {
+	const f = fixture()
+	f.users.set('a', {
+		...emptyNearbyProfile(),
+		favorites: [shop],
+		locations: [home],
+	})
+	const store = f.store()
+	await store.refresh()
+	const original = structuredClone(
+		store.getSnapshot().profile.favorites[0],
+	) as PlaceFavorite
+	const moved = {
+		...home,
+		name: '원격 이름',
+		address: '원격 주소',
+		lat: 37.7,
+		lng: 127.3,
+	}
+	f.users.set('a', {
+		...f.user('a'),
+		revision: 1,
+		favorites: [withNotes('원격 메모', ['원격 태그'])],
+		locations: [moved],
+	})
+	assert.equal(
+		await store.saveNotes(
+			shop.id,
+			original.note || '',
+			original.tags || [],
+			original,
+		),
+		null,
+	)
+	assert.deepEqual(await store.saveLocation(home, home), { location: moved })
+	assert.equal(f.calls.filter(v => v.method === 'PUT').length, 0)
+	assert.equal(
+		(store.getSnapshot().profile.favorites[0] as PlaceFavorite).note,
+		'원격 메모',
+	)
+})
+test('계정 주변 편집: 신규 위치의 같은 ID 재시도는 동일 값만 멱등 허용한다', async () => {
+	const f = fixture(),
+		store = f.store()
+	await store.refresh()
+	assert.deepEqual(await store.saveLocation(home, null), { location: home })
+	const writes = f.calls.filter(v => v.method === 'PUT').length
+	assert.deepEqual(await store.saveLocation(home, null), { location: home })
+	assert.equal(f.calls.filter(v => v.method === 'PUT').length, writes)
+	const conflict = await store.saveLocation(
+		{ ...home, name: '다른 신규 위치' },
+		null,
+	)
+	assert.ok('error' in conflict)
+	assert.match(conflict.error, /충돌|다른/)
+	assert.deepEqual(f.user('a').locations, [home])
+	assert.equal(f.calls.filter(v => v.method === 'PUT').length, writes)
+})
+test('계정 주변 편집: 중복 위치 이름의 입력 오류는 연결과 폼 재시도를 막지 않는다', async () => {
+	const f = fixture(),
+		store = f.store()
+	f.users.set('a', {
+		...emptyNearbyProfile(),
+		locations: [home, { ...home, id: 'office', name: '회사' }],
+	})
+	await store.refresh()
+	const result = await store.saveLocation({ ...home, name: '회사' }, home)
+	assert.ok('error' in result)
+	assert.match(result.error, /같은 이름/)
+	assert.equal(f.calls.filter(v => v.method === 'PUT').length, 0)
+	assert.equal(store.getSnapshot().connected, true)
+	assert.deepEqual(
+		await store.saveLocation({ ...home, name: '부모님 댁' }, home),
+		{ location: { ...home, name: '부모님 댁' } },
+	)
 })
 test('revision 충돌은 최신 자료에 선택한 작업만 재적용해 다른 기기의 추가를 유지한다', async () => {
 	const f = fixture(),

@@ -12,9 +12,14 @@ import {
 	readNearbyProfile,
 	type NearbyProfile,
 } from './nearbyProfile.ts'
-import { updatePlaceFavoriteNotes } from './favorites.ts'
+import {
+	isPlaceFavorite,
+	readPlaceNotes,
+	updatePlaceFavoriteNotes,
+	validatePlaceNotes,
+} from './favorites.ts'
 import { upsertSavedLocation } from './locations.ts'
-import type { Favorite, SavedLocation } from './types.ts'
+import type { Favorite, PlaceFavorite, SavedLocation } from './types.ts'
 
 export { createTravelApiClient }
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>
@@ -30,6 +35,37 @@ export type NearbyCloudState = {
 }
 export const nearbyCacheKey = (owner: string) =>
 	`baro.nearby-account.v1.${owner}`
+const same = (left: unknown, right: unknown) =>
+	canonical(left) === canonical(right)
+const locationPoint = ({ address, lat, lng }: SavedLocation) => [
+	address,
+	lat,
+	lng,
+]
+const editConflict = () =>
+	new TravelApiError(
+		409,
+		'다른 기기에서 같은 내용을 먼저 수정했어요. 입력은 유지했으니 목록으로 돌아가 최신 내용을 확인하고 다시 편집해주세요.',
+		'WRITE_CONFLICT',
+	)
+function checkEditedField(
+	latest: unknown,
+	original: unknown,
+	desired: unknown,
+) {
+	if (!same(latest, original) && !same(latest, desired)) throw editConflict()
+}
+function upsertAccountLocation(items: SavedLocation[], item: SavedLocation) {
+	try {
+		return upsertSavedLocation(items, item)
+	} catch (error) {
+		throw new TravelApiError(
+			400,
+			error instanceof Error ? error.message : '위치를 확인해주세요.',
+			'INVALID_LOCATION',
+		)
+	}
+}
 export class AccountNearbyStore {
 	private state: NearbyCloudState
 	private listeners = new Set<() => void>()
@@ -141,7 +177,9 @@ export class AccountNearbyStore {
 		}
 	}
 	private message(error: unknown) {
-		return error instanceof TravelApiError && error.status === 404
+		return error instanceof TravelApiError &&
+			error.status === 404 &&
+			error.code !== 'TARGET_DELETED'
 			? '즐겨찾기·저장 위치 동기화 서버가 아직 준비되지 않았어요.'
 			: error instanceof Error
 				? error.message
@@ -157,8 +195,22 @@ export class AccountNearbyStore {
 		this.update({ busy: true, error: '', notice: '' })
 		try {
 			for (let attempt = 0; attempt < 3; attempt++) {
-				const latest = await this.fetch(),
+				const latest = await this.fetch()
+				let next: NearbyProfile
+				try {
 					next = await change(latest)
+				} catch (error) {
+					if (
+						this.active &&
+						epoch === this.epoch &&
+						error instanceof TravelApiError &&
+						(error.code === 'WRITE_CONFLICT' || error.code === 'TARGET_DELETED')
+					) {
+						this.update({ profile: latest, lastSyncedAt: Date.now() })
+						this.persist()
+					}
+					throw error
+				}
 				if (!this.active || epoch !== this.epoch)
 					throw new DOMException('계정이 변경됐어요.', 'AbortError')
 				if (
@@ -223,11 +275,50 @@ export class AccountNearbyStore {
 			}
 		})
 	}
-	saveNotes(id: string, note: string, tags: string[]) {
-		return this.mutate(p => ({
-			...p,
-			favorites: updatePlaceFavoriteNotes(p.favorites, id, note, tags),
-		}))
+	saveNotes(
+		id: string,
+		note: string,
+		tags: string[],
+		original?: PlaceFavorite,
+	) {
+		const source =
+			original ||
+			this.state.profile.favorites.find(
+				item => isPlaceFavorite(item) && item.id === id,
+			)
+		const baseline =
+			source && isPlaceFavorite(source)
+				? { id: source.id, ...readPlaceNotes(source) }
+				: null
+		const inputTags = [...tags]
+		return this.mutate(p => {
+			const stored = p.favorites.find(
+				item => isPlaceFavorite(item) && item.id === id,
+			)
+			if (!baseline || baseline.id !== id || !stored)
+				throw new TravelApiError(
+					404,
+					'다른 기기에서 삭제한 매장이에요. 입력은 유지했으니 목록을 확인해주세요.',
+					'TARGET_DELETED',
+				)
+			const desired = validatePlaceNotes(note, inputTags)
+			const latest = readPlaceNotes(stored)
+			const noteChanged = !same(baseline.note, desired.note)
+			const tagsChanged = !same(baseline.tags, desired.tags)
+			if (noteChanged)
+				checkEditedField(latest.note, baseline.note, desired.note)
+			if (tagsChanged)
+				checkEditedField(latest.tags, baseline.tags, desired.tags)
+			return {
+				...p,
+				favorites: updatePlaceFavoriteNotes(
+					p.favorites,
+					id,
+					noteChanged ? desired.note : latest.note,
+					tagsChanged ? desired.tags : latest.tags,
+				),
+			}
+		})
 	}
 	moveFavorite(id: string, delta: number) {
 		return this.mutate(p => {
@@ -239,14 +330,58 @@ export class AccountNearbyStore {
 			return { ...p, favorites }
 		})
 	}
-	saveLocation(item: SavedLocation, editing: boolean) {
-		return this.mutate(p => {
-			if (editing && !p.locations.some(v => v.id === item.id))
-				throw new Error(
-					'다른 기기에서 삭제한 위치예요. 새 위치로 다시 저장해주세요.',
+	async saveLocation(
+		item: SavedLocation,
+		original: SavedLocation | null = null,
+	): Promise<{ location: SavedLocation } | { error: string }> {
+		const input = { ...item }
+		const baseline = original && { ...original }
+		const error = await this.mutate(p => {
+			const desired = upsertAccountLocation([], input)[0]
+			const stored = p.locations.find(value => value.id === desired.id)
+			if (!baseline) {
+				if (stored) {
+					if (same(stored, desired)) return p
+					throw editConflict()
+				}
+				return { ...p, locations: upsertAccountLocation(p.locations, desired) }
+			}
+			if (!stored || baseline.id !== desired.id)
+				throw new TravelApiError(
+					404,
+					'다른 기기에서 삭제한 위치예요. 입력은 유지했으니 목록을 확인해주세요.',
+					'TARGET_DELETED',
 				)
-			return { ...p, locations: upsertSavedLocation(p.locations, item) }
+			const previous = upsertAccountLocation([], baseline)[0]
+			const nameChanged = previous.name !== desired.name
+			const pointChanged = !same(
+				locationPoint(previous),
+				locationPoint(desired),
+			)
+			if (nameChanged)
+				checkEditedField(stored.name, previous.name, desired.name)
+			if (pointChanged)
+				checkEditedField(
+					locationPoint(stored),
+					locationPoint(previous),
+					locationPoint(desired),
+				)
+			const location = {
+				...stored,
+				...(nameChanged ? { name: desired.name } : {}),
+				...(pointChanged
+					? { address: desired.address, lat: desired.lat, lng: desired.lng }
+					: {}),
+			}
+			return { ...p, locations: upsertAccountLocation(p.locations, location) }
 		})
+		if (error) return { error }
+		const location = this.state.profile.locations.find(
+			value => value.id === input.id,
+		)
+		return location
+			? { location: { ...location } }
+			: { error: '저장한 위치를 확인하지 못했어요. 목록을 다시 확인해주세요.' }
 	}
 	removeLocation(id: string) {
 		return this.mutate(p => ({

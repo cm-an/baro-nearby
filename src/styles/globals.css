@@ -1,6 +1,5 @@
-/* Hallmark · v2.0.0 · shape: app screen · genre: modern-minimal · theme: brand · brand: 바로여기 (#ef512e) · redesign: full · scope: app */
-/* Critique: preserve map, search, saved records and system fonts; clarify toolbar groups, selected states and mobile drawers. Verification is recorded in docs/releases/v2.15.0.md. */
-/* Hallmark · answered F24 · The travel drawer keeps a shallow shadow and a fine edge to separate the draggable surface from geographic boundaries without changing its height or gesture targets. */
+/* 바로여기: map-first controls, orange brand and system typography.
+   Presentation rules follow .calm-design/DESIGN.md; map and drawer behavior stay in their existing components. */
 @import 'tailwindcss';
 @theme {
 	--color-ink: #182d3d;
@@ -295,7 +294,7 @@ input::placeholder {
 	color: var(--accent-on);
 	padding: 0 var(--space-3);
 	min-width: 52px;
-	min-height: 36px;
+	min-height: 44px;
 	border-radius: 8px;
 	background: var(--accent);
 }
@@ -318,7 +317,7 @@ input::placeholder {
 	align-items: center;
 	gap: 0;
 	margin-right: auto;
-	flex: none;
+	flex: 1 1 auto;
 	padding: 0;
 	border-radius: 0;
 	background: none;
@@ -328,9 +327,11 @@ input::placeholder {
 	scrollbar-width: none;
 }
 .favorite-tabs [role='tab'] {
+	flex: none;
+	min-width: 44px;
 	min-height: 44px;
 	padding: 0 var(--space-2);
-	font-size: 12px;
+	font-size: 13px;
 	white-space: nowrap;
 	border-radius: 0;
 	color: var(--muted);
@@ -920,8 +921,8 @@ input::placeholder {
 	overflow-x: auto;
 	scrollbar-width: none;
 	/* Keep selection outlines and the hover lift inside the scroll viewport. */
-	padding: var(--space-2) var(--space-1) var(--space-3);
-	min-height: 88px;
+	padding: var(--space-2) var(--space-1);
+	min-height: 80px;
 	margin: 0 calc(-1 * var(--space-1));
 }
 .favorites-strip::-webkit-scrollbar {
@@ -934,7 +935,7 @@ input::placeholder {
 	flex-direction: column;
 	min-width: 48px;
 	flex: none;
-	padding: 0 0 var(--space-1);
+	padding: 0;
 	position: relative;
 	max-width: 72px;
 }
@@ -1003,7 +1004,7 @@ input::placeholder {
 .favorite-name {
 	font-size: 12px;
 	white-space: nowrap;
-	color: var(--muted);
+	color: var(--ink-secondary);
 	max-width: 100%;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -1041,8 +1042,22 @@ input::placeholder {
 .results-header {
 	padding: var(--space-6) var(--space-6) var(--space-4);
 	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2);
 	align-items: center;
 	justify-content: space-between;
+}
+.result-heading {
+	flex: 1 1 auto;
+	min-width: 0;
+	max-width: 100%;
+}
+.result-controls {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	flex: none;
+	margin-left: auto;
 }
 .eyebrow {
 	font-size: 12px;
@@ -1125,7 +1140,7 @@ input::placeholder {
 	font-size: 12px;
 	padding: var(--space-1) var(--space-6) var(--space-1) var(--space-2);
 	cursor: pointer;
-	min-height: 36px;
+	min-height: 44px;
 }
 .radius-label svg {
 	pointer-events: none;
@@ -1158,6 +1173,9 @@ input::placeholder {
 }
 .place-card:first-child {
 	border-top: 0;
+}
+.place-card:not(.selected):hover {
+	background: var(--surface-hover);
 }
 .place-card.selected {
 	background: var(--accent-soft);
@@ -2076,13 +2094,16 @@ input::placeholder {
 	flex: none;
 	min-height: 44px;
 	padding: 0 var(--space-3);
-	border: 1px solid var(--line);
+	border: 1px solid transparent;
 	border-radius: 10px;
-	background: var(--paper);
+	background: var(--canvas);
 	font-size: 13px;
 	font-weight: 600;
 	white-space: nowrap;
 	color: var(--ink-secondary);
+}
+.category-search-button:not([aria-pressed='true']):hover {
+	background: var(--field);
 }
 .category-search-button[aria-pressed='true'] {
 	border-color: var(--accent);
@@ -2390,6 +2411,11 @@ input::placeholder {
 	border-color: var(--accent);
 	outline: none;
 }
+.location-search-input:has(input:focus-visible) {
+	border-color: transparent;
+	outline: 2px solid var(--focus);
+	outline-offset: 0;
+}
 .location-search-input input {
 	min-width: 0;
 	width: 100%;
@@ -2399,6 +2425,10 @@ input::placeholder {
 	border: 0;
 	outline: none;
 	font-size: 16px;
+}
+.location-search-input input:focus-visible {
+	/* The complete search field owns the input's visible focus boundary. */
+	outline: none;
 }
 .location-search-input button {
 	min-height: 48px;
@@ -2643,10 +2673,6 @@ input::placeholder {
 .brand-row-desc {
 	display: block;
 }
-.favorite-name {
-	font-size: 12px;
-	color: var(--ink-secondary);
-}
 @media (min-width: 701px) {
 	.app {
 		min-height: 0;
@@ -2696,7 +2722,7 @@ input::placeholder {
 		font-size: 14px;
 	}
 	.favorites-strip {
-		min-height: 88px;
+		min-height: 80px;
 	}
 	.favorite {
 		gap: var(--space-2);
@@ -2718,12 +2744,6 @@ input::placeholder {
 		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 	}
-	.results-header > div:first-child {
-		flex: 1;
-		min-width: 0;
-		grid-column: 1;
-		grid-row: 1 / 3;
-	}
 	.results-header h2 {
 		font-size: 20px;
 		letter-spacing: -0.5px;
@@ -2740,7 +2760,7 @@ input::placeholder {
 		align-items: center;
 		justify-content: center;
 		flex: none;
-		min-height: 32px;
+		min-height: 44px;
 		padding: 0 var(--space-2);
 		border-radius: 8px;
 		background: none;
@@ -3082,9 +3102,12 @@ input::placeholder {
 		padding: 0 var(--space-5) var(--space-3);
 		flex: none;
 	}
-	.results-header > div {
+	.results-header > .result-heading {
 		grid-row: 1 / 3;
 		min-width: 0;
+	}
+	.result-controls {
+		display: contents;
 	}
 	.eyebrow {
 		font-size: 11px;
@@ -3142,7 +3165,7 @@ input::placeholder {
 	}
 	.results-panel[data-state='collapsed']:not([data-dragging='true'])
 		.results-header
-		> div {
+		> .result-heading {
 		grid-row: 1;
 	}
 	.place-list {
@@ -3388,10 +3411,21 @@ input::placeholder {
 	justify-content: space-between;
 	align-items: center;
 	gap: var(--space-5);
-	padding: var(--space-3) var(--space-6);
+	padding: var(--space-2) var(--space-6);
 	background: var(--paper);
 	z-index: 500;
 	border-bottom: 1px solid var(--line);
+}
+.travel-header > div {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	gap: var(--space-8);
+	min-width: 0;
+}
+.travel-header .travel-account-button {
+	order: 2;
+	margin-left: auto;
 }
 .travel-brand {
 	font-size: 22px;
@@ -3415,10 +3449,10 @@ input::placeholder {
 	order: 1;
 	background: var(--field);
 	border-radius: var(--control-radius);
-	padding: var(--space-1);
+	padding: var(--space-half);
 }
 .travel-view-switch button {
-	min-height: 36px;
+	min-height: 44px;
 	padding: 0 var(--space-4);
 	border-radius: 8px;
 	font-size: 14px;
@@ -4296,8 +4330,7 @@ input::placeholder {
 	align-items: center;
 	font-size: 12px;
 	color: var(--muted);
-	padding-bottom: var(--space-3);
-	border-bottom: 1px solid var(--line);
+	padding-bottom: 0;
 }
 .travel-breadcrumb span {
 	display: inline-flex;
@@ -4308,8 +4341,8 @@ input::placeholder {
 	text-align: left;
 }
 .travel-breadcrumb > button {
-	color: var(--ink);
-	font-weight: 700;
+	color: var(--ink-secondary);
+	font-weight: 600;
 }
 .travel-breadcrumb .icon {
 	width: 12px;
@@ -4319,30 +4352,33 @@ input::placeholder {
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-3);
-	margin-top: var(--space-5);
+	margin-top: var(--space-3);
 }
 .travel-progress h2 {
-	font-size: 24px;
-	font-weight: 750;
+	font-size: 22px;
+	font-weight: 700;
 	letter-spacing: -0.7px;
 	overflow-wrap: anywhere;
 }
 .travel-progress p {
 	font-size: 13px;
 	color: var(--muted);
-	margin-top: var(--space-2);
+	margin-top: var(--space-1);
 	font-variant-numeric: tabular-nums;
 }
 .travel-instruction {
-	font-size: 14px;
+	font-size: 13px;
 	color: var(--muted);
-	margin: var(--space-4) 0;
+	margin: var(--space-3) 0;
+	line-height: 1.6;
+	word-break: keep-all;
+	overflow-wrap: break-word;
 }
 .travel-region-picker {
 	display: flex;
 	align-items: center;
 	gap: var(--space-2);
-	margin-top: var(--space-5);
+	margin-top: var(--space-4);
 }
 .travel-region-picker label {
 	font-size: 13px;
@@ -4963,11 +4999,11 @@ input::placeholder {
 	.favorites-strip {
 		gap: var(--space-4);
 		padding: var(--space-2) var(--space-1);
-		min-height: 84px;
+		min-height: 80px;
 		margin: 0 calc(-1 * var(--space-1));
 	}
 	.favorite {
-		gap: var(--space-2);
+		gap: var(--space-1);
 	}
 	.app-header {
 		padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-4)
@@ -5073,12 +5109,12 @@ input::placeholder {
 	.travel-view-switch {
 		margin-left: 0;
 		gap: 0;
-		padding: var(--space-1);
+		padding: var(--space-half);
 	}
 	.travel-view-switch button {
 		padding: 0 var(--space-2);
 		font-size: 13px;
-		min-height: 36px;
+		min-height: 44px;
 	}
 	.travel-header .travel-account-button {
 		min-width: 44px;
@@ -5209,6 +5245,13 @@ input::placeholder {
 	overflow-wrap: anywhere;
 }
 @media (max-width: 360px) {
+	.favorite-tabs [role='tab'] {
+		padding-inline: 3px;
+	}
+	.sheet-actions .sheet-toggle,
+	.sheet-actions .sheet-expand {
+		padding-inline: 6px;
+	}
 	.app-header {
 		gap: var(--space-1);
 		padding-left: var(--space-3);
@@ -5223,7 +5266,7 @@ input::placeholder {
 	}
 	.travel-view-switch button {
 		padding: 0 var(--space-2);
-		font-size: 12px;
+		font-size: 13px;
 	}
 	.header-location > .icon:first-child {
 		display: none;
@@ -5261,10 +5304,6 @@ textarea {
 .search-submit:hover {
 	background: var(--accent-hover);
 }
-.category-search-button:hover {
-	background: var(--field);
-	border-color: var(--line-strong);
-}
 .result-context {
 	color: var(--muted);
 	font-size: 12px;
@@ -5277,9 +5316,6 @@ textarea {
 .desktop-list-toggle:hover {
 	background: var(--field);
 	color: var(--ink);
-}
-.place-card:hover {
-	background: var(--surface-hover);
 }
 .map-tag > .icon {
 	color: var(--accent-ink);
@@ -5297,17 +5333,6 @@ textarea {
 .travel-account-button:hover {
 	background: var(--field);
 	border-color: var(--ink-secondary);
-}
-.travel-header > div {
-	display: flex;
-	flex: 1;
-	align-items: center;
-	gap: var(--space-8);
-	min-width: 0;
-}
-.travel-header .travel-account-button {
-	order: 2;
-	margin-left: auto;
 }
 .map-tool-group {
 	display: flex;
@@ -5333,7 +5358,7 @@ textarea {
 	background: var(--paper);
 	color: var(--ink-secondary);
 }
-.map-tool-group > button:hover:not(:disabled) {
+.map-tool-group > button:hover:not(:disabled):not([aria-pressed='true']) {
 	background: var(--field);
 }
 .map-tool-group > button[aria-pressed='true'] {
@@ -5345,20 +5370,12 @@ textarea {
 	color: var(--ink);
 }
 .map-tool-zoom > .map-control {
-	min-height: 40px;
+	min-height: 44px;
 }
 .map-tool-group > button:disabled {
 	background: var(--field);
 	color: var(--ink-disabled);
 	cursor: not-allowed;
-}
-.travel-view-switch button::after {
-	content: '';
-	position: absolute;
-	inset: -4px 0;
-}
-.travel-view-switch button {
-	position: relative;
 }
 @media (max-width: 700px) {
 	.sheet-expand {

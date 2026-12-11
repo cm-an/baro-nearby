@@ -224,7 +224,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 					<span />
 				</button>
 				<div className='results-header'>
-					<div>
+					<div className='result-heading'>
 						<div className='result-title-line'>
 							<h2>
 								<span
@@ -261,33 +261,35 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 									: `${props.locationName} 기준 · ${props.categoryBrandCount !== undefined ? `${props.categoryBrandCount}개 브랜드 함께 검색` : '직선거리순'}`}
 						</p>
 					</div>
-					{!props.savedPlace && (
-						<label className='radius-label'>
-							<select
-								value={props.radius}
-								aria-label='검색 반경'
-								onChange={event => props.onRadius(Number(event.target.value))}
-							>
-								<option value={1000}>1km 이내</option>
-								<option value={3000}>3km 이내</option>
-								<option value={5000}>5km 이내</option>
-							</select>
-							<Icon name='chevron' className='small down' />
-						</label>
-					)}
-					<button
-						className='desktop-list-toggle'
-						aria-label={
-							props.desktopListExpanded
-								? '즐겨찾기 다시 보기'
-								: '데스크톱 매장 목록 크게 보기'
-						}
-						aria-expanded={props.desktopListExpanded}
-						aria-controls='places-content'
-						onClick={props.onDesktopListToggle}
-					>
-						{props.desktopListExpanded ? '즐겨찾기 보기' : '목록 크게'}
-					</button>
+					<div className='result-controls'>
+						{!props.savedPlace && (
+							<label className='radius-label'>
+								<select
+									value={props.radius}
+									aria-label='검색 반경'
+									onChange={event => props.onRadius(Number(event.target.value))}
+								>
+									<option value={1000}>1km 이내</option>
+									<option value={3000}>3km 이내</option>
+									<option value={5000}>5km 이내</option>
+								</select>
+								<Icon name='chevron' className='small down' />
+							</label>
+						)}
+						<button
+							className='desktop-list-toggle'
+							aria-label={
+								props.desktopListExpanded
+									? '즐겨찾기 다시 보기'
+									: '데스크톱 매장 목록 크게 보기'
+							}
+							aria-expanded={props.desktopListExpanded}
+							aria-controls='places-content'
+							onClick={props.onDesktopListToggle}
+						>
+							{props.desktopListExpanded ? '즐겨찾기 보기' : '목록 크게'}
+						</button>
+					</div>
 					<div className='sheet-actions'>
 						{open && (
 							<button
