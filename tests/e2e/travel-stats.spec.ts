@@ -546,6 +546,71 @@ test('계정 조회 실패 시 캐시임을 알리고 원본 기록과 계정을
 	expect(unexpected).toEqual([])
 })
 
+test('전국 경계가 늦게 도착해도 먼저 선택한 지역과 전체 기간 통계가 유지된다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, places)
+	let release = () => {}
+	const gate = new Promise<void>(resolve => {
+		release = resolve
+	})
+	let requests = 0
+	await context.route('**/travel/geometry/korea.json?*', async route => {
+		requests++
+		await gate
+		await route.continue()
+	})
+	try {
+		await page.goto('/?mode=travel')
+		await expect.poll(() => requests).toBe(1)
+		await selectDistrict(page, '강원특별자치도', '속초시')
+		const { dialog, period } = await openStats(page)
+		await period.selectOption('all')
+		await expect(dialog.getByTestId('travel-stats-places')).toHaveText('5')
+		await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('—')
+		release()
+		await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('3')
+		await expect(dialog.getByRole('meter')).toHaveCount(17)
+		await expect(period).toHaveValue('all')
+		await dialog.getByRole('button', { name: '여행 통계 닫기' }).click()
+		await expect(
+			page.getByRole('navigation', { name: '지도 지역 경로' }),
+		).toContainText('속초시')
+		expect(requests).toBe(1)
+	} finally {
+		release()
+	}
+})
+
+test('시군구 선택 후에도 통계에서 실패한 전국 경계를 다시 불러올 수 있다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, places)
+	let requests = 0
+	await context.route('**/travel/geometry/korea.json?*', async route => {
+		if (++requests === 1)
+			return json(route, { error: '전국 경계 조회 실패' }, 500)
+		await route.continue()
+	})
+	await page.goto('/?mode=travel')
+	await expect.poll(() => requests).toBe(1)
+	await selectDistrict(page, '강원특별자치도', '속초시')
+	const { dialog, period } = await openStats(page)
+	await period.selectOption('2025')
+	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('—')
+	await dialog
+		.getByRole('button', { name: '지역 다시 불러오기', exact: true })
+		.click()
+	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
+	await expect(dialog.getByRole('meter')).toHaveCount(17)
+	await expect(period).toHaveValue('2025')
+	expect(requests).toBe(2)
+})
+
 test('일부 경계 조회가 실패하면 지역 통계를 숨기고 다시 불러온 뒤 완전한 비율을 표시한다', async ({
 	context,
 	page,

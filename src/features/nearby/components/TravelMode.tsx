@@ -64,6 +64,51 @@ import {
 
 type TravelLayer = { key: string; features: RegionFeature[]; error?: string }
 
+const emptyFeatures: RegionFeature[] = []
+
+function useTravelLayer(index: TravelIndex, key: string | null) {
+	const [data, setData] = useState<TravelLayer | null>(null)
+	const [attempt, setAttempt] = useState(0)
+	useEffect(() => {
+		if (!key) return
+		const parentId = key === 'korea' ? null : key
+		const controller = new AbortController()
+		let timedOut = false
+		const timeout = setTimeout(() => {
+			timedOut = true
+			controller.abort()
+		}, 20000)
+		loadTravelGeometry(index, parentId, controller.signal)
+			.then(features => {
+				if (!controller.signal.aborted) setData({ key, features })
+			})
+			.catch(error => {
+				if (!controller.signal.aborted || timedOut)
+					setData({
+						key,
+						features: [],
+						error: timedOut
+							? '지역 경계의 응답이 늦어요. 다시 시도해주세요.'
+							: error instanceof Error
+								? error.message
+								: '경계를 불러오지 못했어요.',
+					})
+			})
+			.finally(() => clearTimeout(timeout))
+		return () => {
+			clearTimeout(timeout)
+			controller.abort()
+		}
+	}, [index, key, attempt])
+	return {
+		layer: data?.key === key ? data : null,
+		retry() {
+			setData(null)
+			setAttempt(value => value + 1)
+		},
+	}
+}
+
 type TravelProps = {
 	onClose: () => void
 	findLocations?: MapController['findLocations']
@@ -219,15 +264,12 @@ function TravelMap({
 	})
 	const [path, setPath] = useState<string[]>([])
 	const [selectedId, setSelectedId] = useState<string | null>(null)
-	const [data, setData] = useState<TravelLayer | null>(null)
 	const [displayed, setDisplayed] = useState<TravelLayer | null>(null)
-	const [country, setCountry] = useState<RegionFeature[]>([])
 	const [overview, setOverview] = useState<Record<string, RegionFeature[]>>({})
 	const [overviewLoading, setOverviewLoading] = useState(false)
 	const [overviewError, setOverviewError] = useState('')
 	const [overviewAttempt, setOverviewAttempt] = useState(0)
 	const [viewportKey, setViewportKey] = useState<string | null>(null)
-	const [attempt, setAttempt] = useState(0)
 	const guestTravel = useGuestTravelRecord(index)
 	const record = auth.user ? cloud.record : guestTravel.record
 	const ready = auth.user ? cloud.connected : guestTravel.ready
@@ -240,6 +282,12 @@ function TravelMap({
 	const form = useForm<{ region: string }>({ defaultValues: { region: '' } })
 	const parentId = path[path.length - 1] || null
 	const key = parentId || 'korea'
+	// The nationwide boundaries feed statistics even when the user selects
+	// a province before the initial map finishes loading.
+	const national = useTravelLayer(index, 'korea')
+	const province = useTravelLayer(index, parentId)
+	const country = national.layer?.features ?? emptyFeatures
+	const { layer: current, retry: retryLayer } = parentId ? province : national
 	const parent = parentId ? index.byId.get(parentId)! : null
 	const selected = selectedId ? index.byId.get(selectedId) : undefined
 	const regions = index.children.get(parentId) || []
@@ -347,7 +395,6 @@ function TravelMap({
 	const visited = parent
 		? counts.get(parent.id) || 0
 		: provinces.reduce((sum, p) => sum + (counts.get(p.id) || 0), 0)
-	const current = data?.key === key ? data : null
 	const loading = !current || (!current.error && displayed?.key !== key)
 	function clearSelection() {
 		setSelectedId(null)
@@ -399,38 +446,6 @@ function TravelMap({
 			setMap(null)
 		}
 	}, [mapAttempt])
-	useEffect(() => {
-		const controller = new AbortController()
-		let timedOut = false
-		const timeout = setTimeout(() => {
-			timedOut = true
-			controller.abort()
-		}, 20000)
-		loadTravelGeometry(index, parentId, controller.signal)
-			.then(features => {
-				if (!controller.signal.aborted) {
-					setData({ key, features })
-					if (parentId === null) setCountry(features)
-				}
-			})
-			.catch(error => {
-				if (!controller.signal.aborted || timedOut)
-					setData({
-						key,
-						features: [],
-						error: timedOut
-							? '지역 경계의 응답이 늦어요. 다시 시도해주세요.'
-							: error instanceof Error
-								? error.message
-								: '경계를 불러오지 못했어요.',
-					})
-			})
-			.finally(() => clearTimeout(timeout))
-		return () => {
-			clearTimeout(timeout)
-			controller.abort()
-		}
-	}, [index, parentId, key, attempt])
 	useEffect(() => {
 		if (!country.length) return
 		const controller = new AbortController()
@@ -1262,13 +1277,7 @@ function TravelMap({
 									? `${parent?.name || '대한민국'} 지도로 이동하고 있어요…`
 									: '지역 경계를 불러오고 있어요…')}
 							{current?.error && (
-								<button
-									className='text-button'
-									onClick={() => {
-										setData(null)
-										setAttempt(v => v + 1)
-									}}
-								>
+								<button className='text-button' onClick={retryLayer}>
 									다시 시도
 								</button>
 							)}
@@ -1472,7 +1481,7 @@ function TravelMap({
 					index={index}
 					items={places.items}
 					districtFeatures={statsFeatures}
-					regionsError={!!overviewError || (!country.length && !!data?.error)}
+					regionsError={!!overviewError || !!national.layer?.error}
 					recordStatus={statsRecordStatus}
 					recordNotice={
 						auth.user
@@ -1488,7 +1497,7 @@ function TravelMap({
 						auth.user && store ? () => void store.refresh() : undefined
 					}
 					onRetryRegions={() => {
-						if (!country.length) setAttempt(value => value + 1)
+						if (!country.length) national.retry()
 						else setOverviewAttempt(value => value + 1)
 					}}
 					onClose={() => setStatsOpen(false)}
