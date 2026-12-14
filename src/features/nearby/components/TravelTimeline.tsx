@@ -68,7 +68,7 @@ export default function TravelTimeline(props: Props) {
 						onClick={props.onOpenStats}
 					>
 						<Icon name='chart' />
-						올해 여행 통계
+						여행 통계
 					</button>
 					<button
 						className='travel-timeline-filter-toggle text-button'

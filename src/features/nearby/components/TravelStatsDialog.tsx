@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import Icon from '@components/Icon'
 import Modal from '@components/Modal'
 import {
 	travelColor,
@@ -12,7 +13,11 @@ import {
 	travelPlaceDistrictMap,
 	type TravelPlace,
 } from '../model/travelPlaces'
-import { buildTravelStats } from '../model/travelStats'
+import {
+	buildTravelStats,
+	travelStatsYears,
+	type TravelStatsPeriod,
+} from '../model/travelStats'
 
 type Props = {
 	index: TravelIndex
@@ -31,6 +36,7 @@ type Props = {
 
 export default function TravelStatsDialog(props: Props) {
 	const [today, setToday] = useState(() => todayTravelDate())
+	const [selection, setSelection] = useState<TravelStatsPeriod>('current')
 	useEffect(() => {
 		const update = () => setToday(todayTravelDate())
 		const midnight = new Date()
@@ -44,33 +50,79 @@ export default function TravelStatsDialog(props: Props) {
 			document.removeEventListener('visibilitychange', update)
 		}
 	}, [today])
-	const stats = useMemo(() => {
-		if (!['ready', 'cached'].includes(props.recordStatus)) return null
-		const districts = props.districtFeatures
-			? travelPlaceDistrictMap(props.index, props.districtFeatures, props.items)
-			: new Map<string, string>()
-		return buildTravelStats(props.index, props.items, districts, today)
-	}, [
-		props.index,
-		props.items,
-		props.districtFeatures,
-		props.recordStatus,
-		today,
-	])
+	const recordsReady =
+		props.recordStatus === 'ready' || props.recordStatus === 'cached'
+	const years = useMemo(
+		() => (recordsReady ? travelStatsYears(props.items, today) : []),
+		[recordsReady, props.items, today],
+	)
+	const [currentYear, ...pastYears] = years
+	// Discard a removed year only after a complete refresh, so it cannot
+	// silently become selected again if a later edit restores that year.
+	const period =
+		typeof selection === 'number' && !pastYears.includes(selection)
+			? 'current'
+			: selection
+	if (recordsReady && selection !== period) setSelection(period)
+	const districts = useMemo(
+		() =>
+			recordsReady && props.districtFeatures
+				? travelPlaceDistrictMap(
+						props.index,
+						props.districtFeatures,
+						props.items,
+					)
+				: new Map<string, string>(),
+		[recordsReady, props.index, props.districtFeatures, props.items],
+	)
+	const stats = useMemo(
+		() =>
+			recordsReady
+				? buildTravelStats(props.index, props.items, districts, today, period)
+				: null,
+		[recordsReady, props.index, props.items, districts, today, period],
+	)
 	const regionsReady = props.districtFeatures !== null
-	const period = `${today.slice(0, 4)}.01.01 — ${today.replaceAll('-', '.')}`
 	return (
 		<Modal
 			title='여행 통계'
-			kicker={`${today.slice(0, 4)}년의 여행`}
+			kicker='전체 여행 기록 기준'
 			className='travel-stats-dialog'
 			onClose={props.onClose}
 		>
+			{stats && (
+				<div className='travel-stats-period'>
+					<div className='travel-stats-picker'>
+						<select
+							aria-label='통계 기간'
+							value={period}
+							onChange={event => {
+								const value = event.currentTarget.value
+								setSelection(
+									value === 'current' || value === 'all'
+										? value
+										: Number(value),
+								)
+							}}
+						>
+							<option value='all'>전체 기간</option>
+							<option value='current'>{currentYear}년 (올해)</option>
+							{pastYears.map(year => (
+								<option key={year} value={year}>
+									{year}년
+								</option>
+							))}
+						</select>
+						<Icon name='chevron' className='small down' />
+					</div>
+					<span>
+						{stats.startDate
+							? `${stats.startDate.replaceAll('-', '.')} — ${stats.endDate.replaceAll('-', '.')}`
+							: `${stats.endDate.replaceAll('-', '.')}까지`}
+					</span>
+				</div>
+			)}
 			<div className='travel-stats-content'>
-				<p className='travel-stats-period'>
-					{period}
-					<span>전체 여행 기록 기준</span>
-				</p>
 				{props.recordStatus === 'cached' && (
 					<div className='travel-stats-notice' role='status'>
 						<p>마지막으로 저장된 기록으로 계산했어요.</p>
@@ -109,9 +161,13 @@ export default function TravelStatsDialog(props: Props) {
 								{props.recordNotice}
 							</p>
 						)}
-						<dl className='travel-stats-summary'>
+						<dl
+							className='travel-stats-summary'
+							aria-live='polite'
+							aria-atomic='true'
+						>
 							<div>
-								<dt>올해 방문한 지역</dt>
+								<dt>방문한 지역</dt>
 								<dd>
 									<strong data-testid='travel-stats-districts'>
 										{regionsReady ? stats.visitedDistrictCount : '—'}
@@ -120,7 +176,7 @@ export default function TravelStatsDialog(props: Props) {
 								</dd>
 							</div>
 							<div>
-								<dt>올해 방문한 장소</dt>
+								<dt>방문한 장소</dt>
 								<dd>
 									<strong data-testid='travel-stats-places'>
 										{stats.visitedPlaceCount}
@@ -131,20 +187,21 @@ export default function TravelStatsDialog(props: Props) {
 						</dl>
 						{regionsReady && stats.unknownRegionPlaceCount > 0 && (
 							<p className='travel-stats-help'>
-								올해 방문 장소 중 {stats.unknownRegionPlaceCount}곳은 지역을
-								확인하지 못해 장소 수에만 포함했어요.
+								방문 장소 중 {stats.unknownRegionPlaceCount}곳은 지역을 확인하지
+								못해 장소 수에만 포함했어요.
 							</p>
 						)}
 						{stats.undatedPlaceCount > 0 && (
 							<p className='travel-stats-help'>
-								방문 날짜가 없는 장소 {stats.undatedPlaceCount}곳은 올해 통계에
+								방문 날짜가 없는 장소 {stats.undatedPlaceCount}곳은 통계에
 								포함하지 않았어요.
 							</p>
 						)}
 						{!stats.visitedPlaceCount && (
 							<p className='travel-stats-empty'>
-								올해 방문 날짜가 있는 장소가 아직 없어요. 장소에 방문 기록을
-								남겨보세요.
+								{period === 'current' && years.length > 1
+									? '올해 방문 기록은 아직 없어요. 다른 연도나 전체 기간을 선택해 보세요.'
+									: '방문 날짜가 있는 장소가 아직 없어요. 장소에 방문 기록을 남겨보세요.'}
 							</p>
 						)}
 						{regionsReady ? (
@@ -215,16 +272,20 @@ export default function TravelStatsDialog(props: Props) {
 					<summary>통계는 이렇게 계산해요</summary>
 					<ul>
 						<li>
-							기기 날짜 기준 올해 1월 1일부터 오늘까지의 방문 기록을 계산해요.
-							같은 장소·지역은 한 번만 세요.
+							기기 날짜 기준으로 오늘까지의 방문을 집계해요. 올해와 방문 기록이
+							있는 연도를 선택할 수 있어요.
+						</li>
+						<li>
+							선택한 기간에 같은 장소나 시·군·구를 여러 번 방문해도 한 번만
+							세요. 전체 기간은 첫 방문일부터 오늘까지예요.
 						</li>
 						<li>
 							타임라인에서 숨긴 방문도 포함해요. 여행 묶음·검색·지도 필터는
 							통계에 영향을 주지 않아요.
 						</li>
 						<li>
-							날짜 없는 지도 색칠과 여행 기간만으로는 올해 방문 여부를 알 수
-							없어 제외해요.
+							방문 날짜 없이 지도에 색칠한 지역이나 여행 묶음의 기간만으로는
+							방문 여부를 판단하지 않아요.
 						</li>
 						<li>
 							지역은 장소의 현재 저장 위치로 계산해요. 위치를 수정하면 이전

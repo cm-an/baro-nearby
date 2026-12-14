@@ -14,9 +14,13 @@ export type TravelProvinceStats = {
 	percentage: number
 }
 
+export type TravelStatsPeriod = 'current' | 'all' | number
+
 export type TravelStats = {
-	year: number
+	year: number | 'all'
 	today: string
+	startDate: string | null
+	endDate: string
 	visitedPlaceCount: number
 	visitedDistrictCount: number
 	unknownRegionPlaceCount: number
@@ -24,8 +28,28 @@ export type TravelStats = {
 	provinceRows: TravelProvinceStats[]
 }
 
+function currentTravelYear(today: string): number {
+	if (!isTravelDate(today))
+		throw new RangeError('통계 기준 날짜를 확인해주세요.')
+	return Number(today.slice(0, 4))
+}
+
+export function travelStatsYears(
+	places: readonly TravelPlace[],
+	today: string,
+): number[] {
+	const years = new Set([currentTravelYear(today)])
+	for (const place of places) {
+		for (const visit of place.visits || []) {
+			if (isTravelDate(visit.date) && visit.date <= today)
+				years.add(Number(visit.date.slice(0, 4)))
+		}
+	}
+	return [...years].sort((a, b) => b - a)
+}
+
 /**
- * Annual statistics use dated visits from the whole record, including visits
+ * Statistics use dated visits from the whole record, including visits
  * hidden from the timeline. A saved address or an undated map colour cannot
  * establish which year a person visited it.
  *
@@ -37,11 +61,19 @@ export function buildTravelStats(
 	places: readonly TravelPlace[],
 	placeDistricts: ReadonlyMap<string, string>,
 	today = todayTravelDate(),
+	period: TravelStatsPeriod = 'current',
 ): TravelStats {
-	if (!isTravelDate(today))
-		throw new RangeError('통계 기준 날짜를 확인해주세요.')
-	const year = Number(today.slice(0, 4))
-	const start = `${today.slice(0, 4)}-01-01`
+	const currentYear = currentTravelYear(today)
+	const year = period === 'current' ? currentYear : period
+	if (
+		year !== 'all' &&
+		(!Number.isInteger(year) || year < 1 || year > currentYear)
+	)
+		throw new RangeError('통계 연도를 확인해주세요.')
+	const yearText = year === 'all' ? null : String(year).padStart(4, '0')
+	const yearStart = yearText ? `${yearText}-01-01` : null
+	const endDate =
+		year === 'all' || year === currentYear ? today : `${yearText}-12-31`
 	const provinces = [
 		...new Map(
 			index.nodes
@@ -74,18 +106,22 @@ export function buildTravelStats(
 	// merely because an earlier duplicate had no visit dates.
 	const visitsByPlace = new Map<
 		string,
-		{ hasValidDate: boolean; visitedThisYear: boolean }
+		{ hasValidDate: boolean; visitedInPeriod: boolean }
 	>()
+	let firstVisitDate: string | null = null
 	for (const place of places) {
 		const entry = visitsByPlace.get(place.id) || {
 			hasValidDate: false,
-			visitedThisYear: false,
+			visitedInPeriod: false,
 		}
 		for (const visit of place.visits || []) {
 			if (!isTravelDate(visit.date)) continue
 			entry.hasValidDate = true
-			if (visit.date >= start && visit.date <= today)
-				entry.visitedThisYear = true
+			if (visit.date > endDate || (yearStart && visit.date < yearStart))
+				continue
+			entry.visitedInPeriod = true
+			if (year === 'all' && (!firstVisitDate || visit.date < firstVisitDate))
+				firstVisitDate = visit.date
 		}
 		visitsByPlace.set(place.id, entry)
 	}
@@ -95,7 +131,7 @@ export function buildTravelStats(
 	const visitedDistricts = new Set<string>()
 	for (const [placeId, visit] of visitsByPlace) {
 		if (!visit.hasValidDate) undatedPlaceCount++
-		if (!visit.visitedThisYear) continue
+		if (!visit.visitedInPeriod) continue
 		visitedPlaceCount++
 		const districtId = placeDistricts.get(placeId)
 		const provinceId = districtId && districts.get(districtId)
@@ -123,6 +159,8 @@ export function buildTravelStats(
 	return {
 		year,
 		today,
+		startDate: yearStart ?? firstVisitDate,
+		endDate,
 		visitedPlaceCount,
 		visitedDistrictCount: visitedDistricts.size,
 		unknownRegionPlaceCount,

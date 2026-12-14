@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { buildTravelStats } from '../src/features/nearby/model/travelStats.ts'
+import {
+	buildTravelStats,
+	travelStatsYears,
+} from '../src/features/nearby/model/travelStats.ts'
 import {
 	parseTravelIndex,
 	type Region,
@@ -79,6 +82,98 @@ const place = (id: string, visits?: TravelVisit[]): TravelPlace => ({
 	...(visits ? { visits } : {}),
 })
 const today = '2026-12-14'
+
+test('연도 목록은 올해와 오늘까지 유효한 방문이 있는 과거 연도만 최신순으로 보여준다', () => {
+	const places = [
+		place('a', [visit('2019-01-01'), visit('2023-02-29')]),
+		place('b', [visit('2024-02-29', false), visit('2019-06-03')]),
+		place('c', [visit('2027-01-01')]),
+		place('d'),
+	]
+	assert.deepEqual(travelStatsYears([], today), [2026])
+	assert.deepEqual(travelStatsYears(places, today), [2026, 2024, 2019])
+	assert.deepEqual(travelStatsYears(places, '2019-01-01'), [2019])
+	assert.throws(() => travelStatsYears(places, '2025-02-29'), RangeError)
+})
+
+test('과거 연도는 새해 첫날부터 마지막 날까지 숨긴 방문과 윤일을 포함하고 앞뒤 연도는 제외한다', () => {
+	const places = [
+		place('a', [visit('2023-12-31')]),
+		place('b', [visit('2024-01-01'), visit('2024-12-31')]),
+		place('c', [visit('2024-02-29', false)]),
+		place('d', [visit('2024-12-31')]),
+		place('e', [visit('2025-01-01')]),
+	]
+	const districts = new Map([
+		['a', 'd3'],
+		['b', 'd1'],
+		['c', 'd2'],
+	])
+	const stats = buildTravelStats(index, places, districts, today, 2024)
+	assert.equal(stats.year, 2024)
+	assert.equal(stats.startDate, '2024-01-01')
+	assert.equal(stats.endDate, '2024-12-31')
+	assert.equal(stats.visitedPlaceCount, 3)
+	assert.equal(stats.visitedDistrictCount, 2)
+	assert.equal(stats.unknownRegionPlaceCount, 1)
+	assert.equal(stats.undatedPlaceCount, 0)
+	assert.equal(stats.provinceRows[0].percentage, 100)
+	assert.equal(stats.provinceRows[1].percentage, 0)
+})
+
+test('전체 기간은 최초 방문부터 오늘까지이고 여러 해에 걸친 장소와 지역은 각각 한 번만 센다', () => {
+	const places = [
+		place('a', [visit(today), visit('2022-06-15')]),
+		place('a', [visit('2020-05-20', false)]),
+		place('b', [visit('2023-10-15'), visit('2025-06-30')]),
+		place('c', [visit(today)]),
+		place('d', [visit('2026-12-15')]),
+		place('e', [visit('2019-02-29')]),
+		place('unknown', [visit('2021-07-03'), visit(today)]),
+	]
+	const districts = new Map([
+		['a', 'd1'],
+		['b', 'd1'],
+		['c', 'd3'],
+		['d', 'd2'],
+	])
+	const before = JSON.stringify(places)
+	const stats = buildTravelStats(index, places, districts, today, 'all')
+	assert.equal(stats.year, 'all')
+	assert.equal(stats.startDate, '2020-05-20')
+	assert.equal(stats.endDate, today)
+	assert.equal(stats.visitedPlaceCount, 4)
+	assert.equal(stats.visitedDistrictCount, 2)
+	assert.equal(stats.unknownRegionPlaceCount, 1)
+	assert.equal(stats.undatedPlaceCount, 1)
+	assert.equal(stats.provinceRows[0].visitedPlaceCount, 2)
+	assert.equal(stats.provinceRows[0].percentage, 50)
+	assert.equal(stats.provinceRows[1].percentage, 100)
+	assert.equal(JSON.stringify(places), before)
+})
+
+test('전체 기간에 유효한 방문이 없으면 시작일은 없고 미지정과 미래 방문을 구분한다', () => {
+	const places = [place('a'), place('b', [visit('2027-01-01')])]
+	const stats = buildTravelStats(index, places, new Map(), today, 'all')
+	assert.equal(stats.startDate, null)
+	assert.equal(stats.endDate, today)
+	assert.equal(stats.visitedPlaceCount, 0)
+	assert.equal(stats.undatedPlaceCount, 1)
+})
+
+test('올해는 숫자로 선택해도 오늘까지만 세고 미래 연도나 잘못된 연도는 거부한다', () => {
+	const places = [place('a', [visit('2026-12-31')])]
+	const stats = buildTravelStats(index, places, new Map(), today, 2026)
+	assert.deepEqual(stats, buildTravelStats(index, places, new Map(), today))
+	assert.equal(stats.startDate, '2026-01-01')
+	assert.equal(stats.endDate, today)
+	assert.equal(stats.visitedPlaceCount, 0)
+	for (const year of [2027, 0, -1, 2025.5, NaN])
+		assert.throws(
+			() => buildTravelStats(index, places, new Map(), today, year),
+			RangeError,
+		)
+})
 
 test('빈 기록은 실제 시도 순서와 시군구 분모를 유지하며 모든 방문 수와 비율이 0이다', () => {
 	const result = buildTravelStats(index, [], new Map(), today)

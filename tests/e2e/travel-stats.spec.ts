@@ -124,7 +124,11 @@ async function openStats(page: Page) {
 	await trigger.click()
 	const dialog = page.getByRole('dialog', { name: '여행 통계', exact: true })
 	await expect(dialog).toBeVisible()
-	return { trigger, dialog }
+	const period = dialog.getByRole('combobox', {
+		name: '통계 기간',
+		exact: true,
+	})
+	return { trigger, dialog, period }
 }
 
 async function sourceRaw(page: Page) {
@@ -191,9 +195,7 @@ test('올해 방문은 장소·지역별로 한 번만 집계하고 숨긴 방�
 	).toBeCloseTo(100 / 18)
 	await expect(dialog).toContainText('1 / 25')
 	await expect(dialog).toContainText('1 / 18')
-	await expect(dialog).toContainText(
-		'올해 방문 장소 중 1곳은 지역을 확인하지 못해',
-	)
+	await expect(dialog).toContainText('1곳은 지역을 확인하지 못해')
 	await expect(dialog).toContainText('방문 날짜가 없는 장소 1곳')
 	await expect(dialog).toContainText('2026.01.01')
 	await expect(dialog).toContainText('타임라인')
@@ -204,6 +206,113 @@ test('올해 방문은 장소·지역별로 한 번만 집계하고 숨긴 방�
 	await expect(dialog).toBeHidden()
 	await expect(trigger).toBeFocused()
 	expect(await sourceRaw(page)).toEqual(raw)
+})
+
+test('과거 연도와 전체 기간은 숨긴 방문까지 반영하고 여러 해 방문한 장소·지역을 중복 집계하지 않는다', async ({
+	context,
+	page,
+}, testInfo) => {
+	await freezeToday(page)
+	await seed(context, [
+		{
+			...places[0],
+			visits: [
+				...(places[0].visits || []),
+				visit('stats-year-prior', '2025-01-01', false),
+				visit('stats-first-visit', '2022-02-04', false),
+				visit('stats-next-year', '2027-01-01'),
+			],
+		},
+		...places.slice(1),
+	])
+	await travel(page)
+	const raw = await sourceRaw(page)
+	const { dialog, period } = await openStats(page)
+	const placeCount = dialog.getByTestId('travel-stats-places')
+	const districtCount = dialog.getByTestId('travel-stats-districts')
+	const busanRate = dialog.getByRole('meter', { name: '부산광역시 방문 비율' })
+	await expect(period).toHaveValue('current')
+	await expect(period.getByRole('option')).toHaveText([
+		'전체 기간',
+		'2026년 (올해)',
+		'2025년',
+		'2022년',
+	])
+	await expect(busanRate).toHaveJSProperty('value', 0)
+
+	await period.selectOption('2025')
+	await expect(dialog).toContainText('2025.01.01')
+	await expect(dialog).toContainText('2025.12.31')
+	await expect(placeCount).toHaveText('2')
+	await expect(districtCount).toHaveText('2')
+	await expect(busanRate).toHaveJSProperty('value', 6.25)
+	await expect(dialog).not.toContainText('지역을 확인하지 못해')
+
+	await period.selectOption('2022')
+	await expect(placeCount).toHaveText('1')
+	await expect(districtCount).toHaveText('1')
+	await expect(busanRate).toHaveJSProperty('value', 0)
+
+	await period.selectOption('all')
+	await expect(dialog).toContainText('2022.02.04')
+	await expect(dialog).toContainText('2026.12.14')
+	await expect(placeCount).toHaveText('5')
+	await expect(districtCount).toHaveText('3')
+	await expect(busanRate).toHaveJSProperty('value', 6.25)
+	await expect(dialog).toContainText('1곳은 지역을 확인하지 못해')
+	await expect(dialog).toContainText('방문 날짜가 없는 장소 1곳')
+	await page.screenshot({
+		path: `/tmp/baro-stats-period-${testInfo.project.name}.png`,
+	})
+
+	await period.selectOption('current')
+	await expect(placeCount).toHaveText('4')
+	await expect(districtCount).toHaveText('2')
+	await expect(busanRate).toHaveJSProperty('value', 0)
+	await page.keyboard.press('Escape')
+	await expect(dialog).toBeHidden()
+	expect(await sourceRaw(page)).toEqual(raw)
+})
+
+test('다른 탭에서 선택 연도의 마지막 방문을 옮기면 올해로 돌아가고 이전 연도를 다시 선택하지 않는다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, [places[3]])
+	await page.setViewportSize({ width: 320, height: 640 })
+	await travel(page)
+	const { dialog, period } = await openStats(page)
+	const count = dialog.getByTestId('travel-stats-places')
+	await expect(count).toHaveText('0')
+	await expect(dialog).toContainText('다른 연도나 전체 기간')
+	await period.selectOption('2025')
+	await expect(count).toHaveText('1')
+	await expect(dialog.getByRole('meter')).toHaveCount(17)
+	await dialog.getByRole('meter').last().scrollIntoViewIfNeeded()
+	await expect(period).toBeInViewport()
+	expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(
+		true,
+	)
+
+	const other = await context.newPage()
+	await travel(other)
+	const changeVisitDate = (date: string) =>
+		other.evaluate(
+			({ key, date }) => {
+				const stored = JSON.parse(localStorage.getItem(key)!)
+				stored.items[0].visits[0].date = date
+				localStorage.setItem(key, JSON.stringify(stored))
+			},
+			{ key: placeKey, date },
+		)
+	await changeVisitDate(today)
+	await expect(period).toHaveValue('current')
+	await expect(period.getByRole('option')).toHaveCount(2)
+	await changeVisitDate('2025-12-31')
+	await expect(period.getByRole('option')).toHaveCount(3)
+	await expect(period).toHaveValue('current')
+	await expect(count).toHaveText('0')
 })
 
 test('여행 묶음·검색·선택 지역을 바꿔도 지도와 타임라인 통계는 전체 기록 기준이다', async ({
@@ -240,6 +349,10 @@ test('여행 묶음·검색·선택 지역을 바꿔도 지도와 타임라인 �
 	await expect(mapStats.dialog.getByTestId('travel-stats-places')).toHaveText(
 		'4',
 	)
+	await mapStats.period.selectOption('2025')
+	await expect(mapStats.dialog.getByTestId('travel-stats-places')).toHaveText(
+		'1',
+	)
 	await mapStats.dialog.getByRole('button', { name: '여행 통계 닫기' }).click()
 	await page.getByRole('button', { name: '타임라인', exact: true }).click()
 	const filters = page.getByRole('region', {
@@ -254,13 +367,19 @@ test('여행 묶음·검색·선택 지역을 바꿔도 지도와 타임라인 �
 		await filters.getByRole('button', { name: /검색·지역 필터/ }).click()
 	await query.fill('올해 서울 첫 장소')
 	const timelineStats = await openStats(page)
+	await expect(timelineStats.period).toHaveValue('current')
 	await expect(
 		timelineStats.dialog.getByTestId('travel-stats-places'),
 	).toHaveText('4')
 	await expect(
 		timelineStats.dialog.getByTestId('travel-stats-districts'),
 	).toHaveText('2')
-	await expect(timelineStats.dialog).toContainText('전체')
+	await timelineStats.period.selectOption('all')
+	await expect(
+		timelineStats.dialog.getByTestId('travel-stats-places'),
+	).toHaveText('5')
+	await page.keyboard.press('Escape')
+	await expect(query).toHaveValue('올해 서울 첫 장소')
 })
 
 test('빈 통계와 320px 화면에서 기준 안내·시도별 비율을 읽고 키보드로 닫을 수 있다', async ({
@@ -271,12 +390,19 @@ test('빈 통계와 320px 화면에서 기준 안내·시도별 비율을 읽고
 	await seed(context, [])
 	await page.setViewportSize({ width: 320, height: 640 })
 	await travel(page)
-	const { dialog } = await openStats(page)
+	const { dialog, period } = await openStats(page)
 	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('0')
 	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('0')
 	await expect(dialog.getByRole('meter')).toHaveCount(17)
 	await expect(dialog).toContainText('올해')
 	await expect(dialog).toContainText('방문 날짜')
+	await expect(period.getByRole('option')).toHaveCount(2)
+	await expect(period).toBeInViewport()
+	await period.selectOption('all')
+	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('0')
+	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('0')
+	await expect(dialog.getByRole('meter')).toHaveCount(17)
+	await expect(dialog).not.toContainText('2026.01.01')
 	expect(
 		await dialog.evaluate(
 			element => element.scrollWidth <= element.clientWidth + 1,
@@ -314,6 +440,7 @@ test('계정 두 번째 페이지를 기다린 뒤 전체 통계를 표시하고
 		note: '',
 		visits: i === 50 ? [visit('stats-second-page', today, false)] : [],
 	}))
+	cloudPlaces[0].visits = [visit('stats-first-page', '2024-02-29')]
 	let release = () => {}
 	const gate = new Promise<void>(resolve => {
 		release = resolve
@@ -335,11 +462,17 @@ test('계정 두 번째 페이지를 기다린 뒤 전체 통계를 표시하고
 		// deliberately pending so statistics must remain openable while loading.
 		await page.goto('/?mode=travel')
 		await expect.poll(() => offsets).toEqual([0, 50])
-		const { dialog } = await openStats(page)
+		const { dialog, period } = await openStats(page)
 		await expect(dialog).toContainText('불러오')
 		await expect(dialog.getByTestId('travel-stats-places')).toHaveCount(0)
+		await expect(period).toHaveCount(0)
 		release()
 		await expect(dialog.getByTestId('travel-stats-places')).toHaveText('1')
+		await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
+		await period.selectOption('2024')
+		await expect(dialog.getByTestId('travel-stats-places')).toHaveText('1')
+		await period.selectOption('all')
+		await expect(dialog.getByTestId('travel-stats-places')).toHaveText('2')
 		await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
 		expect(offsets).toEqual([0, 50])
 		expect(unexpected).toEqual([])
@@ -357,6 +490,8 @@ test('계정 두 번째 페이지를 기다린 뒤 전체 통계를 표시하고
 		await expect(dialog).toBeHidden()
 		await travel(page)
 		const guestStats = await openStats(page)
+		await expect(guestStats.period).toHaveValue('current')
+		await expect(guestStats.period.getByRole('option')).toHaveCount(2)
 		await expect(
 			guestStats.dialog.getByTestId('travel-stats-places'),
 		).toHaveText('0')
@@ -379,7 +514,7 @@ test('계정 조회 실패 시 캐시임을 알리고 원본 기록과 계정을
 	const cache = {
 		version: 1,
 		owner,
-		items: [places[0], places[2]],
+		items: [places[0], places[2], places[3]],
 		record: manualRecord,
 		fetchedAt: new Date('2026-12-13T12:00:00+09:00').getTime(),
 	}
@@ -396,10 +531,14 @@ test('계정 조회 실패 시 캐시임을 알리고 원본 기록과 계정을
 	)
 	await travel(page)
 	const original = await sourceRaw(page)
-	const { dialog } = await openStats(page)
+	const { dialog, period } = await openStats(page)
 	await expect(dialog).toContainText('마지막으로 저장된 기록으로 계산했어요.')
 	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('2')
 	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('2')
+	await period.selectOption('all')
+	await expect(dialog).toContainText('마지막으로 저장된 기록으로 계산했어요.')
+	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('3')
+	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('3')
 	expect(await sourceRaw(page)).toEqual(original)
 	expect(
 		await page.evaluate(key => localStorage.getItem(key), cacheKey),
@@ -420,16 +559,19 @@ test('일부 경계 조회가 실패하면 지역 통계를 숨기고 다시 불
 		await route.continue()
 	})
 	await travel(page)
-	const { dialog } = await openStats(page)
+	const { dialog, period } = await openStats(page)
 	await expect(dialog).toContainText('지역 경계를 모두 불러오지 못했어요.')
 	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('4')
+	await period.selectOption('2025')
+	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('1')
 	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('—')
 	await expect(dialog.getByRole('meter')).toHaveCount(0)
 	failing = false
 	await dialog
 		.getByRole('button', { name: '지역 다시 불러오기', exact: true })
 		.click()
-	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('2')
+	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
+	await expect(period).toHaveValue('2025')
 	await expect(dialog.getByRole('meter')).toHaveCount(17)
 })
 
@@ -451,8 +593,9 @@ test('계정 캐시 없이 조회가 실패하면 가짜 0개 대신 실패 상�
 	)
 	await travel(page)
 	const original = await sourceRaw(page)
-	const { dialog } = await openStats(page)
+	const { dialog, period } = await openStats(page)
 	await expect(dialog).toContainText('여행 기록을 불러오지 못했어요.')
+	await expect(period).toHaveCount(0)
 	await expect(dialog.getByTestId('travel-stats-places')).toHaveCount(0)
 	await expect(dialog.getByTestId('travel-stats-districts')).toHaveCount(0)
 	await expect(dialog.getByRole('meter')).toHaveCount(0)

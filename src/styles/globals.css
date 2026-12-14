@@ -5744,10 +5744,17 @@ textarea {
 	margin: 0;
 }
 
-/* Read-only annual coverage; the existing map and timeline keep their filters. */
+/* Keep the selected period in view while comparing provincial coverage. */
 .app-dialog.travel-stats-dialog {
 	width: min(600px, calc(100vw - 32px));
 	max-width: 600px;
+}
+.travel-stats-dialog .dialog-header {
+	padding-bottom: var(--space-3);
+	border: 0;
+}
+.travel-stats-dialog .dialog-kicker {
+	margin-bottom: var(--space-1);
 }
 .travel-stats-content {
 	min-height: 0;
@@ -5755,19 +5762,47 @@ textarea {
 	overscroll-behavior: contain;
 	word-break: keep-all;
 	overflow-wrap: break-word;
-	padding: var(--space-5) var(--space-6) var(--space-6);
+	padding: 0 var(--space-6) var(--space-6);
 }
 .travel-stats-period {
+	flex: none;
 	display: flex;
 	flex-wrap: wrap;
-	gap: var(--space-2) var(--space-4);
+	align-items: center;
+	gap: var(--space-2);
 	justify-content: space-between;
+	padding: 0 var(--space-6) var(--space-4);
+	border-bottom: 1px solid var(--line);
 	font-size: 13px;
 	color: var(--ink-secondary);
-	line-height: 1.6;
-	margin-bottom: var(--space-5);
+	font-variant-numeric: tabular-nums;
 }
-.travel-stats-period > span,
+.travel-stats-picker {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.travel-stats-picker .icon {
+	position: absolute;
+	right: var(--space-3);
+	pointer-events: none;
+}
+.travel-stats-picker select {
+	appearance: none;
+	-webkit-appearance: none;
+	min-height: 44px;
+	padding: 0 var(--space-9) 0 var(--space-3);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--control-radius);
+	background: var(--paper);
+	color: var(--ink);
+	font-size: 16px;
+	font-weight: 650;
+	cursor: pointer;
+}
+.travel-stats-content > .travel-stats-notice:first-child {
+	margin: var(--space-4) 0 0;
+}
 .travel-stats-help {
 	color: var(--muted);
 }
@@ -5776,7 +5811,6 @@ textarea {
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	gap: var(--space-4);
 	padding: var(--space-5) 0;
-	border-top: 1px solid var(--line);
 	border-bottom: 1px solid var(--line);
 	margin-bottom: var(--space-6);
 }
@@ -5937,9 +5971,15 @@ textarea {
 		margin: 0;
 		border-radius: 0;
 	}
+	.travel-stats-dialog .dialog-header {
+		padding: calc(var(--space-4) + env(safe-area-inset-top)) var(--space-4)
+			var(--space-3);
+	}
+	.travel-stats-period {
+		padding: 0 var(--space-4) var(--space-3);
+	}
 	.travel-stats-content {
-		padding: var(--space-4) var(--space-4)
-			calc(var(--space-6) + env(safe-area-inset-bottom));
+		padding: 0 var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom));
 	}
 	.travel-stats-summary {
 		gap: var(--space-3);
