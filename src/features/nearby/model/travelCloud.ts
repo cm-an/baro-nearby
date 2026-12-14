@@ -1,5 +1,6 @@
 import {
 	MAX_TRAVEL_PLACES,
+	isTravelDate,
 	restoreTravelPlaces,
 	serializeTravelPlaces,
 	type TravelPlace,
@@ -81,7 +82,12 @@ export function createTravelApiClient(
 		},
 	}
 }
-type RegionRow = { regionId: string; visited: boolean; color: 'red' | null }
+type RegionRow = {
+	regionId: string
+	visited: boolean
+	visitedOn: string | null
+	color: 'red' | null
+}
 type Page = {
 	data: TravelPlace[]
 	pagination: { total: number; offset: number; limit: number }
@@ -231,10 +237,14 @@ function withExpected<T extends object>(patch: Partial<T>, original: T) {
 		expected[key] = original[key]
 	return { ...patch, expected }
 }
-const regionValue = (record: TravelRecord, id: string) => ({
-	visited: record.visitedDistrictIds.includes(id),
-	color: record.regionColors?.[id] ? ('red' as const) : null,
-})
+function regionValue(record: TravelRecord, id: string) {
+	const visited = record.visitedDistrictIds.includes(id)
+	return {
+		visited,
+		visitedOn: visited ? (record.visitedDistrictDates?.[id] ?? null) : null,
+		color: record.regionColors?.[id] ? ('red' as const) : null,
+	}
+}
 
 export function validateCloudSnapshot(
 	value: CloudSnapshot,
@@ -366,13 +376,21 @@ function validateRegions(regions: RegionRow[]): RegionRow[] {
 				typeof r.regionId !== 'string' ||
 				!/^\d{2}(\d{3})?$/.test(r.regionId) ||
 				typeof r.visited !== 'boolean' ||
+				(r.visited && r.regionId.length !== 5) ||
+				(r.visitedOn != null && (!r.visited || !isTravelDate(r.visitedOn))) ||
 				(r.color !== null && r.color !== 'red'),
 		) ||
 		new Set(regions.map(r => r.regionId)).size !== regions.length
 	)
 		throw new Error('지역 기록을 확인하지 못했어요.')
+	// Servers before 0.6.0 omitted visitedOn. Keep those visits undated.
 	return regions
-		.map(({ regionId, visited, color }) => ({ regionId, visited, color }))
+		.map(({ regionId, visited, visitedOn = null, color }) => ({
+			regionId,
+			visited,
+			visitedOn,
+			color,
+		}))
 		.sort((a, b) => a.regionId.localeCompare(b.regionId))
 }
 
@@ -451,6 +469,11 @@ function snapshotFromRows(
 				version: 2,
 				boundaryVersion: index.boundaryVersion,
 				visitedDistrictIds: regions.filter(r => r.visited).map(r => r.regionId),
+				visitedDistrictDates: Object.fromEntries(
+					regions.flatMap(r =>
+						r.visitedOn ? [[r.regionId, r.visitedOn]] : [],
+					),
+				),
 				regionColors: Object.fromEntries(
 					regions.filter(r => r.color).map(r => [r.regionId, 'red']),
 				),
@@ -837,7 +860,9 @@ export class AccountTravelStore {
 		prior: ReturnType<typeof regionValue>,
 	) {
 		const patch = {
-			...(value.visited !== prior.visited ? { visited: value.visited } : {}),
+			...(value.visited !== prior.visited || value.visitedOn !== prior.visitedOn
+				? { visited: value.visited, visitedOn: value.visitedOn }
+				: {}),
 			...(value.color !== prior.color ? { color: value.color } : {}),
 		}
 		if (!Object.keys(patch).length) return
@@ -849,7 +874,12 @@ export class AccountTravelStore {
 				withExpected(patch, prior),
 			)
 			saved = validateRegions([result.data])[0]
-			if (saved.regionId !== id)
+			if (
+				saved.regionId !== id ||
+				(patch.visited !== undefined &&
+					(saved.visited !== value.visited ||
+						saved.visitedOn !== value.visitedOn))
+			)
 				throw new Error('지역 기록을 확인하지 못했어요.')
 		} catch (error) {
 			if (error instanceof TravelApiError && error.code === 'WRITE_CONFLICT') {
@@ -883,15 +913,19 @@ export class AccountTravelStore {
 		const colors = { ...this.state.record.regionColors }
 		if (saved.color) colors[id] = saved.color
 		else delete colors[id]
-		this.update({
-			record: {
-				...this.state.record,
-				visitedDistrictIds: saved.visited
-					? [...new Set([...this.state.record.visitedDistrictIds, id])]
-					: this.state.record.visitedDistrictIds.filter(v => v !== id),
-				regionColors: colors,
-			},
-		})
+		const dates = { ...this.state.record.visitedDistrictDates }
+		if (saved.visitedOn) dates[id] = saved.visitedOn
+		else delete dates[id]
+		const record: TravelRecord = {
+			...this.state.record,
+			visitedDistrictIds: saved.visited
+				? [...new Set([...this.state.record.visitedDistrictIds, id])]
+				: this.state.record.visitedDistrictIds.filter(v => v !== id),
+			regionColors: colors,
+		}
+		if (Object.keys(dates).length) record.visitedDistrictDates = dates
+		else delete record.visitedDistrictDates
+		this.update({ record })
 		this.persist()
 	}
 	saveRecord = (next: TravelRecord) =>
@@ -1099,6 +1133,8 @@ export class AccountTravelStore {
 				const prior = regionValue(this.state.record, id)
 				const value = {
 					visited: prior.visited || visited.has(id),
+					visitedOn:
+						prior.visitedOn ?? guest.record.visitedDistrictDates?.[id] ?? null,
 					color:
 						prior.color ||
 						(guest.record.regionColors?.[id] ? ('red' as const) : null),

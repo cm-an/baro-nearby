@@ -293,6 +293,47 @@ test('지도 방문은 시도 색상 설정과 다른 기록을 유지하며 시
 	)
 })
 
+test('지도와 체크박스는 새 방문 날짜만 기록하고 해제·재방문 시 해당 날짜만 바꾼다', () => {
+	const index = officialIndex()
+	const legacy = {
+		...restoreTravelRecord(null, index).record,
+		visitedDistrictIds: ['11110'],
+	}
+	const restored = restoreTravelRecord(JSON.stringify(legacy), index).record
+	assert.deepEqual(restored, legacy)
+	const first = toggleTravelMapVisit(restored, index, '32060', '2024-02-29')
+	const both = toggleTravelVisit(first, index, '32030', '2025-12-31')
+	const highlighted = setTravelRegionColor(both, index, '32060', 'red')
+	const saved = restoreTravelRecord(JSON.stringify(highlighted), index)
+	assert.deepEqual(saved.record.visitedDistrictDates, {
+		'32060': '2024-02-29',
+		'32030': '2025-12-31',
+	})
+	const unmarked = toggleTravelVisit(saved.record, index, '32060')
+	assert.deepEqual(unmarked.visitedDistrictDates, { '32030': '2025-12-31' })
+	const again = toggleTravelMapVisit(unmarked, index, '32060', '2026-01-01')
+	assert.equal(again.visitedDistrictDates?.['32060'], '2026-01-01')
+	assert.equal(first.visitedDistrictDates?.['32060'], '2024-02-29')
+	assert.deepEqual(toggleTravelMapVisit(first, index, '32060'), legacy)
+	assert.throws(() => toggleTravelVisit(legacy, index, '32060', '2025-02-29'))
+})
+
+test('직접 방문 날짜가 손상되면 원본 저장을 막고 확인 가능한 방문 지역은 남긴다', () => {
+	const index = officialIndex()
+	const base = {
+		...restoreTravelRecord(null, index).record,
+		visitedDistrictIds: ['32060'],
+	}
+	for (const visitedDistrictDates of [[], null, { '32060': '2025-02-29' }]) {
+		const restored = restoreTravelRecord(
+			JSON.stringify({ ...base, visitedDistrictDates }),
+			index,
+		)
+		assert.equal(restored.readOnly, true)
+		assert.deepEqual(restored.record.visitedDistrictIds, ['32060'])
+	}
+})
+
 test('손상된 색상만 제외하고 기존 방문·미확인 기록·유효한 색상을 보존한다', () => {
 	const index = parseTravelIndex(fixture)
 	const base = {

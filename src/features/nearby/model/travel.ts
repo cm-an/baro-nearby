@@ -1,3 +1,5 @@
+import { isTravelDate, todayTravelDate } from './travelPlaces.ts'
+
 export type Bounds = [number, number, number, number]
 // Presentation frame only; administrative bounds and offshore geometry stay intact.
 export const KOREA_OVERVIEW_BOUNDS: Bounds = [126, 33.05, 129.7, 38.75]
@@ -199,6 +201,8 @@ export type TravelRecord = {
 	version: 2
 	boundaryVersion: string
 	visitedDistrictIds: string[]
+	// IDs without a date are existing manual marks. Never infer a date on read.
+	visitedDistrictDates?: Record<string, string>
 	unmappedTownIds?: string[]
 	regionColors?: Record<string, StoredTravelColorId>
 }
@@ -400,6 +404,31 @@ export function restoreTravelRecord(
 				...(unmapped.length ? { unmappedTownIds: unmapped } : {}),
 				...(Object.keys(colors).length ? { regionColors: colors } : {}),
 			}
+			if (v.visitedDistrictDates !== undefined) {
+				const dates = v.visitedDistrictDates
+				if (
+					!isObject(dates) ||
+					Object.keys(dates).length > 20000 ||
+					!Object.entries(dates).every(
+						([id, date]) => validId(id) && isTravelDate(date),
+					)
+				)
+					return {
+						record,
+						readOnly: true,
+						migrated: false,
+						warning:
+							'방문 날짜를 읽지 못해 원본을 보존하고 있어요. 지역 기록을 수정할 수 없어요.',
+					}
+				// A stale date alone must never revive an unchecked district.
+				const active = new Set(record.visitedDistrictIds)
+				const saved = Object.entries(dates).filter(([id]) => active.has(id))
+				if (saved.length)
+					record.visitedDistrictDates = Object.fromEntries(saved) as Record<
+						string,
+						string
+					>
+			}
 		}
 		const readOnly = v.boundaryVersion !== index.boundaryVersion
 		return {
@@ -426,17 +455,28 @@ export function toggleTravelVisit(
 	record: TravelRecord,
 	index: TravelIndex,
 	id: string,
+	today = todayTravelDate(),
 ): TravelRecord {
 	if (record.boundaryVersion !== index.boundaryVersion)
 		throw new Error('경계 기준을 확인해주세요.')
 	if (index.byId.get(id)?.level !== 'district')
 		throw new Error('시·군·구에서 방문 여부를 체크해주세요.')
-	return {
+	const removing = record.visitedDistrictIds.includes(id)
+	const dates = { ...record.visitedDistrictDates }
+	if (removing) delete dates[id]
+	else {
+		if (!isTravelDate(today)) throw new Error('방문 날짜를 확인해주세요.')
+		dates[id] = today
+	}
+	const next: TravelRecord = {
 		...record,
-		visitedDistrictIds: record.visitedDistrictIds.includes(id)
+		visitedDistrictIds: removing
 			? record.visitedDistrictIds.filter(v => v !== id)
 			: [...record.visitedDistrictIds, id],
 	}
+	if (Object.keys(dates).length) next.visitedDistrictDates = dates
+	else delete next.visitedDistrictDates
+	return next
 }
 export function setTravelRegionColor(
 	record: TravelRecord,
@@ -460,8 +500,9 @@ export function toggleTravelMapVisit(
 	record: TravelRecord,
 	index: TravelIndex,
 	id: string,
+	today = todayTravelDate(),
 ): TravelRecord {
-	const next = toggleTravelVisit(record, index, id)
+	const next = toggleTravelVisit(record, index, id, today)
 	return next.visitedDistrictIds.includes(id)
 		? setTravelRegionColor(next, index, id, null)
 		: next

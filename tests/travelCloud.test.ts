@@ -64,7 +64,12 @@ function fixture({ legacy = false, conditionalWrites = true } = {}) {
 			places: Map<string, TravelPlace>
 			regions: Map<
 				string,
-				{ regionId: string; visited: boolean; color: string | null }
+				{
+					regionId: string
+					visited: boolean
+					visitedOn?: string | null
+					color: string | null
+				}
 			>
 		}
 	>()
@@ -118,8 +123,17 @@ function fixture({ legacy = false, conditionalWrites = true } = {}) {
 				!hasLocation ||
 				location.every(key => current[key] === expected[key]) ||
 				location.every(key => current[key] === patch[key])
+			const visitMatches =
+				!('visitedOn' in patch) ||
+				('visited' in patch &&
+					[expected, patch].some(
+						row =>
+							current.visited === row.visited &&
+							current.visitedOn === row.visitedOn,
+					))
 			const mismatch =
 				!locationMatches ||
+				!visitMatches ||
 				Object.keys(patch).some(
 					key => current[key] !== expected[key] && current[key] !== patch[key],
 				)
@@ -168,10 +182,12 @@ function fixture({ legacy = false, conditionalWrites = true } = {}) {
 		if (parts[0] === 'regions') {
 			if (method === 'GET')
 				return Response.json({ data: [...state.regions.values()] })
-			const current = state.regions.get(id) || {
+			const current = {
 				regionId: id,
 				visited: false,
+				visitedOn: null,
 				color: null,
+				...state.regions.get(id),
 			}
 			if (method === 'DELETE') {
 				body = { visited: false, color: null, expected: body?.expected }
@@ -271,7 +287,12 @@ function fixture({ legacy = false, conditionalWrites = true } = {}) {
 type SnapshotResponse = {
 	data: {
 		places: TravelPlace[]
-		regions: { regionId: string; visited: boolean; color: 'red' | null }[]
+		regions: {
+			regionId: string
+			visited: boolean
+			visitedOn?: string | null
+			color: 'red' | null
+		}[]
 	}
 	pagination: { total: number; offset: number; limit: number }
 }
@@ -317,6 +338,7 @@ test('0·1·50·51·200곳을 1·1·1·2·4번 조회하고 개별 방문 조회
 			f.user('a').regions.set('32060', {
 				regionId: '32060',
 				visited: true,
+				visitedOn: '2024-02-29',
 				color: 'red',
 			})
 			if (count) {
@@ -336,6 +358,9 @@ test('0·1·50·51·200곳을 1·1·1·2·4번 조회하고 개별 방문 조회
 			assert.ok(f.calls.every(c => c.route === '/travel-snapshot'))
 			assert.deepEqual(snapshot.items, [...f.user('a').places.values()])
 			assert.deepEqual(snapshot.record.visitedDistrictIds, ['32060'])
+			assert.deepEqual(snapshot.record.visitedDistrictDates, {
+				'32060': '2024-02-29',
+			})
 			assert.deepEqual(snapshot.record.regionColors, { '32060': 'red' })
 		})
 	}
@@ -459,6 +484,48 @@ test('손상·누락·중복·페이지 불일치 응답은 기존 계정 캐시
 					page.data.regions = [
 						{ regionId: '32060', visited: true, color: null },
 					]
+				return page
+			},
+		],
+		[
+			'페이지 간 방문 날짜 변경',
+			page => {
+				page.data.regions = [
+					{
+						regionId: '32060',
+						visited: true,
+						visitedOn: page.pagination.offset ? '2026-01-01' : '2025-12-31',
+						color: null,
+					},
+				]
+				return page
+			},
+		],
+		[
+			'존재하지 않는 지역 방문일',
+			page => {
+				page.data.regions = [
+					{
+						regionId: '32060',
+						visited: true,
+						visitedOn: '2025-02-29',
+						color: null,
+					},
+				]
+				return page
+			},
+		],
+		[
+			'미방문 지역에 연결된 날짜',
+			page => {
+				page.data.regions = [
+					{
+						regionId: '32060',
+						visited: false,
+						visitedOn: '2026-01-01',
+						color: 'red',
+					},
+				]
 				return page
 			},
 		],
@@ -735,6 +802,7 @@ test('다른 기기에서 추가·수정·삭제한 장소·방문·지역 설�
 	assert.equal(second.getSnapshot().items[0].note, place.note)
 	assert.equal(second.getSnapshot().items[0].visits?.[0].inTimeline, false)
 	assert.deepEqual(second.getSnapshot().record.visitedDistrictIds, ['32060'])
+	assert.equal(second.getSnapshot().record.visitedDistrictDates, undefined)
 	assert.equal(second.getSnapshot().record.regionColors?.['32'], 'red')
 	assert.equal(
 		await second.savePlace({ ...place, note: '다른 기기 메모' }),
@@ -979,7 +1047,11 @@ test('계정 충돌: 같은 지역의 방문·색상은 독립 병합하고 초�
 	const { f, first, second, requests } = await editingPair()
 	const initial = structuredClone(second.getSnapshot().record)
 	assert.equal(
-		await first.saveRecord({ ...initial, visitedDistrictIds: ['32060'] }),
+		await first.saveRecord({
+			...initial,
+			visitedDistrictIds: ['32060'],
+			visitedDistrictDates: { '32060': '2025-12-31' },
+		}),
 		null,
 	)
 	assert.equal(
@@ -989,20 +1061,35 @@ test('계정 충돌: 같은 지역의 방문·색상은 독립 병합하고 초�
 	assert.deepEqual(f.user('a').regions.get('32060'), {
 		regionId: '32060',
 		visited: true,
+		visitedOn: '2025-12-31',
 		color: 'red',
 	})
 	assert.ok(second.getSnapshot().record.visitedDistrictIds.includes('32060'))
+	assert.deepEqual(second.getSnapshot().record.visitedDistrictDates, {
+		'32060': '2025-12-31',
+	})
 	assert.equal(second.getSnapshot().record.regionColors?.['32060'], 'red')
 	const writes = requests.filter(request => request.method !== 'GET')
 	assert.deepEqual(
 		writes.map(request => request.body),
 		[
-			{ visited: true, expected: { visited: false } },
+			{
+				visited: true,
+				visitedOn: '2025-12-31',
+				expected: { visited: false, visitedOn: null },
+			},
 			{ color: 'red', expected: { color: null } },
 		],
 	)
 	requests.length = 0
-	assert.equal(await second.saveRecord({ ...initial }), null)
+	assert.equal(
+		await second.saveRecord({
+			...second.getSnapshot().record,
+			visitedDistrictIds: [],
+			regionColors: {},
+		}),
+		null,
+	)
 	assert.equal(f.user('a').regions.has('32060'), false)
 	assert.deepEqual(requests, [
 		{
@@ -1010,11 +1097,62 @@ test('계정 충돌: 같은 지역의 방문·색상은 독립 병합하고 초�
 			method: 'PUT',
 			body: {
 				visited: false,
+				visitedOn: null,
 				color: null,
-				expected: { visited: true, color: 'red' },
+				expected: { visited: true, visitedOn: '2025-12-31', color: 'red' },
 			},
 		},
 	])
+})
+
+test('방문 날짜를 누락한 저장 응답은 성공으로 표시하거나 캐시에 쓰지 않는다', async () => {
+	const f = fixture()
+	const storage = memory()
+	const api = createTravelApiClient(
+		'https://example.supabase.co/functions/v1/travel-api',
+		'test-public-key',
+		async () => 'a',
+		async (input, init) => {
+			if (init?.method === 'PUT')
+				return Response.json({
+					data: { regionId: '32060', visited: true, color: null },
+				})
+			return f.fetcher(input, init)
+		},
+	)
+	const store = new AccountTravelStore('a', index, api, storage)
+	await store.refresh()
+	const before = storage.getItem('baro.travel-account.v1.a')
+	const next = toggleTravelMapVisit(emptyRecord(), index, '32060', '2026-01-01')
+	assert.match((await store.saveRecord(next))!, /지역 기록/)
+	assert.equal(store.getSnapshot().connected, false)
+	assert.deepEqual(store.getSnapshot().record.visitedDistrictIds, [])
+	assert.equal(storage.getItem('baro.travel-account.v1.a'), before)
+})
+
+test('계정 충돌: 다른 기기에서 해제 후 새 날짜로 방문한 지역은 오래된 해제 대신 최신 날짜를 보여준다', async () => {
+	const { f, first, second, requests } = await editingPair()
+	const original = {
+		...emptyRecord(),
+		visitedDistrictIds: ['32060'],
+		visitedDistrictDates: { '32060': '2025-12-31' },
+	}
+	assert.equal(await first.saveRecord(original), null)
+	await second.refresh()
+	assert.equal(await first.saveRecord(emptyRecord()), null)
+	const dated = { ...original, visitedDistrictDates: { '32060': '2026-01-01' } }
+	assert.equal(await first.saveRecord(dated), null)
+	requests.length = 0
+	assert.match((await second.saveRecord(emptyRecord()))!, /다른 기기/)
+	assert.deepEqual(
+		requests.map(r => r.method),
+		['PUT', 'GET'],
+	)
+	assert.deepEqual(
+		second.getSnapshot().record.visitedDistrictDates,
+		dated.visitedDistrictDates,
+	)
+	assert.equal(f.user('a').regions.get('32060')?.visitedOn, '2026-01-01')
 })
 
 test('계정 편집: 오래된 장소 폼은 다른 기기의 메모를 보존하고 이름·주소 변경만 보낸다', async () => {
@@ -1263,8 +1401,9 @@ test('계정 편집: 신규 원본 null은 기존 ID를 덮지 않고 첫 방문
 
 test('지도 방문·해제를 계정에 저장하고 다른 기기에도 반영하며 다른 지역을 보존한다', async () => {
 	const f = fixture(),
+		storage = memory(),
 		first = new AccountTravelStore('a', index, f.api('a'), memory()),
-		second = new AccountTravelStore('a', index, f.api('a'), memory())
+		second = new AccountTravelStore('a', index, f.api('a'), storage)
 	f.user('a').regions.set('32060', {
 		regionId: '32060',
 		visited: false,
@@ -1278,13 +1417,19 @@ test('지도 방문·해제를 계정에 저장하고 다른 기기에도 반영
 	await first.refresh()
 	assert.equal(
 		await first.saveRecord(
-			toggleTravelMapVisit(first.getSnapshot().record, index, '32060'),
+			toggleTravelMapVisit(
+				first.getSnapshot().record,
+				index,
+				'32060',
+				'2026-01-01',
+			),
 		),
 		null,
 	)
 	assert.deepEqual(f.user('a').regions.get('32060'), {
 		regionId: '32060',
 		visited: true,
+		visitedOn: '2026-01-01',
 		color: null,
 	})
 	assert.deepEqual(f.user('a').regions.get('11110'), {
@@ -1294,6 +1439,13 @@ test('지도 방문·해제를 계정에 저장하고 다른 기기에도 반영
 	})
 	await second.refresh()
 	assert.ok(second.getSnapshot().record.visitedDistrictIds.includes('32060'))
+	assert.deepEqual(second.getSnapshot().record.visitedDistrictDates, {
+		'32060': '2026-01-01',
+	})
+	assert.deepEqual(
+		readAccountCache(storage, 'a', index)?.record.visitedDistrictDates,
+		{ '32060': '2026-01-01' },
+	)
 	assert.equal(second.getSnapshot().record.regionColors?.['32060'], undefined)
 	assert.equal(
 		await first.saveRecord(
@@ -1307,6 +1459,11 @@ test('지도 방문·해제를 계정에 저장하고 다른 기기에도 반영
 		false,
 	)
 	assert.ok(second.getSnapshot().record.visitedDistrictIds.includes('11110'))
+	assert.equal(second.getSnapshot().record.visitedDistrictDates, undefined)
+	assert.equal(
+		readAccountCache(storage, 'a', index)?.record.visitedDistrictDates,
+		undefined,
+	)
 	assert.deepEqual(f.user('a').regions.get('11110'), {
 		regionId: '11110',
 		visited: true,
@@ -1350,6 +1507,61 @@ test('장소 생성 후 첫 방문 저장이 실패해도 입력 ID로 재시도
 	f.user('a').places.delete(place.id)
 	assert.ok(await store.savePlace({ ...place, note: '삭제된 장소 수정' }))
 	assert.equal(f.user('a').places.size, 0)
+})
+
+test('기기 방문 가져오기는 누락된 날짜만 보강하고 계정 날짜와 원본을 지키며 과거 방문일을 추정하지 않는다', async () => {
+	const { f, first, requests } = await editingPair()
+	f.user('a').regions.set('32060', {
+		regionId: '32060',
+		visited: true,
+		color: 'red',
+	})
+	f.user('a').regions.set('11110', {
+		regionId: '11110',
+		visited: true,
+		visitedOn: '2022-05-01',
+		color: null,
+	})
+	const guest = {
+		items: [],
+		record: {
+			...emptyRecord(),
+			visitedDistrictIds: ['32060', '11110', '21010'],
+			visitedDistrictDates: { '32060': '2023-12-31', '11110': '2024-01-01' },
+		},
+	}
+	const original = structuredClone(guest)
+	assert.equal(await first.importGuest(guest), null)
+	assert.deepEqual(guest, original)
+	assert.deepEqual(
+		requests.filter(r => r.method === 'PUT'),
+		[
+			{
+				path: '/regions/32060',
+				method: 'PUT',
+				body: {
+					visited: true,
+					visitedOn: '2023-12-31',
+					expected: { visited: true, visitedOn: null },
+				},
+			},
+			{
+				path: '/regions/21010',
+				method: 'PUT',
+				body: {
+					visited: true,
+					visitedOn: null,
+					expected: { visited: false, visitedOn: null },
+				},
+			},
+		],
+	)
+	assert.deepEqual(first.getSnapshot().record.visitedDistrictDates, {
+		'32060': '2023-12-31',
+		'11110': '2022-05-01',
+	})
+	assert.equal(first.getSnapshot().record.regionColors?.['32060'], 'red')
+	assert.ok(first.getSnapshot().record.visitedDistrictIds.includes('21010'))
 })
 
 test('기존 브라우저 기록은 선택하기 전 업로드하지 않고 ID 충돌을 분리하며 반복 가져오기는 중복되지 않는다', async () => {

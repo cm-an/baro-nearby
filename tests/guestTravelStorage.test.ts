@@ -294,6 +294,7 @@ test('방문 지역 변경도 최신 기록에 해당 지역만 적용해 다른
 				changeGuestTravelRecord(baseA, {
 					...baseA,
 					visitedDistrictIds: ['old', 'a'],
+					visitedDistrictDates: { a: '2025-12-31' },
 					regionColors: { ...baseA.regionColors, a: 'red' },
 				}),
 			),
@@ -301,6 +302,7 @@ test('방문 지역 변경도 최신 기록에 해당 지역만 적용해 다른
 				changeGuestTravelRecord(baseB, {
 					...baseB,
 					visitedDistrictIds: ['old', 'b'],
+					visitedDistrictDates: { b: '2026-01-01' },
 					regionColors: { ...baseB.regionColors, b: 'red' },
 				}),
 			),
@@ -308,6 +310,10 @@ test('방문 지역 변경도 최신 기록에 해당 지역만 적용해 다른
 		[null, null],
 	)
 	assert.deepEqual([...saved.visitedDistrictIds].sort(), ['a', 'b', 'old'])
+	assert.deepEqual(saved.visitedDistrictDates, {
+		a: '2025-12-31',
+		b: '2026-01-01',
+	})
 	assert.deepEqual(saved.regionColors, { old: 'red', a: 'red', b: 'red' })
 	const current = a.getSnapshot().value
 	assert.equal(
@@ -325,6 +331,22 @@ test('방문 지역 변경도 최신 기록에 해당 지역만 적용해 다른
 	assert.ok(!saved.visitedDistrictIds.includes('old'))
 	assert.ok(saved.visitedDistrictIds.includes('b'))
 	assert.equal(saved.regionColors?.b, 'red')
+	assert.deepEqual(saved.visitedDistrictDates, {
+		a: '2025-12-31',
+		b: '2026-01-01',
+	})
+	assert.equal(
+		await b.update(
+			changeGuestTravelRecord(saved, {
+				...saved,
+				visitedDistrictIds: ['b'],
+				visitedDistrictDates: { b: '2026-01-01' },
+			}),
+		),
+		null,
+	)
+	assert.deepEqual(saved.visitedDistrictDates, { b: '2026-01-01' })
+	assert.equal(saved.regionColors?.a, 'red')
 	const before = structuredClone(saved)
 	const error = await b.update(
 		changeGuestTravelRecord(baseB, {
@@ -334,6 +356,35 @@ test('방문 지역 변경도 최신 기록에 해당 지역만 적용해 다른
 	)
 	assert.match(error!, /경계 기준/)
 	assert.deepEqual(saved, before)
+})
+
+test('이전 탭의 색상 변경은 새 방문 날짜를 유지하고 오래된 해제는 새 방문을 지우지 않는다', () => {
+	const base: TravelRecord = {
+		version: 2,
+		boundaryVersion: 'test-boundary',
+		visitedDistrictIds: ['32060'],
+		visitedDistrictDates: { '32060': '2025-12-31' },
+	}
+	const latest = { ...base, visitedDistrictDates: { '32060': '2026-01-01' } }
+	const recolored = changeGuestTravelRecord(base, {
+		...base,
+		regionColors: { '32060': 'red' },
+	})(latest)
+	assert.deepEqual(recolored.visitedDistrictDates, latest.visitedDistrictDates)
+	const cleared = {
+		...base,
+		visitedDistrictIds: [],
+		visitedDistrictDates: undefined,
+	}
+	assert.throws(
+		() => changeGuestTravelRecord(base, cleared)(recolored),
+		/다른 탭/,
+	)
+	assert.throws(() => changeGuestTravelRecord(cleared, base)(latest), /다른 탭/)
+	assert.deepEqual(changeGuestTravelRecord(cleared, latest)(latest), latest)
+	const removed = changeGuestTravelRecord(latest, cleared)(recolored)
+	assert.equal(removed.visitedDistrictDates, undefined)
+	assert.deepEqual(removed.regionColors, recolored.regionColors)
 })
 
 test('지원하지 않거나 손상된 원본으로 바뀌면 편집을 거절하고 원문을 덮지 않는다', async () => {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
 	buildTravelStats,
+	travelStatsMapVisits,
 	travelStatsYears,
 } from '../src/features/nearby/model/travelStats.ts'
 import {
@@ -82,6 +83,95 @@ const place = (id: string, visits?: TravelVisit[]): TravelPlace => ({
 	...(visits ? { visits } : {}),
 })
 const today = '2026-12-14'
+
+test('장소 없이 직접 방문한 지역도 해당 연도 및 전체 기간의 비율과 목록에 포함한다', () => {
+	const record = {
+		visitedDistrictIds: ['d1', 'd2', 'd3', 'd3', 'unknown', 'p1', 't1'],
+		visitedDistrictDates: {
+			d1: today,
+			d2: '2024-02-29',
+			unknown: '2021-03-01',
+			p1: '2020-01-02',
+			t1: '2019-02-03',
+			stale: '2018-01-01',
+		},
+	}
+	const before = JSON.stringify(record)
+	const marks = travelStatsMapVisits(index, record)
+	assert.deepEqual(travelStatsYears([], today, marks), [2026, 2024])
+	const current = buildTravelStats(
+		index,
+		[],
+		new Map(),
+		today,
+		'current',
+		marks,
+	)
+	assert.equal(current.visitedDistrictCount, 1)
+	assert.equal(current.visitedPlaceCount, 0)
+	assert.equal(current.provinceRows[0].percentage, 50)
+	assert.equal(current.provinceRows[0].visitedDistricts[0].id, 'd1')
+	const past = buildTravelStats(index, [], new Map(), today, 2024, marks)
+	assert.equal(past.visitedDistrictCount, 1)
+	assert.equal(past.provinceRows[0].visitedDistricts[0].id, 'd2')
+	const all = buildTravelStats(index, [], new Map(), today, 'all', marks)
+	assert.equal(all.startDate, '2024-02-29')
+	assert.equal(all.visitedDistrictCount, 3)
+	assert.equal(all.visitedPlaceCount, 0)
+	assert.equal(all.provinceRows[0].percentage, 100)
+	assert.equal(all.provinceRows[1].visitedDistricts[0].id, 'd3')
+	assert.equal(JSON.stringify(record), before)
+})
+
+test('날짜 없는 직접 방문만 전체 기간에 포함하고 색상·잘못된 날짜·미래 날짜는 제외한다', () => {
+	const marks = travelStatsMapVisits(index, {
+		visitedDistrictIds: ['d1', 'd2', 'd3'],
+		visitedDistrictDates: { d2: '2026-12-15', d3: '2025-02-29' },
+	})
+	assert.deepEqual(travelStatsYears([], today, marks), [2026])
+	const current = buildTravelStats(
+		index,
+		[],
+		new Map(),
+		today,
+		'current',
+		marks,
+	)
+	assert.equal(current.visitedDistrictCount, 0)
+	const all = buildTravelStats(index, [], new Map(), today, 'all', marks)
+	assert.equal(all.startDate, null)
+	assert.equal(all.visitedDistrictCount, 1)
+	assert.equal(all.provinceRows[0].visitedDistricts[0].id, 'd1')
+	assert.equal(all.visitedPlaceCount, 0)
+})
+
+test('직접 방문과 장소의 시군구를 합치고 직접 표시를 해제해도 장소 방문은 남긴다', () => {
+	const places = [
+		place('a', [visit(today, false)]),
+		place('b', [visit(today)]),
+		place('c'),
+	]
+	const mapping = new Map([
+		['a', 'd1'],
+		['b', 'd1'],
+		['c', 'd3'],
+	])
+	const marks = travelStatsMapVisits(index, {
+		visitedDistrictIds: ['d1', 'd2'],
+		visitedDistrictDates: { d1: today, d2: today },
+	})
+	for (const period of ['current', 'all'] as const) {
+		const stats = buildTravelStats(index, places, mapping, today, period, marks)
+		assert.equal(stats.visitedDistrictCount, 2)
+		assert.equal(stats.visitedPlaceCount, 2)
+		assert.equal(stats.provinceRows[0].visitedPlaceCount, 2)
+		assert.equal(stats.provinceRows[0].percentage, 100)
+		assert.equal(stats.provinceRows[1].percentage, 0)
+		const removed = buildTravelStats(index, places, mapping, today, period)
+		assert.equal(removed.visitedDistrictCount, 1)
+		assert.equal(removed.visitedPlaceCount, 2)
+	}
+})
 
 test('연도 목록은 올해와 오늘까지 유효한 방문이 있는 과거 연도만 최신순으로 보여준다', () => {
 	const places = [

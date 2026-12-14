@@ -244,16 +244,22 @@ export const removeGuestTravelVisit =
 	(placeId: string, visitId: string) => (latest: TravelPlace[]) =>
 		removeTravelVisit(latest, placeId, visitId)
 
+// Compare the mark and date together. An undated legacy visit (null) is
+// distinct from a district that was never marked (undefined).
+function districtVisit(record: TravelRecord, id: string) {
+	return record.visitedDistrictIds.includes(id)
+		? (record.visitedDistrictDates?.[id] ?? null)
+		: undefined
+}
+
 export function changeGuestTravelRecord(
 	base: TravelRecord,
 	next: TravelRecord,
 ) {
-	const added = next.visitedDistrictIds.filter(
-		id => !base.visitedDistrictIds.includes(id),
-	)
-	const removed = new Set(
-		base.visitedDistrictIds.filter(id => !next.visitedDistrictIds.includes(id)),
-	)
+	const visitIds = new Set([
+		...base.visitedDistrictIds,
+		...next.visitedDistrictIds,
+	])
 	const colorIds = new Set([
 		...Object.keys(base.regionColors || {}),
 		...Object.keys(next.regionColors || {}),
@@ -264,6 +270,23 @@ export function changeGuestTravelRecord(
 			base.boundaryVersion !== next.boundaryVersion
 		)
 			throw new Error('경계 기준을 확인해주세요.')
+		const visited = new Set(latest.visitedDistrictIds)
+		const dates = { ...latest.visitedDistrictDates }
+		for (const id of visitIds) {
+			const before = districtVisit(base, id)
+			const after = districtVisit(next, id)
+			if (before === after) continue
+			const current = districtVisit(latest, id)
+			if (current === after) continue
+			if (current !== before)
+				throw new Error(
+					'다른 탭에서 방문 기록을 변경했어요. 최신 기록을 확인해주세요.',
+				)
+			if (after === undefined) visited.delete(id)
+			else visited.add(id)
+			if (after) dates[id] = after
+			else delete dates[id]
+		}
 		const colors = { ...latest.regionColors }
 		for (const id of colorIds) {
 			if (base.regionColors?.[id] === next.regionColors?.[id]) continue
@@ -272,13 +295,10 @@ export function changeGuestTravelRecord(
 		}
 		const result: TravelRecord = {
 			...latest,
-			visitedDistrictIds: [
-				...new Set([
-					...latest.visitedDistrictIds.filter(id => !removed.has(id)),
-					...added,
-				]),
-			],
+			visitedDistrictIds: [...visited],
 		}
+		if (Object.keys(dates).length) result.visitedDistrictDates = dates
+		else delete result.visitedDistrictDates
 		if (Object.keys(colors).length) result.regionColors = colors
 		else delete result.regionColors
 		return result

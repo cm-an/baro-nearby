@@ -1,4 +1,4 @@
-import type { Region, TravelIndex } from './travel.ts'
+import type { Region, TravelIndex, TravelRecord } from './travel.ts'
 import {
 	isTravelDate,
 	todayTravelDate,
@@ -43,11 +43,36 @@ function currentTravelYear(today: string): number {
 	return Number(today.slice(0, 4))
 }
 
+// Only explicit marks qualify. The map also colours districts automatically
+// for saved addresses, even if those places have no visits.
+export function travelStatsMapVisits(
+	index: Pick<TravelIndex, 'byId'>,
+	record: Pick<TravelRecord, 'visitedDistrictIds' | 'visitedDistrictDates'>,
+) {
+	const visits = new Map<string, string | null>()
+	for (const id of record.visitedDistrictIds) {
+		const district = index.byId.get(id)
+		if (
+			district?.level !== 'district' ||
+			!district.parentId ||
+			index.byId.get(district.parentId)?.level !== 'province'
+		)
+			continue
+		const date = record.visitedDistrictDates?.[id]
+		if (date === undefined || isTravelDate(date)) visits.set(id, date ?? null)
+	}
+	return visits
+}
+
 export function travelStatsYears(
 	places: readonly TravelPlace[],
 	today: string,
+	mapVisits: ReadonlyMap<string, string | null> = new Map(),
 ): number[] {
 	const years = new Set([currentTravelYear(today)])
+	for (const date of mapVisits.values()) {
+		if (date && date <= today) years.add(Number(date.slice(0, 4)))
+	}
 	for (const place of places) {
 		for (const visit of place.visits || []) {
 			if (isTravelDate(visit.date) && visit.date <= today)
@@ -58,9 +83,8 @@ export function travelStatsYears(
 }
 
 /**
- * Statistics use dated visits from the whole record, including visits
- * hidden from the timeline. A saved address or an undated map colour cannot
- * establish which year a person visited it.
+ * Dated place visits (including hidden visits) and manual marks share one
+ * district set. Undated manual marks only qualify for the all-time period.
  *
  * Pass one captured local date from the UI so all totals use the same boundary.
  * Province percentages mean district coverage, not a share of all visits.
@@ -71,6 +95,7 @@ export function buildTravelStats(
 	placeDistricts: ReadonlyMap<string, string>,
 	today = todayTravelDate(),
 	period: TravelStatsPeriod = 'current',
+	mapVisits: ReadonlyMap<string, string | null> = new Map(),
 ): TravelStats {
 	const currentYear = currentTravelYear(today)
 	const year = period === 'current' ? currentYear : period
@@ -118,6 +143,18 @@ export function buildTravelStats(
 		{ hasValidDate: boolean; visitedInPeriod: boolean }
 	>()
 	let firstVisitDate: string | null = null
+	function inPeriod(date: string) {
+		if (date > endDate || (yearStart && date < yearStart)) return false
+		if (year === 'all' && (!firstVisitDate || date < firstVisitDate))
+			firstVisitDate = date
+		return true
+	}
+	const visitedDistrictIds = new Set<string>()
+	for (const [id, date] of mapVisits) {
+		if (!districts.has(id)) continue
+		if (date === null ? year === 'all' : inPeriod(date))
+			visitedDistrictIds.add(id)
+	}
 	for (const place of places) {
 		const entry = visitsByPlace.get(place.id) || {
 			hasValidDate: false,
@@ -126,18 +163,13 @@ export function buildTravelStats(
 		for (const visit of place.visits || []) {
 			if (!isTravelDate(visit.date)) continue
 			entry.hasValidDate = true
-			if (visit.date > endDate || (yearStart && visit.date < yearStart))
-				continue
-			entry.visitedInPeriod = true
-			if (year === 'all' && (!firstVisitDate || visit.date < firstVisitDate))
-				firstVisitDate = visit.date
+			if (inPeriod(visit.date)) entry.visitedInPeriod = true
 		}
 		visitsByPlace.set(place.id, entry)
 	}
 	let visitedPlaceCount = 0
 	let unknownRegionPlaceCount = 0
 	let undatedPlaceCount = 0
-	const visitedDistrictIds = new Set<string>()
 	for (const [placeId, visit] of visitsByPlace) {
 		if (!visit.hasValidDate) undatedPlaceCount++
 		if (!visit.visitedInPeriod) continue

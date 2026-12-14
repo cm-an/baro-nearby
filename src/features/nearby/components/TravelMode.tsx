@@ -384,9 +384,9 @@ function TravelMap({
 					: cloud.error && !cloud.loading
 						? 'unavailable'
 						: 'loading'
-		: !guestPlaces.ready
+		: !guestPlaces.ready || !guestTravel.ready
 			? 'loading'
-			: guestPlaces.readOnly
+			: guestPlaces.readOnly || guestTravel.readOnly
 				? 'unavailable'
 				: 'ready'
 	const total = parent
@@ -1497,6 +1497,7 @@ function TravelMap({
 				<TravelStatsDialog
 					index={index}
 					items={places.items}
+					record={record}
 					districtFeatures={statsFeatures}
 					regionsError={!!overviewError || !!national.layer?.error}
 					recordStatus={statsRecordStatus}
@@ -1505,7 +1506,11 @@ function TravelMap({
 							? cloud.loading
 								? '계정의 최신 기록을 확인하고 있어요.'
 								: cloud.error || cloud.notice
-							: guestPlaces.warning
+							: [
+									...new Set(
+										[guestPlaces.warning, guestTravel.warning].filter(Boolean),
+									),
+								].join(' ')
 					}
 					refreshing={cloud.loading || cloud.busy}
 					lastSyncedAt={auth.user ? cloud.lastSyncedAt : null}

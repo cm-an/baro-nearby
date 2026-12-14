@@ -15,15 +15,16 @@ import {
 	json,
 } from './fixtures'
 import type { Request } from '@playwright/test'
+import type { TravelRecord } from '../../src/features/nearby/model/travel'
 
 type Places = { items: { id: string; name: string; note: string }[] }
-type Record = { visitedDistrictIds: string[] }
 
 test('두 탭의 방문 등록·해제를 실제 Web Locks 경합에서도 모두 보존한다', async ({
 	context,
 	page,
 	isMobile,
 }) => {
+	await page.clock.setFixedTime(new Date(2026, 11, 14, 12))
 	await seed(context, [])
 	const other = await context.newPage()
 	await Promise.all([travel(page), travel(other)])
@@ -48,9 +49,12 @@ test('두 탭의 방문 등록·해제를 실제 Web Locks 경합에서도 모�
 		}
 		await expect
 			.poll(async () =>
-				(await stored<Record>(page, recordKey)).visitedDistrictIds.sort(),
+				(await stored<TravelRecord>(page, recordKey)).visitedDistrictIds.sort(),
 			)
 			.toEqual(expected)
+		expect(
+			(await stored<TravelRecord>(page, recordKey)).visitedDistrictDates ?? {},
+		).toEqual(Object.fromEntries(expected.map(id => [id, '2026-12-14'])))
 		await expect(a).toBeChecked({ checked: expected.length > 0 })
 		await expect(b).toBeChecked({ checked: expected.length > 0 })
 	}

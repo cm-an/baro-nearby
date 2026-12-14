@@ -16,6 +16,7 @@ import {
 	type RegionFeature,
 	type TravelColorId,
 	type TravelIndex,
+	type TravelRecord,
 } from '../model/travel'
 import {
 	todayTravelDate,
@@ -24,6 +25,7 @@ import {
 } from '../model/travelPlaces'
 import {
 	buildTravelStats,
+	travelStatsMapVisits,
 	travelStatsYears,
 	type TravelProvinceStats,
 	type TravelStatsPeriod,
@@ -32,6 +34,7 @@ import {
 type Props = {
 	index: TravelIndex
 	items: TravelPlace[]
+	record: TravelRecord
 	districtFeatures: RegionFeature[] | null
 	regionsError: boolean
 	recordStatus: 'ready' | 'cached' | 'loading' | 'unavailable'
@@ -199,9 +202,14 @@ export default function TravelStatsDialog(props: Props) {
 	}, [today])
 	const recordsReady =
 		props.recordStatus === 'ready' || props.recordStatus === 'cached'
+	const mapVisits = useMemo(
+		() => travelStatsMapVisits(props.index, props.record),
+		[props.index, props.record],
+	)
+	const hasUndatedMarks = [...mapVisits.values()].includes(null)
 	const years = useMemo(
-		() => (recordsReady ? travelStatsYears(props.items, today) : []),
-		[recordsReady, props.items, today],
+		() => (recordsReady ? travelStatsYears(props.items, today, mapVisits) : []),
+		[recordsReady, props.items, today, mapVisits],
 	)
 	const [currentYear, ...pastYears] = years
 	// Discard a removed year only after a complete refresh, so it cannot
@@ -225,9 +233,24 @@ export default function TravelStatsDialog(props: Props) {
 	const stats = useMemo(
 		() =>
 			recordsReady
-				? buildTravelStats(props.index, props.items, districts, today, period)
+				? buildTravelStats(
+						props.index,
+						props.items,
+						districts,
+						today,
+						period,
+						mapVisits,
+					)
 				: null,
-		[recordsReady, props.index, props.items, districts, today, period],
+		[
+			recordsReady,
+			props.index,
+			props.items,
+			districts,
+			today,
+			period,
+			mapVisits,
+		],
 	)
 	const regionsReady = props.districtFeatures !== null
 	return (
@@ -263,7 +286,7 @@ export default function TravelStatsDialog(props: Props) {
 						<Icon name='chevron' className='small down' />
 					</div>
 					<span>
-						{stats.startDate
+						{stats.startDate && !(period === 'all' && hasUndatedMarks)
 							? `${stats.startDate.replaceAll('-', '.')} — ${stats.endDate.replaceAll('-', '.')}`
 							: `${stats.endDate.replaceAll('-', '.')}까지`}
 					</span>
@@ -344,13 +367,23 @@ export default function TravelStatsDialog(props: Props) {
 								포함하지 않았어요.
 							</p>
 						)}
-						{!stats.visitedPlaceCount && (
-							<p className='travel-stats-empty'>
-								{period === 'current' && years.length > 1
-									? '올해 방문 기록은 아직 없어요. 다른 연도나 전체 기간을 선택해 보세요.'
-									: '방문 날짜가 있는 장소가 아직 없어요. 장소에 방문 기록을 남겨보세요.'}
+						{hasUndatedMarks && (
+							<p className='travel-stats-help'>
+								{period === 'all'
+									? '날짜 없이 방문 표시한 지역도 포함했어요.'
+									: '날짜 없는 방문 표시는 ‘전체 기간’에만 반영돼요.'}
 							</p>
 						)}
+						{regionsReady &&
+							!stats.visitedDistrictCount &&
+							!stats.visitedPlaceCount &&
+							!hasUndatedMarks && (
+								<p className='travel-stats-empty'>
+									{period === 'current' && years.length > 1
+										? '올해 방문 기록은 아직 없어요. 다른 연도나 전체 기간을 선택해 보세요.'
+										: '지도에서 지역을 골라 ‘방문’을 누르거나 장소에 방문 날짜를 남겨보세요.'}
+								</p>
+							)}
 						{regionsReady ? (
 							<section aria-label='시도별 방문 비율'>
 								<div className='travel-stats-section-title'>
@@ -408,22 +441,19 @@ export default function TravelStatsDialog(props: Props) {
 							있는 연도를 선택할 수 있어요.
 						</li>
 						<li>
-							선택한 기간에 같은 장소나 시·군·구를 여러 번 방문해도 한 번만
-							세요. 전체 기간은 첫 방문일부터 오늘까지예요.
+							지도에서 ‘방문’을 누르면 그날 방문한 지역으로 기록돼요. 날짜가
+							없는 예전 방문 표시는 전체 기간에만 포함해요.
 						</li>
 						<li>
-							선택한 기간에 방문 기록이 없는 시군구는 미방문으로 표시해요.
+							지도와 장소에 같은 시·군·구를 기록해도 지역은 한 번만 세요. 장소는
+							방문 날짜가 있는 곳만 한 번씩 세요.
 						</li>
 						<li>
 							타임라인에서 숨긴 방문도 포함해요. 여행 묶음·검색·지도 필터는
 							통계에 영향을 주지 않아요.
 						</li>
 						<li>
-							방문 날짜 없이 지도에 색칠한 지역이나 여행 묶음의 기간만으로는
-							방문 여부를 판단하지 않아요.
-						</li>
-						<li>
-							지역은 장소의 현재 저장 위치로 계산해요. 위치를 수정하면 이전
+							장소의 지역은 현재 저장 위치로 계산해요. 위치를 수정하면 이전
 							방문의 지역 통계도 바뀌어요.
 						</li>
 						<li>

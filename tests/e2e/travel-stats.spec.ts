@@ -10,8 +10,10 @@ import {
 	origin,
 	placeKey,
 	recordKey,
+	stored,
 } from './fixtures'
 import type { BrowserContext, Locator, Page } from '@playwright/test'
+import type { TravelRecord } from '../../src/features/nearby/model/travel'
 import type { TravelPlace } from '../../src/features/nearby/model/travelPlaces'
 
 const today = '2026-12-14'
@@ -189,6 +191,176 @@ async function accountRoutes(
 		)
 	})
 	return unexpected
+}
+
+test('장소 없이 지도에서 방문을 표시하면 올해와 전체 통계에 반영되고 새로고침 후에도 해제할 수 있다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	await travel(page)
+	await selectDistrict(page, '강원특별자치도', '속초시')
+	const mark = page.getByRole('button', {
+		name: '속초시 기본 색상으로 방문 기록',
+	})
+	const unmark = page.getByRole('button', { name: '속초시 방문 표시 해제' })
+	if (isMobile) await mark.tap()
+	else await mark.click()
+	await expect(unmark).toHaveAttribute('aria-pressed', 'true')
+
+	const { dialog, period } = await openStats(page)
+	const regions = dialog.getByTestId('travel-stats-districts')
+	const places = dialog.getByTestId('travel-stats-places')
+	await expect(regions).toHaveText('1')
+	await expect(places).toHaveText('0')
+	await expect(dialog.locator('.travel-stats-empty')).toHaveCount(0)
+	const record = () => stored<TravelRecord>(page, recordKey)
+	expect((await record()).visitedDistrictDates).toEqual({ '32060': today })
+	const gangwon = districtPanel(dialog, '강원특별자치도')
+	await gangwon.toggle.click()
+	await expect(gangwon.visited.getByRole('listitem')).toHaveText(['속초시'])
+	await expect(gangwon.unvisited.getByRole('listitem')).toHaveCount(17)
+	await expect(
+		dialog.getByRole('meter', { name: '강원특별자치도 방문 비율' }),
+	).toHaveJSProperty('value', (1 / 18) * 100)
+	await period.selectOption('all')
+	await expect(regions).toHaveText('1')
+	await expect(places).toHaveText('0')
+	await expect(gangwon.visited.getByRole('listitem')).toHaveText(['속초시'])
+
+	await page.reload()
+	await openStats(page)
+	await expect(regions).toHaveText('1')
+	await gangwon.toggle.click()
+	await gangwon.visited
+		.getByRole('button', { name: '강원특별자치도 속초시 지도에서 보기' })
+		.click()
+	if (isMobile) await unmark.tap()
+	else await unmark.click()
+	await expect(mark).toHaveAttribute('aria-pressed', 'false')
+	expect((await record()).visitedDistrictDates?.['32060']).toBeUndefined()
+	await openStats(page)
+	await expect(regions).toHaveText('0')
+	await period.selectOption('all')
+	await expect(regions).toHaveText('0')
+	await gangwon.toggle.click()
+	await expect(gangwon.unvisited.getByRole('listitem')).toHaveCount(18)
+})
+
+test('날짜 없는 예전 방문은 전체 기간에만 포함하고 주소만 저장된 장소의 자동 색칠은 제외한다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, [{ ...places[5], ...sokcho }])
+	await seedValue(context, recordKey, manualRecord)
+	await travel(page)
+	const original = await sourceRaw(page)
+	const { dialog, period } = await openStats(page)
+	const busan = districtPanel(dialog, '부산광역시')
+	const regions = dialog.getByTestId('travel-stats-districts')
+	await expect(regions).toHaveText('0')
+	await expect(dialog).toContainText(
+		'날짜 없는 방문 표시는 ‘전체 기간’에만 반영돼요.',
+	)
+	await busan.toggle.click()
+	await expect(busan.unvisited.getByRole('listitem')).toHaveCount(16)
+	await period.selectOption('all')
+	await expect(regions).toHaveText('1')
+	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('0')
+	await expect(dialog.locator('.travel-stats-empty')).toHaveCount(0)
+	await expect(dialog).toContainText('날짜 없이 방문 표시한 지역도 포함했어요.')
+	await expect(dialog).toContainText('2026.12.14까지')
+	await expect(busan.visited.getByRole('listitem')).toHaveText(['중구'])
+	await expect(
+		dialog.getByRole('meter', { name: '부산광역시 방문 비율' }),
+	).toHaveJSProperty('value', 6.25)
+	await expect(
+		dialog.getByRole('meter', { name: '강원특별자치도 방문 비율' }),
+	).toHaveJSProperty('value', 0)
+	await period.selectOption('current')
+	await expect(regions).toHaveText('0')
+	expect(await sourceRaw(page)).toEqual(original)
+})
+
+test('계정에서 직접 표시한 지역은 기기에 저장된 방문과 섞이지 않고 같은 지역의 장소와 중복되지 않는다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	await seedValue(context, recordKey, manualRecord)
+	await seedAccount(context)
+	const regions = [
+		{ regionId: '32060', visited: true, visitedOn: '2024-02-29', color: null },
+		{ regionId: '11020', visited: true, visitedOn: today, color: null },
+	]
+	const unexpected = await accountRoutes(context, route =>
+		json(route, {
+			data: { places: [places[0]], regions },
+			pagination: { total: 1, limit: 50, offset: 0 },
+		}),
+	)
+	await travel(page)
+	const raw = await sourceRaw(page)
+	const { dialog, period } = await openStats(page)
+	const regionCount = dialog.getByTestId('travel-stats-districts')
+	const placeCount = dialog.getByTestId('travel-stats-places')
+	await expect(regionCount).toHaveText('1')
+	await expect(placeCount).toHaveText('1')
+	await expect(period.getByRole('option')).toHaveText([
+		'전체 기간',
+		'2026년 (올해)',
+		'2024년',
+	])
+	await period.selectOption('2024')
+	await expect(regionCount).toHaveText('1')
+	await expect(placeCount).toHaveText('0')
+	const gangwon = districtPanel(dialog, '강원특별자치도')
+	await gangwon.toggle.click()
+	await expect(gangwon.visited.getByRole('listitem')).toHaveText(['속초시'])
+	await period.selectOption('all')
+	await expect(regionCount).toHaveText('2')
+	await expect(placeCount).toHaveText('1')
+	await expect(dialog).toContainText('2024.02.29')
+	expect(await sourceRaw(page)).toEqual(raw)
+	expect(unexpected).toEqual([])
+})
+
+for (const [name, key] of [
+	['직접 방문', recordKey],
+	['장소', placeKey],
+]) {
+	test(`손상된 ${name} 기록이 있으면 부분 통계를 숨기고 기기 원본을 보존한다`, async ({
+		context,
+		page,
+	}) => {
+		await freezeToday(page)
+		const damaged =
+			key === recordKey
+				? { ...manualRecord, visitedDistrictDates: { '21010': '2026-02-29' } }
+				: { version: 1, items: [places[0], { id: 'broken' }] }
+		await seedValue(
+			context,
+			recordKey,
+			key === recordKey ? damaged : manualRecord,
+		)
+		await seedValue(
+			context,
+			placeKey,
+			key === placeKey ? damaged : { version: 1, items: [places[0]] },
+		)
+		await page.goto('/?mode=travel')
+		const { dialog, period } = await openStats(page)
+		await expect(dialog).toContainText('여행 기록을 불러오지 못했어요.')
+		await expect(period).toHaveCount(0)
+		await expect(dialog.getByTestId('travel-stats-places')).toHaveCount(0)
+		await expect(dialog.getByTestId('travel-stats-districts')).toHaveCount(0)
+		await expect(dialog.getByRole('meter')).toHaveCount(0)
+		expect(await stored(page, key)).toEqual(damaged)
+	})
 }
 
 test('올해 방문은 장소·지역별로 한 번만 집계하고 숨긴 방문과 미확인 지역을 구분한다', async ({
