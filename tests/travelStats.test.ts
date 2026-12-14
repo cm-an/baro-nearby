@@ -337,6 +337,66 @@ test('시도 분모는 인덱스의 전체 시군구이며 방문 분포 구성�
 	assert.equal(result.provinceRows[0].percentage, 100)
 	assert.equal(result.provinceRows[1].percentage, 0)
 	assert.equal(result.provinceRows[2].percentage, 0)
+	assert.deepEqual(result.provinceRows[0].visitedDistricts, [
+		{ id: 'd2', name: '둘째 시군구' },
+		{ id: 'd1', name: '첫 시군구' },
+	])
+	assert.deepEqual(result.provinceRows[0].unvisitedDistricts, [])
+	assert.deepEqual(result.provinceRows[1].visitedDistricts, [])
+	assert.deepEqual(result.provinceRows[1].unvisitedDistricts, [
+		{ id: 'd3', name: '셋째 시군구' },
+	])
+	assert.deepEqual(result.provinceRows[2].visitedDistricts, [])
+	assert.deepEqual(result.provinceRows[2].unvisitedDistricts, [])
+})
+
+test('시군구 목록은 선택 기간의 방문만 반영하고 숨긴 방문과 같은 지역의 여러 장소를 합친다', () => {
+	const places = [
+		place('hidden', [visit('2025-12-31', false)]),
+		place('a', [visit(today), visit('2026-01-01')]),
+		place('b', [visit(today)]),
+		place('c'),
+		place('missing', [visit(today)]),
+		place('town', [visit(today)]),
+	]
+	const districts = new Map([
+		['hidden', 'd2'],
+		['a', 'd1'],
+		['b', 'd1'],
+		['c', 'd2'],
+		['town', 't1'],
+	])
+	const current = buildTravelStats(index, places, districts, today)
+	const previous = buildTravelStats(index, places, districts, today, 2025)
+	const all = buildTravelStats(index, places, districts, today, 'all')
+	const first = { id: 'd1', name: '첫 시군구' }
+	const second = { id: 'd2', name: '둘째 시군구' }
+	assert.equal(current.unknownRegionPlaceCount, 2)
+	assert.deepEqual(current.provinceRows[0].visitedDistricts, [first])
+	assert.deepEqual(current.provinceRows[0].unvisitedDistricts, [second])
+	assert.deepEqual(previous.provinceRows[0].visitedDistricts, [second])
+	assert.deepEqual(previous.provinceRows[0].unvisitedDistricts, [first])
+	assert.deepEqual(all.provinceRows[0].visitedDistricts, [second, first])
+	assert.deepEqual(all.provinceRows[0].unvisitedDistricts, [])
+})
+
+test('미방문 목록은 중복 노드와 상위 시도가 없는 시군구를 빼고 이름순으로 표시한다', () => {
+	const extra = [
+		...nodes,
+		nodes[1],
+		{ ...nodes[1], id: 'unknown', parentId: 'missing' },
+	]
+	const result = buildTravelStats(
+		{ ...index, nodes: extra },
+		[],
+		new Map(),
+		today,
+	)
+	assert.deepEqual(result.provinceRows[0].visitedDistricts, [])
+	assert.deepEqual(result.provinceRows[0].unvisitedDistricts, [
+		{ id: 'd2', name: '둘째 시군구' },
+		{ id: 'd1', name: '첫 시군구' },
+	])
 })
 
 test('주입한 기준일에 따라 새해·윤년·오늘 경계가 바뀌며 원본 장소·방문·지역 매핑을 수정하지 않는다', () => {
@@ -419,4 +479,26 @@ test('실제 17개 시도·252개 시군구 카탈로그로 장소·지역·시�
 		result.provinceRows.find(row => row.provinceId === '32')?.percentage,
 		(2 / 18) * 100,
 	)
+	assert.deepEqual(
+		result.provinceRows.find(row => row.provinceId === '32')?.visitedDistricts,
+		[
+			{ id: '32030', name: '강릉시' },
+			{ id: '32060', name: '속초시' },
+		],
+	)
+	const listedIds = new Set<string>()
+	for (const row of result.provinceRows) {
+		assert.equal(row.visitedDistricts.length, row.visitedDistrictCount)
+		const combined = [...row.visitedDistricts, ...row.unvisitedDistricts]
+		assert.equal(combined.length, row.totalDistrictCount)
+		for (const { id, name } of combined) {
+			const region = real.byId.get(id)
+			assert.equal(region?.level, 'district')
+			assert.equal(region?.parentId, row.provinceId)
+			assert.equal(region?.name, name)
+			assert.equal(listedIds.has(id), false)
+			listedIds.add(id)
+		}
+	}
+	assert.equal(listedIds.size, 252)
 })

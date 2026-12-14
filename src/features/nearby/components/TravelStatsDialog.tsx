@@ -1,11 +1,20 @@
 'use client'
 
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import {
+	useEffect,
+	useId,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type CSSProperties,
+} from 'react'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
 import {
 	travelColor,
 	type RegionFeature,
+	type TravelColorId,
 	type TravelIndex,
 } from '../model/travel'
 import {
@@ -16,6 +25,8 @@ import {
 import {
 	buildTravelStats,
 	travelStatsYears,
+	type TravelProvinceStats,
+	type TravelStatsDistrict,
 	type TravelStatsPeriod,
 } from '../model/travelStats'
 
@@ -34,9 +45,124 @@ type Props = {
 	onClose: () => void
 }
 
+function DistrictList({
+	districts,
+	visited,
+}: {
+	districts: TravelStatsDistrict[]
+	visited: boolean
+}) {
+	const label = visited ? '방문한 시군구' : '미방문 시군구'
+	return (
+		<div className='travel-stats-district-group' data-visited={visited}>
+			<h5>
+				{label} <span>{districts.length}개</span>
+			</h5>
+			{districts.length ? (
+				<ul aria-label={label}>
+					{districts.map(district => (
+						<li key={district.id}>{district.name}</li>
+					))}
+				</ul>
+			) : (
+				<p>
+					{visited ? '방문한 시군구가 없어요.' : '모든 시군구를 방문했어요.'}
+				</p>
+			)}
+		</div>
+	)
+}
+
+function ProvinceRow({
+	row,
+	expanded,
+	onToggle,
+}: {
+	row: TravelProvinceStats
+	expanded: boolean
+	onToggle: () => void
+}) {
+	const id = useId()
+	const item = useRef<HTMLLIElement>(null)
+	useLayoutEffect(() => {
+		if (!expanded || !item.current) return
+		// Closing the previous province can move this row above the scroll area.
+		const container = item.current.closest('.travel-stats-content')
+		if (!container) return
+		const bounds = container.getBoundingClientRect()
+		const { top, bottom } = item.current.getBoundingClientRect()
+		if (top < bounds.top || bottom > bounds.bottom)
+			item.current.scrollIntoView({ block: 'start' })
+	}, [expanded])
+	return (
+		<li ref={item}>
+			<div className='travel-stats-province' data-expanded={expanded}>
+				<div className='travel-stats-province-title'>
+					<h4>
+						<button
+							type='button'
+							aria-label={`${row.name} 시군구 보기`}
+							aria-expanded={expanded}
+							aria-controls={id}
+							aria-describedby={`${id}-counts`}
+							onClick={onToggle}
+						>
+							{row.name}
+						</button>
+					</h4>
+					<strong>
+						{row.percentage.toLocaleString('ko-KR', {
+							maximumFractionDigits: 1,
+						})}
+						%
+					</strong>
+					<Icon name='chevron' className='small' />
+				</div>
+				<meter
+					min={0}
+					max={100}
+					value={row.percentage}
+					aria-label={`${row.name} 방문 비율`}
+					style={
+						{
+							'--travel-stats-color': travelColor(
+								row.provinceId as TravelColorId,
+							).fill,
+						} as CSSProperties
+					}
+				/>
+				<p id={`${id}-counts`}>
+					{row.visitedDistrictCount} / {row.totalDistrictCount}개 시·군·구
+					<span>방문 장소 {row.visitedPlaceCount}곳</span>
+				</p>
+			</div>
+			<section
+				id={id}
+				aria-label={`${row.name} 시군구`}
+				className='travel-stats-districts'
+				hidden={!expanded}
+			>
+				{expanded &&
+					(row.totalDistrictCount ? (
+						<>
+							<DistrictList districts={row.visitedDistricts} visited />
+							<DistrictList
+								districts={row.unvisitedDistricts}
+								visited={false}
+							/>
+						</>
+					) : (
+						<p>시군구 정보가 없어요.</p>
+					))}
+			</section>
+		</li>
+	)
+}
+
 export default function TravelStatsDialog(props: Props) {
 	const [today, setToday] = useState(() => todayTravelDate())
 	const [selection, setSelection] = useState<TravelStatsPeriod>('current')
+	const [expandedProvince, setExpandedProvince] = useState<string | null>(null)
 	useEffect(() => {
 		const update = () => setToday(todayTravelDate())
 		const midnight = new Date()
@@ -208,40 +334,24 @@ export default function TravelStatsDialog(props: Props) {
 							<section aria-label='시도별 방문 비율'>
 								<div className='travel-stats-section-title'>
 									<h3>시·도별 방문 비율</h3>
-									<p>각 시·도에서 방문한 시·군·구의 비율이에요.</p>
+									<p>
+										시·도를 눌러 방문한 시군구와 미방문 시군구를 확인하세요.
+									</p>
 								</div>
 								<ul className='travel-stats-provinces'>
 									{stats.provinceRows.map(row => (
-										<li key={row.provinceId}>
-											<div className='travel-stats-province-title'>
-												<h4>{row.name}</h4>
-												<strong>
-													{row.percentage.toLocaleString('ko-KR', {
-														maximumFractionDigits: 1,
-													})}
-													%
-												</strong>
-											</div>
-											<meter
-												min={0}
-												max={100}
-												value={row.percentage}
-												aria-label={`${row.name} 방문 비율`}
-												style={
-													{
-														'--travel-stats-color': travelColor(
-															row.provinceId as Parameters<
-																typeof travelColor
-															>[0],
-														).fill,
-													} as CSSProperties
-												}
-											/>
-											<p>
-												{row.visitedDistrictCount} / {row.totalDistrictCount}개
-												시·군·구<span>방문 장소 {row.visitedPlaceCount}곳</span>
-											</p>
-										</li>
+										<ProvinceRow
+											key={row.provinceId}
+											row={row}
+											expanded={expandedProvince === row.provinceId}
+											onToggle={() =>
+												setExpandedProvince(
+													expandedProvince === row.provinceId
+														? null
+														: row.provinceId,
+												)
+											}
+										/>
 									))}
 								</ul>
 							</section>
@@ -278,6 +388,9 @@ export default function TravelStatsDialog(props: Props) {
 						<li>
 							선택한 기간에 같은 장소나 시·군·구를 여러 번 방문해도 한 번만
 							세요. 전체 기간은 첫 방문일부터 오늘까지예요.
+						</li>
+						<li>
+							선택한 기간에 방문 기록이 없는 시군구는 미방문으로 표시해요.
 						</li>
 						<li>
 							타임라인에서 숨긴 방문도 포함해요. 여행 묶음·검색·지도 필터는

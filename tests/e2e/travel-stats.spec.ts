@@ -11,7 +11,7 @@ import {
 	placeKey,
 	recordKey,
 } from './fixtures'
-import type { BrowserContext, Page } from '@playwright/test'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
 import type { TravelPlace } from '../../src/features/nearby/model/travelPlaces'
 
 const today = '2026-12-14'
@@ -129,6 +129,26 @@ async function openStats(page: Page) {
 		exact: true,
 	})
 	return { trigger, dialog, period }
+}
+
+function districtPanel(dialog: Locator, province: string) {
+	const toggle = dialog.getByRole('button', {
+		name: `${province} 시군구 보기`,
+		exact: true,
+	})
+	const panel = dialog.getByRole('region', {
+		name: `${province} 시군구`,
+		exact: true,
+	})
+	const visited = panel.getByRole('list', {
+		name: '방문한 시군구',
+		exact: true,
+	})
+	const unvisited = panel.getByRole('list', {
+		name: '미방문 시군구',
+		exact: true,
+	})
+	return { toggle, panel, visited, unvisited }
 }
 
 async function sourceRaw(page: Page) {
@@ -315,6 +335,143 @@ test('다른 탭에서 선택 연도의 마지막 방문을 옮기면 올해로 
 	await expect(count).toHaveText('0')
 })
 
+test('시도 행을 펼쳐 방문·미방문 시군구를 보고 기간을 바꿔도 선택한 시도가 유지된다', async ({
+	context,
+	page,
+}, testInfo) => {
+	await freezeToday(page)
+	const history: TravelPlace[] = [
+		...places,
+		{
+			id: 'stats-gangnam',
+			name: '지난해 강남구',
+			address: '서울 강남구 학동로 426',
+			lat: 37.5172,
+			lng: 127.0473,
+			note: '',
+			visits: [visit('gangnam-hidden', '2025-01-01', false)],
+		},
+	]
+	await seed(context, history)
+	await seedValue(context, recordKey, manualRecord)
+	await travel(page)
+	const raw = await sourceRaw(page)
+	const { dialog, period } = await openStats(page)
+	const seoulPanel = districtPanel(dialog, '서울특별시')
+	const busanPanel = districtPanel(dialog, '부산광역시')
+	const seoulRate = dialog.getByRole('meter', { name: '서울특별시 방문 비율' })
+	const visited = seoulPanel.visited.getByRole('listitem')
+	const unvisited = seoulPanel.unvisited.getByRole('listitem')
+	await expect(
+		dialog.getByRole('button', { name: / 시군구 보기$/ }),
+	).toHaveCount(17)
+	await expect(seoulPanel.toggle).toHaveAttribute('aria-expanded', 'false')
+	await expect(seoulPanel.panel).toBeHidden()
+	// Tap the visible percentage bar itself, away from the province name.
+	await seoulRate.scrollIntoViewIfNeeded()
+	const bar = (await seoulRate.boundingBox())!
+	const x = bar.x + bar.width / 2
+	const y = bar.y + bar.height / 2
+	if (testInfo.project.use.hasTouch) await page.touchscreen.tap(x, y)
+	else await page.mouse.click(x, y)
+	await expect(seoulPanel.toggle).toHaveAttribute('aria-expanded', 'true')
+	await expect(seoulPanel.panel).toBeVisible()
+	await expect(seoulPanel.toggle).toHaveAttribute('aria-controls', /\S+/)
+	await expect(seoulPanel.panel).toHaveId(
+		(await seoulPanel.toggle.getAttribute('aria-controls'))!,
+	)
+	await expect(visited).toHaveText(['중구'])
+	await expect(unvisited).toHaveCount(24)
+	await expect(unvisited.first()).toHaveText('강남구')
+	await expect(
+		seoulPanel.unvisited.getByText('중구', { exact: true }),
+	).toHaveCount(0)
+
+	await period.selectOption('2025')
+	await expect(seoulPanel.toggle).toHaveAttribute('aria-expanded', 'true')
+	await expect(visited).toHaveText(['강남구'])
+	await expect(unvisited).toHaveCount(24)
+	await expect(
+		seoulPanel.unvisited.getByText('중구', { exact: true }),
+	).toHaveCount(1)
+	await period.selectOption('all')
+	await expect(visited).toHaveText(['강남구', '중구'])
+	await expect(unvisited).toHaveCount(23)
+	const names = await unvisited.allTextContents()
+	expect(names).toEqual(
+		[...new Set(names)].sort((a, b) => a.localeCompare(b, 'ko')),
+	)
+	expect(names).not.toContain('중구')
+	expect(names).not.toContain('강남구')
+	await expect(seoulRate).toHaveJSProperty('value', 8)
+	await seoulPanel.toggle.evaluate(el => el.scrollIntoView({ block: 'start' }))
+	await page.screenshot({
+		path: `/tmp/baro-stats-districts-${testInfo.project.name}.png`,
+	})
+
+	await busanPanel.toggle.click()
+	await expect(seoulPanel.toggle).toHaveAttribute('aria-expanded', 'false')
+	await expect(seoulPanel.panel).toBeHidden()
+	await expect(busanPanel.visited.getByRole('listitem')).toHaveText(['중구'])
+	await period.selectOption('current')
+	await expect(busanPanel.panel).toContainText('방문한 시군구가 없어요.')
+	await expect(busanPanel.visited).toHaveCount(0)
+	await expect(busanPanel.unvisited.getByRole('listitem')).toHaveCount(16)
+	await expect(
+		busanPanel.unvisited.getByText('중구', { exact: true }),
+	).toHaveCount(1)
+	await busanPanel.toggle.click()
+	await expect(busanPanel.toggle).toHaveAttribute('aria-expanded', 'false')
+	await expect(busanPanel.panel).toBeHidden()
+	await page.keyboard.press('Escape')
+	await expect(dialog).toBeHidden()
+	expect(await sourceRaw(page)).toEqual(raw)
+})
+
+test('320px에서 키보드로 방문을 마친 세종과 긴 경기 미방문 목록을 열고 닫는다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	const place: TravelPlace = {
+		id: 'stats-sejong',
+		name: '세종시 방문',
+		address: '세종특별자치시 한누리대로 2130',
+		lat: 36.4801,
+		lng: 127.289,
+		note: '',
+		visits: [visit('sejong', today)],
+	}
+	await seed(context, [place])
+	await page.setViewportSize({ width: 320, height: 640 })
+	await travel(page)
+	const { dialog, period } = await openStats(page)
+	const sejong = districtPanel(dialog, '세종특별자치시')
+	const gyeonggi = districtPanel(dialog, '경기도')
+	await sejong.toggle.press('Enter')
+	await expect(sejong.toggle).toBeFocused()
+	await expect(sejong.visited.getByRole('listitem')).toHaveText(['세종시'])
+	await expect(sejong.unvisited).toHaveCount(0)
+	await expect(sejong.panel).toContainText('모든 시군구를 방문했어요.')
+	await gyeonggi.toggle.press('Space')
+	await expect(sejong.panel).toBeHidden()
+	await expect(gyeonggi.unvisited.getByRole('listitem')).toHaveCount(44)
+	await expect(gyeonggi.unvisited).toContainText('고양시 일산동구')
+	const last = gyeonggi.unvisited.getByRole('listitem').last()
+	await last.scrollIntoViewIfNeeded()
+	await expect(last).toBeInViewport()
+	await expect(period).toBeInViewport()
+	expect(
+		await gyeonggi.panel.evaluate(el => el.scrollWidth <= el.clientWidth),
+	).toBe(true)
+	expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(
+		true,
+	)
+	await gyeonggi.toggle.press('Enter')
+	await expect(gyeonggi.panel).toBeHidden()
+	await expect(gyeonggi.toggle).toBeFocused()
+})
+
 test('여행 묶음·검색·선택 지역을 바꿔도 지도와 타임라인 통계는 전체 기록 기준이다', async ({
 	context,
 	page,
@@ -466,6 +623,9 @@ test('계정 두 번째 페이지를 기다린 뒤 전체 통계를 표시하고
 		await expect(dialog).toContainText('불러오')
 		await expect(dialog.getByTestId('travel-stats-places')).toHaveCount(0)
 		await expect(period).toHaveCount(0)
+		await expect(
+			dialog.getByRole('button', { name: / 시군구 보기$/ }),
+		).toHaveCount(0)
 		release()
 		await expect(dialog.getByTestId('travel-stats-places')).toHaveText('1')
 		await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
@@ -474,6 +634,9 @@ test('계정 두 번째 페이지를 기다린 뒤 전체 통계를 표시하고
 		await period.selectOption('all')
 		await expect(dialog.getByTestId('travel-stats-places')).toHaveText('2')
 		await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
+		const gangwon = districtPanel(dialog, '강원특별자치도')
+		await gangwon.toggle.click()
+		await expect(gangwon.visited.getByRole('listitem')).toHaveText(['속초시'])
 		expect(offsets).toEqual([0, 50])
 		expect(unexpected).toEqual([])
 		const other = await context.newPage()
@@ -631,6 +794,9 @@ test('일부 경계 조회가 실패하면 지역 통계를 숨기고 다시 불
 	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('1')
 	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('—')
 	await expect(dialog.getByRole('meter')).toHaveCount(0)
+	await expect(
+		dialog.getByRole('button', { name: / 시군구 보기$/ }),
+	).toHaveCount(0)
 	failing = false
 	await dialog
 		.getByRole('button', { name: '지역 다시 불러오기', exact: true })
@@ -638,6 +804,9 @@ test('일부 경계 조회가 실패하면 지역 통계를 숨기고 다시 불
 	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
 	await expect(period).toHaveValue('2025')
 	await expect(dialog.getByRole('meter')).toHaveCount(17)
+	const restored = districtPanel(dialog, '부산광역시')
+	await restored.toggle.click()
+	await expect(restored.visited.getByRole('listitem')).toHaveText(['중구'])
 })
 
 test('계정 캐시 없이 조회가 실패하면 가짜 0개 대신 실패 상태와 재시도를 제공한다', async ({

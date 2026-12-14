@@ -1,9 +1,11 @@
-import type { TravelIndex } from './travel.ts'
+import type { Region, TravelIndex } from './travel.ts'
 import {
 	isTravelDate,
 	todayTravelDate,
 	type TravelPlace,
 } from './travelPlaces.ts'
+
+export type TravelStatsDistrict = Pick<Region, 'id' | 'name'>
 
 export type TravelProvinceStats = {
 	provinceId: string
@@ -11,6 +13,8 @@ export type TravelProvinceStats = {
 	visitedPlaceCount: number
 	visitedDistrictCount: number
 	totalDistrictCount: number
+	visitedDistricts: TravelStatsDistrict[]
+	unvisitedDistricts: TravelStatsDistrict[]
 	percentage: number
 }
 
@@ -26,6 +30,11 @@ export type TravelStats = {
 	unknownRegionPlaceCount: number
 	undatedPlaceCount: number
 	provinceRows: TravelProvinceStats[]
+}
+
+const districtCollator = new Intl.Collator('ko-KR')
+function byDistrictName(a: TravelStatsDistrict, b: TravelStatsDistrict) {
+	return districtCollator.compare(a.name, b.name)
 }
 
 function currentTravelYear(today: string): number {
@@ -87,20 +96,20 @@ export function buildTravelStats(
 		visitedPlaceCount: 0,
 		visitedDistrictCount: 0,
 		totalDistrictCount: 0,
+		visitedDistricts: [],
+		unvisitedDistricts: [],
 		percentage: 0,
 	}))
 	const rows = new Map(provinceRows.map(row => [row.provinceId, row]))
-	const districts = new Map<string, string>()
+	const districts = new Map<
+		string,
+		{ row: TravelProvinceStats; name: string }
+	>()
 	for (const region of index.nodes) {
-		if (
-			region.level !== 'district' ||
-			!region.parentId ||
-			!rows.has(region.parentId) ||
-			districts.has(region.id)
-		)
-			continue
-		districts.set(region.id, region.parentId)
-		rows.get(region.parentId)!.totalDistrictCount++
+		if (region.level !== 'district' || !region.parentId) continue
+		const row = rows.get(region.parentId)
+		if (!row || districts.has(region.id)) continue
+		districts.set(region.id, { row, name: region.name })
 	}
 	// A duplicate source place must neither inflate counts nor hide a dated visit
 	// merely because an earlier duplicate had no visit dates.
@@ -128,41 +137,49 @@ export function buildTravelStats(
 	let visitedPlaceCount = 0
 	let unknownRegionPlaceCount = 0
 	let undatedPlaceCount = 0
-	const visitedDistricts = new Set<string>()
+	const visitedDistrictIds = new Set<string>()
 	for (const [placeId, visit] of visitsByPlace) {
 		if (!visit.hasValidDate) undatedPlaceCount++
 		if (!visit.visitedInPeriod) continue
 		visitedPlaceCount++
 		const districtId = placeDistricts.get(placeId)
-		const provinceId = districtId && districts.get(districtId)
+		const entry = districtId && districts.get(districtId)
 		const district = districtId ? index.byId.get(districtId) : undefined
 		if (
 			!districtId ||
-			!provinceId ||
+			!entry ||
 			district?.level !== 'district' ||
-			district.parentId !== provinceId
+			district.parentId !== entry.row.provinceId
 		) {
 			unknownRegionPlaceCount++
 			continue
 		}
-		const row = rows.get(provinceId)!
-		row.visitedPlaceCount++
-		if (!visitedDistricts.has(districtId)) {
-			visitedDistricts.add(districtId)
-			row.visitedDistrictCount++
-		}
+		entry.row.visitedPlaceCount++
+		visitedDistrictIds.add(districtId)
 	}
-	for (const row of provinceRows)
+	for (const [id, { row, name }] of districts) {
+		const list = visitedDistrictIds.has(id)
+			? row.visitedDistricts
+			: row.unvisitedDistricts
+		list.push({ id, name })
+	}
+	for (const row of provinceRows) {
+		row.visitedDistricts.sort(byDistrictName)
+		row.unvisitedDistricts.sort(byDistrictName)
+		row.visitedDistrictCount = row.visitedDistricts.length
+		row.totalDistrictCount =
+			row.visitedDistrictCount + row.unvisitedDistricts.length
 		row.percentage = row.totalDistrictCount
 			? (row.visitedDistrictCount / row.totalDistrictCount) * 100
 			: 0
+	}
 	return {
 		year,
 		today,
 		startDate: yearStart ?? firstVisitDate,
 		endDate,
 		visitedPlaceCount,
-		visitedDistrictCount: visitedDistricts.size,
+		visitedDistrictCount: visitedDistrictIds.size,
 		unknownRegionPlaceCount,
 		undatedPlaceCount,
 		provinceRows,
