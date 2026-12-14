@@ -13,6 +13,7 @@ export type IconName =
 	| 'route'
 	| 'phone'
 	| 'grid'
+	| 'chart'
 
 export default function Icon({
 	name,

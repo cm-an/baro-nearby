@@ -5743,3 +5743,211 @@ textarea {
 	flex: 0 0 100%;
 	margin: 0;
 }
+
+/* Read-only annual coverage; the existing map and timeline keep their filters. */
+.app-dialog.travel-stats-dialog {
+	width: min(600px, calc(100vw - 32px));
+	max-width: 600px;
+}
+.travel-stats-content {
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	word-break: keep-all;
+	overflow-wrap: break-word;
+	padding: var(--space-5) var(--space-6) var(--space-6);
+}
+.travel-stats-period {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-4);
+	justify-content: space-between;
+	font-size: 13px;
+	color: var(--ink-secondary);
+	line-height: 1.6;
+	margin-bottom: var(--space-5);
+}
+.travel-stats-period > span,
+.travel-stats-help {
+	color: var(--muted);
+}
+.travel-stats-summary {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--space-4);
+	padding: var(--space-5) 0;
+	border-top: 1px solid var(--line);
+	border-bottom: 1px solid var(--line);
+	margin-bottom: var(--space-6);
+}
+.travel-stats-summary > div + div {
+	border-left: 1px solid var(--line);
+	padding-left: var(--space-5);
+}
+.travel-stats-summary dt {
+	font-size: 13px;
+	color: var(--ink-secondary);
+	margin-bottom: var(--space-2);
+}
+.travel-stats-summary dd {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-2);
+	margin: 0;
+}
+.travel-stats-summary strong {
+	font-size: 36px;
+	font-weight: 750;
+	line-height: 1.2;
+	letter-spacing: -1px;
+	font-variant-numeric: tabular-nums;
+}
+.travel-stats-summary dd > span {
+	font-size: 12px;
+	color: var(--muted);
+}
+.travel-stats-section-title {
+	margin-bottom: var(--space-2);
+}
+.travel-stats-section-title h3 {
+	font-size: 16px;
+	font-weight: 700;
+	margin-bottom: var(--space-2);
+}
+.travel-stats-section-title p,
+.travel-stats-help {
+	font-size: 13px;
+	line-height: 1.7;
+}
+.travel-stats-help {
+	margin-bottom: var(--space-4);
+}
+.travel-stats-section-title p {
+	color: var(--muted);
+}
+.travel-stats-provinces {
+	list-style: none;
+	padding: 0;
+	margin: 0 0 var(--space-5);
+}
+.travel-stats-provinces li {
+	padding: var(--space-4) 0;
+	border-bottom: 1px solid var(--line);
+}
+.travel-stats-province-title,
+.travel-stats-provinces li > p {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: var(--space-1) var(--space-3);
+}
+.travel-stats-province-title h4 {
+	font-size: 14px;
+	font-weight: 650;
+}
+.travel-stats-province-title strong {
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+}
+.travel-stats-provinces meter {
+	display: block;
+	width: 100%;
+	height: 8px;
+	appearance: none;
+	border: 0;
+	border-radius: 4px;
+	background: var(--field);
+	overflow: hidden;
+	margin: var(--space-3) 0 var(--space-2);
+}
+.travel-stats-provinces meter::-webkit-meter-bar {
+	border: 0;
+	border-radius: 4px;
+	background: var(--field);
+	box-shadow: none;
+}
+.travel-stats-provinces meter::-webkit-meter-optimum-value {
+	background: var(--travel-stats-color);
+	border-radius: 4px;
+}
+.travel-stats-provinces meter::-moz-meter-bar {
+	background: var(--travel-stats-color);
+	border-radius: 4px;
+}
+.travel-stats-provinces li > p {
+	font-size: 12px;
+	line-height: 1.6;
+	color: var(--muted);
+	font-variant-numeric: tabular-nums;
+}
+.travel-stats-notice,
+.travel-stats-empty {
+	margin-bottom: var(--space-5);
+	padding: var(--space-4);
+	background: var(--field);
+	border-radius: var(--control-radius);
+	font-size: 13px;
+	line-height: 1.7;
+	color: var(--ink-secondary);
+}
+.travel-stats-notice > p + p {
+	margin-top: var(--space-1);
+}
+.travel-stats-notice .text-button,
+.travel-stats-empty .text-button {
+	min-height: 44px;
+	margin-top: var(--space-2);
+}
+.travel-stats-criteria {
+	border-top: 1px solid var(--line);
+	margin-top: var(--space-5);
+	font-size: 13px;
+	line-height: 1.7;
+	color: var(--muted);
+}
+.travel-stats-criteria summary {
+	padding: var(--space-3) 0;
+	min-height: 44px;
+	cursor: pointer;
+	color: var(--ink-secondary);
+	font-weight: 600;
+}
+.travel-stats-criteria ul {
+	padding-left: var(--space-4);
+}
+.travel-stats-criteria li + li {
+	margin-top: var(--space-2);
+}
+.travel-timeline-stats {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: 44px;
+	margin-bottom: var(--space-4);
+}
+@media (max-width: 700px) {
+	.app-dialog.travel-stats-dialog {
+		width: 100%;
+		max-width: 100%;
+		height: 100dvh;
+		max-height: 100dvh;
+		inset: 0;
+		margin: 0;
+		border-radius: 0;
+	}
+	.travel-stats-content {
+		padding: var(--space-4) var(--space-4)
+			calc(var(--space-6) + env(safe-area-inset-bottom));
+	}
+	.travel-stats-summary {
+		gap: var(--space-3);
+	}
+	.travel-stats-summary > div + div {
+		padding-left: var(--space-3);
+	}
+	.travel-stats-summary strong {
+		font-size: 32px;
+	}
+}

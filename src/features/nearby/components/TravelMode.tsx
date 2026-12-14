@@ -32,6 +32,7 @@ import {
 } from '../model/travelPlaces'
 import TravelPlacesDialog from './TravelPlacesDialog'
 import TravelTimeline from './TravelTimeline'
+import TravelStatsDialog from './TravelStatsDialog'
 import TravelRegionNavigation from './TravelRegionNavigation'
 import { TravelPlaceSummary } from './MapPlaceSummary'
 import type { MapController } from '../model/types'
@@ -147,6 +148,7 @@ function TravelMap({
 		placesReadOnly: places.readOnly,
 	})
 	const [groupDialogOpen, setGroupDialogOpen] = useState(false)
+	const [statsOpen, setStatsOpen] = useState(false)
 	const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
 	const selectedGroup =
 		groups.items.find(group => group.id === selectedGroupId) || null
@@ -317,6 +319,28 @@ function TravelMap({
 		[index, displayRecord],
 	)
 	const provinces = index.children.get(null)!
+	const statsFeatures = useMemo(
+		() =>
+			!overviewLoading && provinces.every(province => !!overview[province.id])
+				? provinces.flatMap(province => overview[province.id])
+				: null,
+		[overview, overviewLoading, provinces],
+	)
+	const statsRecordStatus = auth.user
+		? cloud.busy
+			? 'loading'
+			: cloud.connected && !cloud.loading
+				? 'ready'
+				: cloud.lastSyncedAt !== null
+					? 'cached'
+					: cloud.error && !cloud.loading
+						? 'unavailable'
+						: 'loading'
+		: !guestPlaces.ready
+			? 'loading'
+			: guestPlaces.readOnly
+				? 'unavailable'
+				: 'ready'
 	const total = parent
 		? index.totals.get(parent.id)!
 		: index.nodes.filter(n => n.level === 'district').length
@@ -863,11 +887,11 @@ function TravelMap({
 					<div className='map-tool-group' role='group' aria-label='여행 기록'>
 						<button
 							className='travel-mode-button'
-							aria-pressed='true'
-							onClick={onClose}
+							aria-label='여행 통계'
+							onClick={() => setStatsOpen(true)}
 						>
-							<Icon name='route' />
-							여행
+							<Icon name='chart' />
+							통계
 						</button>
 						<button
 							type='button'
@@ -1305,6 +1329,7 @@ function TravelMap({
 			</section>
 			{travelView === 'timeline' && (
 				<TravelTimeline
+					onOpenStats={() => setStatsOpen(true)}
 					items={travelGroupTimelinePlaces(groupPlaces, selectedGroup)}
 					filteredItems={timelinePlaces}
 					groupControls={groupControls(true)}
@@ -1440,6 +1465,33 @@ function TravelMap({
 						closePlaces()
 						focusPlace(id)
 					}}
+				/>
+			)}
+			{statsOpen && (
+				<TravelStatsDialog
+					index={index}
+					items={places.items}
+					districtFeatures={statsFeatures}
+					regionsError={!!overviewError || (!country.length && !!data?.error)}
+					recordStatus={statsRecordStatus}
+					recordNotice={
+						auth.user
+							? cloud.loading
+								? '계정의 최신 기록을 확인하고 있어요.'
+								: cloud.error || cloud.notice
+							: guestPlaces.warning
+					}
+					refreshing={cloud.loading || cloud.busy}
+					lastSyncedAt={auth.user ? cloud.lastSyncedAt : null}
+					accountStorage={!!auth.user}
+					onRetryRecords={
+						auth.user && store ? () => void store.refresh() : undefined
+					}
+					onRetryRegions={() => {
+						if (!country.length) setAttempt(value => value + 1)
+						else setOverviewAttempt(value => value + 1)
+					}}
+					onClose={() => setStatsOpen(false)}
 				/>
 			)}
 			{groupDialogOpen && (

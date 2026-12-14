@@ -27,6 +27,7 @@ type Props = {
 	onOpenPlace: (placeId: string, visitId: string) => void
 	onEditVisit: (placeId: string, visitId: string) => void
 	onOpenPlaces: () => void
+	onOpenStats: () => void
 }
 
 export default function TravelTimeline(props: Props) {
@@ -61,6 +62,14 @@ export default function TravelTimeline(props: Props) {
 					{props.groupControls}
 					<h2>{props.groupName || '방문의 순간들'}</h2>
 					<p>기억하고 싶은 날을 차곡차곡 모아보세요.</p>
+					<button
+						className='travel-timeline-stats text-button'
+						aria-label='여행 통계'
+						onClick={props.onOpenStats}
+					>
+						<Icon name='chart' />
+						올해 여행 통계
+					</button>
 					<button
 						className='travel-timeline-filter-toggle text-button'
 						aria-expanded={filtersOpen}
