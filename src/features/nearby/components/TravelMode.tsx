@@ -629,6 +629,18 @@ function TravelMap({
 			setSelectedId(region.id)
 		}
 	}
+	function selectStatsDistrict(districtId: string) {
+		if (index.byId.get(districtId)?.level !== 'district') return
+		setStatsOpen(false)
+		setTravelView('map')
+		setPlaceDialog(null)
+		setDrawerOpen(false)
+		setSummaryVisitId(undefined)
+		selectNavigationRegion(districtId)
+		requestAnimationFrame(() =>
+			container.current?.focus({ preventScroll: true }),
+		)
+	}
 	function choose(id: string) {
 		const region = index.byId.get(id)
 		if (!region || !canSelectTravelRegion(region, parentId)) return
@@ -869,6 +881,11 @@ function TravelMap({
 					id='travel-map'
 					tabIndex={0}
 					aria-label='지역을 선택하는 여행 지도'
+					aria-description={
+						selected && parent
+							? `${parent.name} ${selected.name} 선택됨`
+							: undefined
+					}
 					aria-busy={loading || viewportKey !== key}
 					onKeyDown={event => {
 						if (event.key === 'Escape') {
@@ -1500,6 +1517,7 @@ function TravelMap({
 						if (!country.length) national.retry()
 						else setOverviewAttempt(value => value + 1)
 					}}
+					onSelectDistrict={selectStatsDistrict}
 					onClose={() => setStatsOpen(false)}
 				/>
 			)}

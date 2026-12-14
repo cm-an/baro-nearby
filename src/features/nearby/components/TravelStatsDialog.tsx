@@ -26,7 +26,6 @@ import {
 	buildTravelStats,
 	travelStatsYears,
 	type TravelProvinceStats,
-	type TravelStatsDistrict,
 	type TravelStatsPeriod,
 } from '../model/travelStats'
 
@@ -42,17 +41,21 @@ type Props = {
 	accountStorage: boolean
 	onRetryRecords?: () => void
 	onRetryRegions: () => void
+	onSelectDistrict: (districtId: string) => void
 	onClose: () => void
 }
 
 function DistrictList({
-	districts,
+	row,
 	visited,
+	onSelectDistrict,
 }: {
-	districts: TravelStatsDistrict[]
+	row: TravelProvinceStats
 	visited: boolean
+	onSelectDistrict: Props['onSelectDistrict']
 }) {
 	const label = visited ? '방문한 시군구' : '미방문 시군구'
+	const districts = visited ? row.visitedDistricts : row.unvisitedDistricts
 	return (
 		<div className='travel-stats-district-group' data-visited={visited}>
 			<h5>
@@ -61,7 +64,15 @@ function DistrictList({
 			{districts.length ? (
 				<ul aria-label={label}>
 					{districts.map(district => (
-						<li key={district.id}>{district.name}</li>
+						<li key={district.id}>
+							<button
+								type='button'
+								aria-label={`${row.name} ${district.name} 지도에서 보기`}
+								onClick={() => onSelectDistrict(district.id)}
+							>
+								{district.name}
+							</button>
+						</li>
 					))}
 				</ul>
 			) : (
@@ -77,10 +88,12 @@ function ProvinceRow({
 	row,
 	expanded,
 	onToggle,
+	onSelectDistrict,
 }: {
 	row: TravelProvinceStats
 	expanded: boolean
 	onToggle: () => void
+	onSelectDistrict: Props['onSelectDistrict']
 }) {
 	const id = useId()
 	const item = useRef<HTMLLIElement>(null)
@@ -145,10 +158,18 @@ function ProvinceRow({
 				{expanded &&
 					(row.totalDistrictCount ? (
 						<>
-							<DistrictList districts={row.visitedDistricts} visited />
+							<p className='travel-stats-map-hint'>
+								시군구 이름을 누르면 지도로 이동해요.
+							</p>
 							<DistrictList
-								districts={row.unvisitedDistricts}
+								row={row}
+								visited
+								onSelectDistrict={onSelectDistrict}
+							/>
+							<DistrictList
+								row={row}
 								visited={false}
+								onSelectDistrict={onSelectDistrict}
 							/>
 						</>
 					) : (
@@ -343,6 +364,7 @@ export default function TravelStatsDialog(props: Props) {
 										<ProvinceRow
 											key={row.provinceId}
 											row={row}
+											onSelectDistrict={props.onSelectDistrict}
 											expanded={expandedProvince === row.provinceId}
 											onToggle={() =>
 												setExpandedProvince(

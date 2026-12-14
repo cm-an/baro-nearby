@@ -4,6 +4,8 @@
 
 현재 공개 버전은 [v2.21.0](releases/v2.21.0.md)이다. 기존 개인 공개 Sites #68에 시도별 방문·미방문 시군구 상세 조회를 배포했다. 프론트엔드만 변경했다.
 
+로컬 `2.22.0`에서는 통계의 시군구 이름을 누르면 통계 창이 닫히고 해당 지역으로 지도가 이동한다. `TravelStatsDialog.tsx`가 시군구 ID를 전달하고 `TravelMode.tsx`가 기존 상단 지역 선택 동작을 재사용한다. 방문 기록이나 API·DB는 변경하지 않는다.
+
 시도별 방문 비율을 누르면 방문·미방문 시군구가 펼쳐진다. `travelStats.ts`에서 같은 기간의 두 목록으로 비율을 계산하고, `TravelStatsDialog.tsx`에서 펼친 시도를 유지한 채 기간을 바꿀 수 있다. 테스트는 `tests/travelStats.test.ts`와 `tests/e2e/travel-stats.spec.ts`에 있다.
 
 여행 통계는 올해·과거 연도·전체 기간을 지원한다. `travelStats.ts`에서 유효한 방문 날짜로 연도 목록을 만들고 기간 안의 장소와 시군구를 각각 한 번만 센다. `TravelStatsDialog.tsx`가 기간 선택과 로딩·캐시·실패 안내를 담당한다. `TravelMode.tsx`는 기존처럼 전체 기록과 완료된 전국 경계를 전달한다. 기간을 바꿀 때 추가 조회나 저장은 없고 API·DB 배포와 새 의존성도 필요 없다. 자세한 기준은 [여행 통계](PRD.md#여행-통계)를 따른다.

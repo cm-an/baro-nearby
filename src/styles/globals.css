@@ -5967,6 +5967,9 @@ textarea {
 	font-size: 13px;
 	line-height: 1.6;
 }
+.travel-stats-map-hint {
+	margin-bottom: var(--space-3);
+}
 .travel-stats-district-group + .travel-stats-district-group {
 	margin-top: var(--space-3);
 	border-top: 1px solid var(--line);
@@ -5992,10 +5995,38 @@ textarea {
 }
 .travel-stats-district-group ul {
 	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(min(100%, 7.7em), 1fr));
-	gap: var(--space-2);
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 8em), 1fr));
+	column-gap: var(--space-1);
+	margin-inline: calc(-1 * var(--space-1));
 	list-style: none;
 	padding: 0;
+}
+.travel-stats-district-group button {
+	display: block;
+	width: 100%;
+	min-height: 44px;
+	padding: var(--space-1);
+	border-radius: 8px;
+	font-size: 14px;
+	line-height: 1.4;
+	text-align: left;
+	text-decoration: underline;
+	text-decoration-color: var(--line-strong);
+	text-underline-offset: 4px;
+}
+@media (hover: hover) {
+	.travel-stats-district-group button:hover {
+		background: var(--paper);
+		color: var(--accent-ink);
+		text-decoration-color: currentColor;
+	}
+}
+.travel-stats-district-group button:focus-visible,
+.travel-stats-district-group button:active {
+	outline-offset: -2px;
+	background: var(--accent-soft);
+	color: var(--accent-ink);
+	text-decoration: none;
 }
 .travel-stats-notice,
 .travel-stats-empty {

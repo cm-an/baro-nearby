@@ -428,6 +428,109 @@ test('시도 행을 펼쳐 방문·미방문 시군구를 보고 기간을 바�
 	expect(await sourceRaw(page)).toEqual(raw)
 })
 
+test('방문한 서울 중구와 미방문 부산 중구를 통계에서 선택하면 각 지역으로 지도가 이동한다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await freezeToday(page)
+	await seed(context, [places[0]])
+	await travel(page)
+	const raw = await sourceRaw(page)
+	const map = page.locator('#travel-map')
+	const path = page.getByRole('navigation', { name: '지도 지역 경로' })
+	const selected = map.locator('[data-region-order="selected"] path')
+
+	async function checkMap(province: string, id: string) {
+		await expect(
+			page.getByRole('button', { name: '여행 지도', exact: true }),
+		).toHaveAttribute('aria-pressed', 'true')
+		await expect(
+			path.getByRole('button', { name: `${province} 지도·지역 선택` }),
+		).toBeVisible()
+		await expect(
+			path.getByRole('button', { name: '중구 지도·시군구 선택', exact: true }),
+		).toHaveAttribute('aria-current', 'location')
+		await expect(map).toHaveAttribute('aria-busy', 'false')
+		await expect(map).toBeFocused()
+		await expect(selected).toHaveAttribute('data-region-id', id)
+		await expect(selected).toBeInViewport({ ratio: 0.8 })
+		// A highlighted district on the nationwide map is still visible, but tiny.
+		const area = (await map.boundingBox())!
+		const region = (await selected.boundingBox())!
+		expect(Math.max(region.width, region.height)).toBeGreaterThan(
+			Math.min(area.width, area.height) / 4,
+		)
+		expect(await sourceRaw(page)).toEqual(raw)
+	}
+
+	const fromMap = await openStats(page)
+	const seoulPanel = districtPanel(fromMap.dialog, '서울특별시')
+	await seoulPanel.toggle.click()
+	const visited = seoulPanel.visited.getByRole('button', {
+		name: '서울특별시 중구 지도에서 보기',
+		exact: true,
+	})
+	if (isMobile) await visited.tap()
+	else await visited.press('Enter')
+	await expect(fromMap.dialog).toBeHidden()
+	await checkMap('서울특별시', '11020')
+
+	await page.getByRole('button', { name: '타임라인', exact: true }).click()
+	const fromTimeline = await openStats(page)
+	const busanPanel = districtPanel(fromTimeline.dialog, '부산광역시')
+	await busanPanel.toggle.click()
+	const unvisited = busanPanel.unvisited.getByRole('button', {
+		name: '부산광역시 중구 지도에서 보기',
+		exact: true,
+	})
+	if (isMobile) await unvisited.tap()
+	else await unvisited.press('Space')
+	await expect(fromTimeline.dialog).toBeHidden()
+	await expect(page.getByRole('region', { name: '방문 타임라인' })).toBeHidden()
+	await checkMap('부산광역시', '21010')
+})
+
+test('통계에서 같은 시군구를 다시 선택하면 지도를 맞추고 마커 숨김을 유지한다', async ({
+	context,
+	page,
+}) => {
+	// Leaflet uses Date.now() to finish the animated flight, so keep time moving.
+	await page.clock.install({ time: new Date(`${today}T12:00:00+09:00`) })
+	await page.emulateMedia({ reducedMotion: 'no-preference' })
+	await seed(context, [places[2]])
+	await travel(page)
+	const map = page.locator('#travel-map')
+	const markerToggle = page.getByRole('button', { name: '여행 장소 마커 표시' })
+	await markerToggle.click()
+	const boundary = map.locator('[data-region-order="selected"] path')
+	async function goToSokcho() {
+		const { dialog } = await openStats(page)
+		const gangwon = districtPanel(dialog, '강원특별자치도')
+		await gangwon.toggle.click()
+		await gangwon.visited
+			.getByRole('button', { name: '강원특별자치도 속초시 지도에서 보기' })
+			.click()
+		await expect(dialog).toBeHidden()
+		await expect(map).toHaveAttribute('aria-busy', 'false')
+		await expect(boundary).toHaveAttribute('data-region-id', '32060')
+		await expect(markerToggle).toHaveAttribute('aria-pressed', 'false')
+	}
+	await goToSokcho()
+	const fitted = (await boundary.boundingBox())!
+	await page
+		.getByRole('button', { name: '여행 지도 확대', exact: true })
+		.click()
+	await expect
+		.poll(async () => (await boundary.boundingBox())!.width)
+		.toBeGreaterThan(fitted.width * 1.1)
+	await goToSokcho()
+	const restored = (await boundary.boundingBox())!
+	expect(Math.abs(restored.width - fitted.width)).toBeLessThan(3)
+	expect(Math.abs(restored.x - fitted.x)).toBeLessThan(3)
+	expect(Math.abs(restored.y - fitted.y)).toBeLessThan(3)
+})
+
 test('320px에서 키보드로 방문을 마친 세종과 긴 경기 미방문 목록을 열고 닫는다', async ({
 	context,
 	page,
