@@ -454,6 +454,8 @@ test('51곳을 두 번 일괄 조회하고 두 번째 페이지의 날짜·메�
 		const request = route.request(),
 			url = new URL(request.url())
 		if (request.method() === 'OPTIONS') return json(route, {})
+		if (url.pathname.endsWith('/travel-groups') && request.method() === 'GET')
+			return json(route, { data: { groups: [], revision: 0 } })
 		if (url.pathname.endsWith('/nearby-profile'))
 			return json(route, {
 				data: {

@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useMemo, useState } from 'react'
+import { useId, useMemo, useState, type ReactNode } from 'react'
 import Icon from '@components/Icon'
 import type { TravelIndex } from '../model/travel'
 import {
@@ -12,6 +12,8 @@ import {
 import { TravelPlaceSearch } from './TravelPlacesDialog'
 
 type Props = {
+	groupControls?: ReactNode
+	groupName?: string
 	items: TravelPlace[]
 	filteredItems: TravelPlace[]
 	index: TravelIndex
@@ -56,7 +58,8 @@ export default function TravelTimeline(props: Props) {
 		>
 			<div className='travel-timeline-layout'>
 				<aside className='travel-timeline-search'>
-					<h2>방문의 순간들</h2>
+					{props.groupControls}
+					<h2>{props.groupName || '방문의 순간들'}</h2>
 					<p>기억하고 싶은 날을 차곡차곡 모아보세요.</p>
 					<button
 						className='travel-timeline-filter-toggle text-button'
@@ -136,7 +139,9 @@ export default function TravelTimeline(props: Props) {
 									place.visits?.some(visit => visit.inTimeline !== false),
 								)
 									? '조건에 맞는 방문 기록이 없어요. 검색어나 지역을 바꿔보세요.'
-									: '방문 날짜를 선택하고 ‘타임라인에 추가’를 체크해보세요.'}
+									: props.groupName
+										? '이 여행 기간에 타임라인에 추가한 방문 기록이 없어요.'
+										: '방문 날짜를 선택하고 ‘타임라인에 추가’를 체크해보세요.'}
 							</p>
 							<button className='text-button' onClick={props.onOpenPlaces}>
 								기록한 장소 열기

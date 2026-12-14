@@ -6,6 +6,13 @@ import { createPortal } from 'react-dom'
 import Icon from '@components/Icon'
 import { createMap } from '../maps/createMap'
 import { useTravelPlaces } from '../hooks/useTravelPlaces'
+import { useTravelGroups } from '../hooks/useTravelGroups'
+import {
+	travelGroupPlaces,
+	travelGroupTimelinePlaces,
+	type TravelGroup,
+} from '../model/travelGroups'
+import TravelGroupsDialog, { TravelGroupSelect } from './TravelGroupsDialog'
 import { useGuestTravelRecord } from '../hooks/useGuestTravelRecord'
 import { useTravelDrawer } from '../hooks/useTravelDrawer'
 import { useAccountTravel } from '../hooks/useAccountTravel'
@@ -134,6 +141,39 @@ function TravelMap({
 					removeVisit: store.removeVisit,
 				}
 			: guestPlaces
+	const groups = useTravelGroups({
+		places: places.items,
+		placesReady: places.ready,
+		placesReadOnly: places.readOnly,
+	})
+	const [groupDialogOpen, setGroupDialogOpen] = useState(false)
+	const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
+	const selectedGroup =
+		groups.items.find(group => group.id === selectedGroupId) || null
+	const [pendingGroupLink, setPendingGroupLink] = useState<{
+		placeId: string
+		group: TravelGroup
+		error: string
+	} | null>(null)
+	const [linkBusy, setLinkBusy] = useState(false)
+	const pendingGroupTarget = groups.items.find(
+		group => group.id === pendingGroupLink?.group.id,
+	)
+	const placeStorageWarning = [
+		...new Set([places.warning, groups.warning].filter(Boolean)),
+	].join(' ')
+	const groupPlaces = useMemo(
+		() => travelGroupPlaces(places.items, selectedGroup),
+		[places.items, selectedGroup],
+	)
+	useEffect(() => {
+		if (
+			groups.ready &&
+			selectedGroupId &&
+			!groups.items.some(group => group.id === selectedGroupId)
+		)
+			setSelectedGroupId(null)
+	}, [groups.ready, groups.items, selectedGroupId])
 	const [travelView, setTravelView] = useState<'map' | 'timeline'>('map')
 	const [timelineOnly, setTimelineOnly] = useState(false)
 	const [summaryVisitId, setSummaryVisitId] = useState<string | undefined>()
@@ -215,29 +255,35 @@ function TravelMap({
 		[placeDistricts],
 	)
 	const matchedPlaces = useMemo(
-		() => filterTravelPlaces(places.items, index, placeDistricts, placeFilters),
-		[places.items, index, placeDistricts, placeFilters],
+		() => filterTravelPlaces(groupPlaces, index, placeDistricts, placeFilters),
+		[groupPlaces, index, placeDistricts, placeFilters],
+	)
+	const timelinePlaces = useMemo(
+		() => travelGroupTimelinePlaces(matchedPlaces, selectedGroup),
+		[matchedPlaces, selectedGroup],
 	)
 	const filteredPlaces = useMemo(
 		() =>
 			timelineOnly
 				? [
 						...new Map(
-							travelTimelineEntries(matchedPlaces, placeFilters.query).map(
+							travelTimelineEntries(timelinePlaces, placeFilters.query).map(
 								entry => [entry.place.id, entry.place],
 							),
 						).values(),
 					]
 				: matchedPlaces,
-		[matchedPlaces, timelineOnly, placeFilters.query],
+		[matchedPlaces, timelinePlaces, timelineOnly, placeFilters.query],
 	)
 	const hasPlaceFilters = !!(
+		selectedGroup ||
 		timelineOnly ||
 		placeFilters.query.trim() ||
 		placeFilters.provinceId ||
 		placeFilters.districtId
 	)
 	const placeFilterLabel = [
+		selectedGroup?.name,
 		timelineOnly ? '방문 기록' : '',
 		placeFilters.query.trim(),
 		placeFilters.provinceId === UNMATCHED_TRAVEL_REGION
@@ -589,6 +635,47 @@ function TravelMap({
 		if (markersVisible) setSummaryPlaceId(null)
 		setMarkersVisible(visible => !visible)
 	}
+	function selectTravelGroup(id: string | null, savedGroup?: TravelGroup) {
+		setSelectedGroupId(id)
+		setTimelineOnly(false)
+		setPlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
+		setFocusedPlaceId(null)
+		setSummaryPlaceId(null)
+		setPath([])
+		setSelectedId(null)
+		setMarkersVisible(true)
+		const group =
+			savedGroup || groups.items.find(item => item.id === id) || null
+		setFilterViewBounds(
+			travelPlacesBounds(travelGroupPlaces(places.items, group)),
+		)
+		setDrawerOpen(false)
+		refit()
+	}
+	function groupControls(timeline = false) {
+		return (
+			<div className='travel-group-controls'>
+				{timeline && groups.warning && (
+					<p className='travel-group-help' role='status'>
+						{groups.warning}
+					</p>
+				)}
+				<TravelGroupSelect
+					items={groups.items}
+					selectedId={selectedGroupId}
+					ready={groups.ready}
+					onSelect={selectTravelGroup}
+				/>
+				<button
+					className='text-button'
+					aria-label={timeline ? '여행 묶음 관리' : '여행 묶음 목록 관리'}
+					onClick={() => setGroupDialogOpen(true)}
+				>
+					관리
+				</button>
+			</div>
+		)
+	}
 	function showFilteredPlaces() {
 		showPlacesOnMap(filteredPlaces)
 	}
@@ -819,6 +906,14 @@ function TravelMap({
 							</span>
 						</button>
 						<button
+							className='travel-mode-button'
+							aria-label='여행 묶음 관리'
+							onClick={() => setGroupDialogOpen(true)}
+						>
+							<Icon name='grid' />
+							묶음
+						</button>
+						<button
 							className='travel-mode-button travel-places-toggle'
 							aria-label='여행 장소 기록 열기'
 							disabled={!places.ready}
@@ -885,7 +980,7 @@ function TravelMap({
 					<div
 						className='travel-place-filter-bar'
 						aria-label='지도에 적용된 장소 검색·필터'
-						style={places.warning ? { bottom: 170 } : undefined}
+						style={placeStorageWarning ? { bottom: 170 } : undefined}
 					>
 						<Icon name='search' />
 						<span title={placeFilterLabel}>{placeFilterLabel}</span>
@@ -893,15 +988,74 @@ function TravelMap({
 						<button
 							type='button'
 							aria-label='장소 검색·필터 초기화'
-							onClick={() => changePlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)}
+							onClick={() => {
+								changePlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
+								if (selectedGroupId) selectTravelGroup(null)
+							}}
 						>
 							해제
 						</button>
 					</div>
 				)}
-				{places.warning && (
+				{pendingGroupLink && (
+					<div className='travel-group-link-warning' role='status'>
+						<p>
+							장소는 저장했지만 ‘{pendingGroupLink.group.name}’에 연결하지
+							못했어요. {pendingGroupLink.error}
+						</p>
+						<p>
+							{pendingGroupTarget
+								? `연결할 여행: ${pendingGroupTarget.name} (${pendingGroupTarget.startDate} ~ ${pendingGroupTarget.endDate})`
+								: '이 여행을 확인할 수 없어요. 장소는 전체 여행에서 볼 수 있어요.'}
+						</p>
+						{groups.readOnly && (
+							<button
+								className='text-button'
+								disabled={linkBusy}
+								onClick={() => groups.refresh()}
+							>
+								여행 묶음 동기화
+							</button>
+						)}
+						<button
+							className='text-button'
+							disabled={groups.readOnly || linkBusy || !pendingGroupTarget}
+							onClick={async () => {
+								if (!pendingGroupTarget) return
+								setLinkBusy(true)
+								try {
+									const error = await groups.linkPlace(
+										pendingGroupTarget.id,
+										pendingGroupLink.placeId,
+										pendingGroupTarget,
+									)
+									if (error)
+										setPendingGroupLink(value =>
+											value ? { ...value, error } : value,
+										)
+									else {
+										setPendingGroupLink(null)
+										selectTravelGroup(pendingGroupLink.group.id)
+									}
+								} finally {
+									setLinkBusy(false)
+								}
+							}}
+						>
+							묶음 연결 다시 시도
+						</button>
+						<button
+							className='text-button'
+							disabled={linkBusy}
+							onClick={() => setPendingGroupLink(null)}
+						>
+							안내 닫기
+						</button>
+					</div>
+				)}
+				{placeStorageWarning && (
 					<p className='travel-place-storage-warning' role='status'>
-						{places.warning}
+						{placeStorageWarning}
 					</p>
 				)}
 				{mapError && (
@@ -959,6 +1113,7 @@ function TravelMap({
 					inert={mobile && !drawerOpen}
 					aria-hidden={mobile && !drawerOpen}
 				>
+					{groupControls()}
 					<nav className='travel-breadcrumb' aria-label='여행 지역 단계'>
 						<button onClick={() => navigate([])}>대한민국</button>
 						{path.map((id, i) => (
@@ -1150,8 +1305,10 @@ function TravelMap({
 			</section>
 			{travelView === 'timeline' && (
 				<TravelTimeline
-					items={places.items}
-					filteredItems={matchedPlaces}
+					items={travelGroupTimelinePlaces(groupPlaces, selectedGroup)}
+					filteredItems={timelinePlaces}
+					groupControls={groupControls(true)}
+					groupName={selectedGroup?.name}
 					index={index}
 					filters={placeFilters}
 					regionsLoading={overviewLoading}
@@ -1223,6 +1380,9 @@ function TravelMap({
 					timelineDefault={places.timelineDefault}
 					onTimelineDefaultChange={places.setTimelineDefault}
 					findLocations={findLocations}
+					travelGroups={groups.items}
+					groupsReadOnly={groups.readOnly}
+					initialGroupId={selectedGroupId || undefined}
 					onSaveVisit={(placeId, visit, original) =>
 						auth.user
 							? store
@@ -1232,13 +1392,34 @@ function TravelMap({
 					}
 					onRemoveVisit={places.removeVisit}
 					onClose={closePlaces}
-					onSave={async (place, initialVisit, original) => {
+					onSave={async (place, initialVisit, original, groupId) => {
+						const targetGroup = groups.items.find(group => group.id === groupId)
+						if (groupId && (!targetGroup || groups.readOnly))
+							return '여행 묶음을 다시 확인한 뒤 저장해주세요.'
 						const error = await (auth.user
 							? store
 								? store.savePlace(place, initialVisit, original)
 								: Promise.resolve('계정 연결을 확인한 후 다시 시도해주세요.')
 							: guestPlaces.save(place, initialVisit, original))
 						if (!error) {
+							if (targetGroup && !original) {
+								const linkError = await groups.linkPlace(
+									targetGroup.id,
+									place.id,
+									targetGroup,
+								)
+								if (linkError) {
+									setPendingGroupLink({
+										placeId: place.id,
+										group: targetGroup,
+										error: linkError,
+									})
+									setSelectedGroupId(null)
+								} else {
+									setSelectedGroupId(targetGroup.id)
+									setPendingGroupLink(null)
+								}
+							} else if (!original) setSelectedGroupId(null)
 							setPlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
 							setTimelineOnly(false)
 							closePlaces()
@@ -1259,6 +1440,24 @@ function TravelMap({
 						closePlaces()
 						focusPlace(id)
 					}}
+				/>
+			)}
+			{groupDialogOpen && (
+				<TravelGroupsDialog
+					items={groups.items}
+					places={places.items}
+					selectedId={selectedGroupId}
+					ready={groups.ready}
+					readOnly={groups.readOnly}
+					warning={groups.warning}
+					accountStorage={groups.accountStorage}
+					onSelect={selectTravelGroup}
+					onSave={groups.save}
+					onRemove={groups.remove}
+					onRefresh={() => void groups.refresh()}
+					guestImport={groups.guestImport}
+					onImport={groups.importGuest}
+					onClose={() => setGroupDialogOpen(false)}
 				/>
 			)}
 		</main>

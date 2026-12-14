@@ -1,6 +1,14 @@
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { cp, mkdtemp, readFile, rm, stat, symlink } from 'node:fs/promises'
+import {
+	cp,
+	mkdir,
+	mkdtemp,
+	readFile,
+	rm,
+	stat,
+	symlink,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -35,6 +43,14 @@ try {
 		'postcss.config.mjs',
 	])
 		await cp(join(source, name), join(work, name), { recursive: true })
+	// A test-only entry supplies deterministic address results to the real form.
+	// It exists only in this isolated build, never in src/app or a release.
+	const groupFixture = join(work, 'src/app/e2e-travel-groups')
+	await mkdir(groupFixture, { recursive: true })
+	await cp(
+		join(source, 'tests/e2e/fixtures/travel-groups-page.tsx'),
+		join(groupFixture, 'page.tsx'),
+	)
 	await symlink(
 		join(source, 'node_modules'),
 		join(work, 'node_modules'),

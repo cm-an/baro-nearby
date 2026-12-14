@@ -47,6 +47,8 @@ async function account(context: BrowserContext) {
 				'',
 			)
 		if (request.method() === 'OPTIONS') return json(route, {})
+		if (path === '/travel-groups' && request.method() === 'GET')
+			return json(route, { data: { groups: [], revision: 0 } })
 		if (path !== '/nearby-profile')
 			throw new Error('Unexpected nearby fixture path: ' + path)
 		if (request.method() === 'PUT') {

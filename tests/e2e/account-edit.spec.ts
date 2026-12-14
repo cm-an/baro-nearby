@@ -83,6 +83,8 @@ async function account(context: BrowserContext, conditionalWrites = true) {
 		const path = url.pathname.replace('/functions/v1/travel-api', '')
 		const method = req.method()
 		if (method === 'OPTIONS') return json(route, {})
+		if (path === '/travel-groups' && method === 'GET')
+			return json(route, { data: { groups: [], revision: 0 } })
 		if (path === '/nearby-profile' && method === 'GET')
 			return json(route, {
 				data: {

@@ -20,6 +20,7 @@ import {
 	type TravelVisit,
 } from '../model/travelPlaces'
 import type { TravelIndex } from '../model/travel'
+import type { TravelGroup } from '../model/travelGroups'
 import { TRAVEL_WRITE_CONFLICT_MESSAGE } from '../model/travelCloud'
 
 type SaveResult = string | null | Promise<string | null>
@@ -27,6 +28,9 @@ type LatestPlaceResult = { place: TravelPlace } | { error: string }
 type LoadLatestPlace = (id: string) => Promise<LatestPlaceResult>
 
 type Props = {
+	travelGroups?: TravelGroup[]
+	groupsReadOnly?: boolean
+	initialGroupId?: string
 	items: TravelPlace[]
 	filteredItems: TravelPlace[]
 	index: TravelIndex
@@ -49,6 +53,7 @@ type Props = {
 		place: TravelPlace,
 		initialVisit?: TravelVisit,
 		original?: TravelPlace | null,
+		groupId?: string,
 	) => SaveResult
 	onRemove: (id: string) => SaveResult
 	onSaveVisit: (
@@ -147,6 +152,9 @@ export default function TravelPlacesDialog(props: Props) {
 					<TravelPlaceEditor
 						key={id || 'new'}
 						initial={editorItem}
+						travelGroups={props.travelGroups}
+						groupsReadOnly={props.groupsReadOnly}
+						initialGroupId={props.initialGroupId}
 						findLocations={props.findLocations}
 						readOnly={props.readOnly}
 						onSave={props.onSave}
@@ -765,6 +773,9 @@ function TravelVisitEditor({
 
 function TravelPlaceEditor({
 	initial,
+	travelGroups = [],
+	groupsReadOnly = false,
+	initialGroupId,
 	findLocations,
 	readOnly,
 	onSave,
@@ -773,6 +784,9 @@ function TravelPlaceEditor({
 	timelineDefault,
 	onTimelineDefaultChange,
 }: {
+	travelGroups?: TravelGroup[]
+	groupsReadOnly?: boolean
+	initialGroupId?: string
 	initial?: TravelPlace
 	findLocations?: MapController['findLocations']
 	readOnly: boolean
@@ -798,6 +812,7 @@ function TravelPlaceEditor({
 	const form = useForm({
 		defaultValues: {
 			name: initial?.name || '',
+			groupId: initialGroupId || '',
 			note: initial?.note || '',
 			date: '',
 			inTimeline: timelineDefault,
@@ -948,7 +963,7 @@ function TravelPlaceEditor({
 				className='location-name-form travel-entry-form'
 				noValidate
 				onSubmit={form.handleSubmit(
-					async ({ name, note, date, inTimeline }) => {
+					async ({ name, note, date, inTimeline, groupId }) => {
 						if (!point || readOnly) return
 						const error = await onSave(
 							{
@@ -961,11 +976,39 @@ function TravelPlaceEditor({
 								? { id: firstVisitId, date, note: '', inTimeline }
 								: undefined,
 							original.current,
+							!initial ? groupId || undefined : undefined,
 						)
 						if (error) setMessage(error)
 					},
 				)}
 			>
+				{!initial && travelGroups.length > 0 && (
+					<div className='travel-new-place-group'>
+						<label htmlFor='travel-place-group'>여행 묶음</label>
+						<select
+							id='travel-place-group'
+							disabled={readOnly || form.formState.isSubmitting}
+							{...form.register('groupId')}
+						>
+							<option value=''>묶지 않음</option>
+							{travelGroups.map(group => (
+								<option
+									key={group.id}
+									value={group.id}
+									disabled={groupsReadOnly}
+								>
+									{group.name}
+								</option>
+							))}
+						</select>
+						{groupsReadOnly && (
+							<p className='travel-group-help'>
+								묶음 연결을 사용할 수 없어요. ‘묶지 않음’을 선택하면 장소만
+								저장할 수 있어요.
+							</p>
+						)}
+					</div>
+				)}
 				<label htmlFor='travel-place-name'>
 					장소 이름 <span className='travel-field-optional'>(선택)</span>
 				</label>
