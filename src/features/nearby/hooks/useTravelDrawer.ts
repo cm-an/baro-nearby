@@ -33,19 +33,18 @@ export function useTravelDrawer() {
 	function startDrawerDrag(event: PointerEvent<HTMLButtonElement>) {
 		if (!mobile || !event.isPrimary || event.button !== 0) return
 		const element = drawer.current!
-		const min = 80 + parseFloat(getComputedStyle(element).paddingBottom)
+		const min =
+			event.currentTarget.offsetHeight +
+			parseFloat(getComputedStyle(element).paddingBottom)
+		const rect = element.getBoundingClientRect()
+		const frame = element.closest<HTMLElement>('.travel-mode')!
 		drawerDrag.current = {
 			id: event.pointerId,
 			y: event.clientY,
-			height: element.getBoundingClientRect().height,
+			// Start at the visible edge, even if a previous snap is still settling.
+			height: frame.getBoundingClientRect().bottom - rect.top,
 			min,
-			max: Math.max(
-				min,
-				Math.min(
-					340,
-					element.closest<HTMLElement>('.travel-mode')!.clientHeight * 0.52,
-				),
-			),
+			max: rect.height,
 			moved: false,
 		}
 		suppressDrawerClick.current = false
@@ -58,7 +57,11 @@ export function useTravelDrawer() {
 		if (!gesture.moved && Math.abs(delta) < 6) return
 		gesture.moved = true
 		drawer.current!.dataset.dragging = 'true'
-		drawer.current!.style.height = `${Math.max(gesture.min, Math.min(gesture.max, gesture.height + delta))}px`
+		const visible = Math.max(
+			gesture.min,
+			Math.min(gesture.max, gesture.height + delta),
+		)
+		drawer.current!.style.transform = `translateY(${gesture.max - visible}px)`
 	}
 	function finishDrawerDrag(
 		event: PointerEvent<HTMLButtonElement>,
@@ -76,7 +79,7 @@ export function useTravelDrawer() {
 					: gesture.height + delta > (gesture.min + gesture.max) / 2,
 			)
 		}
-		drawer.current!.style.removeProperty('height')
+		drawer.current!.style.removeProperty('transform')
 		delete drawer.current!.dataset.dragging
 		if (event.currentTarget.hasPointerCapture(event.pointerId))
 			event.currentTarget.releasePointerCapture(event.pointerId)

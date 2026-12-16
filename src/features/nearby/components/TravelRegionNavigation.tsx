@@ -12,6 +12,7 @@ type Props = {
 	onBack: () => void
 	onSelect: (id: string | null) => void
 	focusedPlaceName?: string
+	compactPlace?: boolean
 	onRefit: () => void
 }
 
@@ -23,6 +24,7 @@ export default function TravelRegionNavigation({
 	onBack,
 	onSelect,
 	focusedPlaceName,
+	compactPlace,
 	onRefit,
 }: Props) {
 	const [open, setOpen] = useState(false)
@@ -63,7 +65,8 @@ export default function TravelRegionNavigation({
 			: root.current?.querySelector<HTMLButtonElement>(
 					'nav button[aria-current="location"]',
 				)
-		anchor?.focus({ preventScroll: true })
+		// Compact menus temporarily occupy the breadcrumb row.
+		requestAnimationFrame(() => anchor?.focus({ preventScroll: true }))
 	}
 	function reveal(
 		button: HTMLButtonElement,
@@ -174,7 +177,7 @@ export default function TravelRegionNavigation({
 					onClick={onRefit}
 				>
 					<Icon name='pin' />
-					<span>{focusedPlaceName}</span>
+					<span>{compactPlace ? '장소 맞춤' : focusedPlaceName}</span>
 				</button>
 			)}
 			{open && (

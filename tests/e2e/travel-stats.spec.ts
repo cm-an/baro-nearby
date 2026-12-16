@@ -1542,11 +1542,15 @@ test('좁은 화면에서 긴 지역명과 여러 방문일이 있어도 저장 
 	await list.getByRole('button', { name: '2024.01.15 수정' }).click()
 	await expect(date).toHaveValue('2024-01-15')
 	await date.fill('2024-01-16')
-	await list.getByRole('button', { name: '2024.02.15 삭제' }).click()
+	const remove = list.getByRole('button', { name: '2024.02.15 삭제' })
+	await remove.click()
 	await expect(
 		dialog.getByRole('button', { name: '삭제', exact: true }),
 	).toBeVisible()
+	await expect(cancel).toBeFocused()
 	await cancel.click()
+	await expect(remove).toBeFocused()
+	await expect(remove).toBeInViewport()
 	await expect(date).toHaveValue('2024-01-16')
 	await expect(save).toBeInViewport({ ratio: 1 })
 	await cancel.click()

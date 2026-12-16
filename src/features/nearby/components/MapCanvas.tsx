@@ -123,6 +123,12 @@ export default function MapCanvas(props: MapCanvasProps) {
 				: null,
 		)
 	}, [map, selectedPlace, summaryHost, props.summaryVisible])
+	useEffect(() => {
+		// The list can be selected before the map finishes loading. Replay that
+		// initial pan after markers and the summary have been attached.
+		const { selectedId, summaryVisible } = events.current
+		if (map && selectedId && summaryVisible) map.select(selectedId, true)
+	}, [map])
 
 	function clearSummary() {
 		setSelectedLocation(null)

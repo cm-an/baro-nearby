@@ -247,10 +247,19 @@ function TravelMap({
 	const focusedPlace = places.items.find(item => item.id === focusedPlaceId)
 	const [summaryPlaceId, setSummaryPlaceId] = useState<string | null>(null)
 	const [summaryHost, setSummaryHost] = useState<HTMLDivElement | null>(null)
+	const toolArea = useRef<HTMLDivElement>(null)
+	const [dockSummary, setDockSummary] = useState(false)
 	useEffect(() => {
 		const host = document.createElement('div')
 		host.className = 'map-summary-anchor'
 		setSummaryHost(host)
+		// On short maps the marker popup would extend underneath the header.
+		const observer = new ResizeObserver(([entry]) => {
+			const { width, height } = entry.contentRect
+			setDockSummary(width < 366 || height < 620)
+		})
+		observer.observe(toolArea.current!)
+		return () => observer.disconnect()
 	}, [])
 	const container = useRef<HTMLDivElement>(null)
 	const backButton = useRef<HTMLButtonElement>(null)
@@ -573,17 +582,14 @@ function TravelMap({
 			summaryPlaceId,
 		)
 	}, [map, filteredPlaces, summaryPlaceId, markersVisible])
+	const showSummary = travelView === 'map' && markersVisible && !placeDialog
 	useEffect(() => {
 		map?.setSummary(
-			travelView === 'map' &&
-				markersVisible &&
-				summaryPlace &&
-				summaryHost &&
-				!placeDialog
+			showSummary && !dockSummary && summaryPlace && summaryHost
 				? { point: summaryPlace, content: summaryHost }
 				: null,
 		)
-	}, [map, summaryPlace, summaryHost, placeDialog, markersVisible, travelView])
+	}, [map, summaryPlace, summaryHost, dockSummary, showSummary])
 	useEffect(() => map?.onZoomChange?.(setZoomActions), [map])
 	useEffect(
 		() => map?.onPinchEnd?.(zoomDelta => events.current.pinch(zoomDelta)),
@@ -629,6 +635,7 @@ function TravelMap({
 		}
 	}
 	function selectNavigationRegion(id: string | null) {
+		setDrawerOpen(false)
 		if (id === null) {
 			navigate([])
 			return
@@ -645,7 +652,6 @@ function TravelMap({
 		setStatsOpen(false)
 		setTravelView('map')
 		setPlaceDialog(null)
-		setDrawerOpen(false)
 		setSummaryVisitId(undefined)
 		selectNavigationRegion(districtId)
 		requestAnimationFrame(() =>
@@ -855,6 +861,14 @@ function TravelMap({
 	const quickVisitSaved = history !== undefined
 	const visitDisabled =
 		!selected || !ready || readOnly || loading || !!current?.error
+	const summary = showSummary && summaryPlace && (
+		<TravelPlaceSummary
+			place={summaryPlace}
+			visit={summaryPlace.visits?.find(v => v.id === summaryVisitId)}
+			onClear={clearPlaceSummary}
+			onDetails={() => setPlaceDialog({ id: summaryPlace.id })}
+		/>
+	)
 	const dateButton = selected && (
 		<button
 			type='button'
@@ -965,223 +979,228 @@ function TravelMap({
 						}
 					}}
 				/>
-				<TravelRegionNavigation
-					index={index}
-					province={parent}
-					district={selected}
-					backLabel={
-						path.length > 0 || focusedPlace || filterViewBounds
-							? !focusedPlace && selected && parent
-								? `${parent.name} 지도로 돌아가기`
-								: '대한민국 전체 지도로 돌아가기'
-							: undefined
-					}
-					onBack={goUp}
-					onSelect={selectNavigationRegion}
-					focusedPlaceName={visibleFocusedPlace?.name}
-					onRefit={refit}
-				/>
-				<div
-					className='travel-map-controls'
-					role='group'
-					aria-label='여행 지도 도구'
-				>
-					<div className='map-tool-group' role='group' aria-label='여행 기록'>
-						<button
-							className='travel-mode-button'
-							aria-label='여행 통계'
-							onClick={() => setStatsOpen(true)}
-						>
-							<Icon name='chart' />
-							통계
-						</button>
-						<button
-							type='button'
-							className='travel-mode-button travel-visit-button'
-							aria-pressed={quickVisitSaved}
-							style={
-								{
-									'--travel-visit-color': baseColor.fill,
-									'--travel-visit-soft': baseColor.soft,
-								} as CSSProperties
-							}
-							aria-label={
-								selected
-									? quickVisitSaved
-										? `${selected.name} 방문 표시 해제`
-										: `${selected.name} 기본 색상으로 방문 기록`
-									: '시·군·구를 선택한 뒤 방문 기록'
-							}
-							title={
-								selected
-									? quickVisitSaved
-										? `${selected.name} 방문 표시 해제${selectedHasPlace ? ' · 저장한 장소의 자동 색칠은 유지돼요' : ''}`
-										: `${selected.name} 방문 표시 · ${baseColor.name}`
-									: '먼저 시·군·구를 선택해주세요'
-							}
-							disabled={visitDisabled}
-							onClick={() => toggleVisit(true)}
-						>
-							<span className='travel-visit-icon' aria-hidden='true'>
-								{quickVisitSaved ? '✓' : '+'}
-							</span>
-							<span aria-live='polite'>
-								{quickVisitSaved ? '방문함' : '방문'}
-							</span>
-						</button>
-						<button
-							className='travel-mode-button'
-							aria-label='여행 묶음 관리'
-							onClick={() => setGroupDialogOpen(true)}
-						>
-							<Icon name='grid' />
-							묶음
-						</button>
-						<button
-							className='travel-mode-button travel-places-toggle'
-							aria-label='여행 장소 기록 열기'
-							disabled={!places.ready}
-							onClick={() => setPlaceDialog({ id: null })}
-						>
-							<Icon name='pin' />
-							장소
-						</button>
-					</div>
+				<div ref={toolArea} className='travel-map-ui'>
+					<TravelRegionNavigation
+						index={index}
+						province={parent}
+						district={selected}
+						backLabel={
+							path.length > 0 || focusedPlace || filterViewBounds
+								? !focusedPlace && selected && parent
+									? `${parent.name} 지도로 돌아가기`
+									: '대한민국 전체 지도로 돌아가기'
+								: undefined
+						}
+						onBack={goUp}
+						onSelect={selectNavigationRegion}
+						focusedPlaceName={visibleFocusedPlace?.name}
+						compactPlace={dockSummary && !!summary}
+						onRefit={refit}
+					/>
+					{dockSummary && summary}
 					<div
-						className='map-tool-group'
+						className='travel-map-controls'
 						role='group'
-						aria-label='지도 표시와 범위'
+						aria-label='여행 지도 도구'
 					>
-						<button
-							type='button'
-							className='travel-mode-button'
-							aria-label='여행 장소 마커 표시'
-							aria-pressed={markersVisible}
-							aria-controls='travel-map'
-							title={markersVisible ? '마커 숨기기' : '마커 보이기'}
-							onClick={togglePlaceMarkers}
+						<div className='map-tool-group' role='group' aria-label='여행 기록'>
+							<button
+								className='travel-mode-button'
+								aria-label='여행 통계'
+								onClick={() => setStatsOpen(true)}
+							>
+								<Icon name='chart' />
+								통계
+							</button>
+							<button
+								type='button'
+								className='travel-mode-button travel-visit-button'
+								aria-pressed={quickVisitSaved}
+								style={
+									{
+										'--travel-visit-color': baseColor.fill,
+										'--travel-visit-soft': baseColor.soft,
+									} as CSSProperties
+								}
+								aria-label={
+									selected
+										? quickVisitSaved
+											? `${selected.name} 방문 표시 해제`
+											: `${selected.name} 기본 색상으로 방문 기록`
+										: '시·군·구를 선택한 뒤 방문 기록'
+								}
+								title={
+									selected
+										? quickVisitSaved
+											? `${selected.name} 방문 표시 해제${selectedHasPlace ? ' · 저장한 장소의 자동 색칠은 유지돼요' : ''}`
+											: `${selected.name} 방문 표시 · ${baseColor.name}`
+										: '먼저 시·군·구를 선택해주세요'
+								}
+								disabled={visitDisabled}
+								onClick={() => toggleVisit(true)}
+							>
+								<span className='travel-visit-icon' aria-hidden='true'>
+									{quickVisitSaved ? '✓' : '+'}
+								</span>
+								<span aria-live='polite'>
+									{quickVisitSaved ? '방문함' : '방문'}
+								</span>
+							</button>
+							<button
+								className='travel-mode-button'
+								aria-label='여행 묶음 관리'
+								onClick={() => setGroupDialogOpen(true)}
+							>
+								<Icon name='grid' />
+								묶음
+							</button>
+							<button
+								className='travel-mode-button travel-places-toggle'
+								aria-label='여행 장소 기록 열기'
+								disabled={!places.ready}
+								onClick={() => setPlaceDialog({ id: null })}
+							>
+								<Icon name='pin' />
+								장소
+							</button>
+						</div>
+						<div
+							className='map-tool-group'
+							role='group'
+							aria-label='지도 표시와 범위'
 						>
-							<Icon name={markersVisible ? 'eye' : 'eye-off'} />
-							마커
-						</button>
-						<button
-							type='button'
-							className='travel-mode-button'
-							aria-label={`${regionTitle}${activeRegion ? '' : ' 전체'} 지도로 다시 맞추기`}
-							aria-controls='travel-map'
-							title={`${regionTitle}에 맞추기`}
-							disabled={!map}
-							onClick={refitRegion}
+							<button
+								type='button'
+								className='travel-mode-button'
+								aria-label='여행 장소 마커 표시'
+								aria-pressed={markersVisible}
+								aria-controls='travel-map'
+								title={markersVisible ? '마커 숨기기' : '마커 보이기'}
+								onClick={togglePlaceMarkers}
+							>
+								<Icon name={markersVisible ? 'eye' : 'eye-off'} />
+								마커
+							</button>
+							<button
+								type='button'
+								className='travel-mode-button'
+								aria-label={`${regionTitle}${activeRegion ? '' : ' 전체'} 지도로 다시 맞추기`}
+								aria-controls='travel-map'
+								title={`${regionTitle}에 맞추기`}
+								disabled={!map}
+								onClick={refitRegion}
+							>
+								<Icon name='locate' />
+								맞춤
+							</button>
+						</div>
+						<div
+							className='map-tool-group map-tool-zoom'
+							role='group'
+							aria-label='여행 지도 확대 축소'
 						>
-							<Icon name='locate' />
-							맞춤
-						</button>
+							<button
+								className='map-control'
+								aria-label='여행 지도 확대'
+								disabled={!map || !zoomActions.canZoomIn}
+								onClick={() => map?.zoom(1)}
+							>
+								<Icon name='plus' />
+							</button>
+							<button
+								className='map-control minus'
+								aria-label='여행 지도 축소'
+								disabled={!map || !zoomActions.canZoomOut}
+								onClick={() => map?.zoom(-1)}
+							>
+								−
+							</button>
+						</div>
 					</div>
-					<div
-						className='map-tool-group map-tool-zoom'
-						role='group'
-						aria-label='여행 지도 확대 축소'
-					>
-						<button
-							className='map-control'
-							aria-label='여행 지도 확대'
-							disabled={!map || !zoomActions.canZoomIn}
-							onClick={() => map?.zoom(1)}
-						>
-							<Icon name='plus' />
-						</button>
-						<button
-							className='map-control minus'
-							aria-label='여행 지도 축소'
-							disabled={!map || !zoomActions.canZoomOut}
-							onClick={() => map?.zoom(-1)}
-						>
-							−
-						</button>
+					<div className='travel-map-notices'>
+						{hasPlaceFilters && (
+							<div
+								className='travel-place-filter-bar'
+								aria-label='지도에 적용된 장소 검색·필터'
+							>
+								<Icon name='search' />
+								<span title={placeFilterLabel}>{placeFilterLabel}</span>
+								<strong>{filteredPlaces.length}곳</strong>
+								<button
+									type='button'
+									aria-label='장소 검색·필터 초기화'
+									onClick={() => {
+										changePlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
+										if (selectedGroupId) selectTravelGroup(null)
+									}}
+								>
+									해제
+								</button>
+							</div>
+						)}
+						{pendingGroupLink && (
+							<div className='travel-group-link-warning' role='status'>
+								<p>
+									장소는 저장했지만 ‘{pendingGroupLink.group.name}’에 연결하지
+									못했어요. {pendingGroupLink.error}
+								</p>
+								<p>
+									{pendingGroupTarget
+										? `연결할 여행: ${pendingGroupTarget.name} (${pendingGroupTarget.startDate} ~ ${pendingGroupTarget.endDate})`
+										: '이 여행을 확인할 수 없어요. 장소는 전체 여행에서 볼 수 있어요.'}
+								</p>
+								{groups.readOnly && (
+									<button
+										className='text-button'
+										disabled={linkBusy}
+										onClick={() => groups.refresh()}
+									>
+										여행 묶음 동기화
+									</button>
+								)}
+								<button
+									className='text-button'
+									disabled={groups.readOnly || linkBusy || !pendingGroupTarget}
+									onClick={async () => {
+										if (!pendingGroupTarget) return
+										setLinkBusy(true)
+										try {
+											const error = await groups.linkPlace(
+												pendingGroupTarget.id,
+												pendingGroupLink.placeId,
+												pendingGroupTarget,
+											)
+											if (error)
+												setPendingGroupLink(value =>
+													value ? { ...value, error } : value,
+												)
+											else {
+												setPendingGroupLink(null)
+												selectTravelGroup(pendingGroupLink.group.id)
+											}
+										} finally {
+											setLinkBusy(false)
+										}
+									}}
+								>
+									묶음 연결 다시 시도
+								</button>
+								<button
+									className='text-button'
+									disabled={linkBusy}
+									onClick={() => setPendingGroupLink(null)}
+								>
+									안내 닫기
+								</button>
+							</div>
+						)}
+						{placeStorageWarning && (
+							<p className='travel-place-storage-warning' role='status'>
+								{placeStorageWarning}
+							</p>
+						)}
 					</div>
 				</div>
-				{hasPlaceFilters && (
-					<div
-						className='travel-place-filter-bar'
-						aria-label='지도에 적용된 장소 검색·필터'
-						style={placeStorageWarning ? { bottom: 170 } : undefined}
-					>
-						<Icon name='search' />
-						<span title={placeFilterLabel}>{placeFilterLabel}</span>
-						<strong>{filteredPlaces.length}곳</strong>
-						<button
-							type='button'
-							aria-label='장소 검색·필터 초기화'
-							onClick={() => {
-								changePlaceFilters(EMPTY_TRAVEL_PLACE_FILTERS)
-								if (selectedGroupId) selectTravelGroup(null)
-							}}
-						>
-							해제
-						</button>
-					</div>
-				)}
-				{pendingGroupLink && (
-					<div className='travel-group-link-warning' role='status'>
-						<p>
-							장소는 저장했지만 ‘{pendingGroupLink.group.name}’에 연결하지
-							못했어요. {pendingGroupLink.error}
-						</p>
-						<p>
-							{pendingGroupTarget
-								? `연결할 여행: ${pendingGroupTarget.name} (${pendingGroupTarget.startDate} ~ ${pendingGroupTarget.endDate})`
-								: '이 여행을 확인할 수 없어요. 장소는 전체 여행에서 볼 수 있어요.'}
-						</p>
-						{groups.readOnly && (
-							<button
-								className='text-button'
-								disabled={linkBusy}
-								onClick={() => groups.refresh()}
-							>
-								여행 묶음 동기화
-							</button>
-						)}
-						<button
-							className='text-button'
-							disabled={groups.readOnly || linkBusy || !pendingGroupTarget}
-							onClick={async () => {
-								if (!pendingGroupTarget) return
-								setLinkBusy(true)
-								try {
-									const error = await groups.linkPlace(
-										pendingGroupTarget.id,
-										pendingGroupLink.placeId,
-										pendingGroupTarget,
-									)
-									if (error)
-										setPendingGroupLink(value =>
-											value ? { ...value, error } : value,
-										)
-									else {
-										setPendingGroupLink(null)
-										selectTravelGroup(pendingGroupLink.group.id)
-									}
-								} finally {
-									setLinkBusy(false)
-								}
-							}}
-						>
-							묶음 연결 다시 시도
-						</button>
-						<button
-							className='text-button'
-							disabled={linkBusy}
-							onClick={() => setPendingGroupLink(null)}
-						>
-							안내 닫기
-						</button>
-					</div>
-				)}
-				{placeStorageWarning && (
-					<p className='travel-place-storage-warning' role='status'>
-						{placeStorageWarning}
-					</p>
-				)}
 				{mapError && (
 					<div className='travel-map-error' role='alert'>
 						<p>{mapError}</p>
@@ -1450,20 +1469,10 @@ function TravelMap({
 					onOpenPlaces={() => setPlaceDialog({ id: null })}
 				/>
 			)}
-			{travelView === 'map' &&
-				markersVisible &&
-				summaryPlace &&
+			{!dockSummary &&
+				summary &&
 				summaryHost &&
-				!placeDialog &&
-				createPortal(
-					<TravelPlaceSummary
-						place={summaryPlace}
-						visit={summaryPlace.visits?.find(v => v.id === summaryVisitId)}
-						onClear={clearPlaceSummary}
-						onDetails={() => setPlaceDialog({ id: summaryPlace.id })}
-					/>,
-					summaryHost,
-				)}
+				createPortal(summary, summaryHost)}
 			{placeDialog && (
 				<TravelPlacesDialog
 					key={`${placeDialog.id || 'list'}-${placeDialog.visitId || ''}`}

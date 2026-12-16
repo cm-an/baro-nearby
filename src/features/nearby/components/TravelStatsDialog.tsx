@@ -74,6 +74,7 @@ function DistrictList({
 								onClick={() => onSelectDistrict(district.id)}
 							>
 								{district.name}
+								<Icon name='chevron' className='small' />
 							</button>
 						</li>
 					))}
@@ -162,7 +163,7 @@ function ProvinceRow({
 					(row.totalDistrictCount ? (
 						<>
 							<p className='travel-stats-map-hint'>
-								시군구 이름을 누르면 지도로 이동해요.
+								시군구를 누르면 지도로 이동해요.
 							</p>
 							<DistrictList
 								row={row}
@@ -339,7 +340,7 @@ export default function TravelStatsDialog(props: Props) {
 							<div>
 								<dt>방문한 지역</dt>
 								<dd>
-									<strong data-testid='travel-stats-districts'>
+									<strong key={period} data-testid='travel-stats-districts'>
 										{regionsReady ? stats.visitedDistrictCount : '—'}
 									</strong>
 									<span>개 시·군·구</span>
@@ -348,7 +349,7 @@ export default function TravelStatsDialog(props: Props) {
 							<div>
 								<dt>방문한 장소</dt>
 								<dd>
-									<strong data-testid='travel-stats-places'>
+									<strong key={period} data-testid='travel-stats-places'>
 										{stats.visitedPlaceCount}
 									</strong>
 									<span>곳</span>
@@ -388,9 +389,7 @@ export default function TravelStatsDialog(props: Props) {
 							<section aria-label='시도별 방문 비율'>
 								<div className='travel-stats-section-title'>
 									<h3>시·도별 방문 비율</h3>
-									<p>
-										시·도를 눌러 방문한 시군구와 미방문 시군구를 확인하세요.
-									</p>
+									<p>시·도를 눌러 방문한 시군구를 확인하세요.</p>
 								</div>
 								<ul className='travel-stats-provinces'>
 									{stats.provinceRows.map(row => (

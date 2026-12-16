@@ -15,6 +15,9 @@ export type IconName =
 	| 'grid'
 	| 'chart'
 	| 'calendar'
+	| 'check'
+	| 'trash'
+	| 'pencil'
 
 export default function Icon({
 	name,

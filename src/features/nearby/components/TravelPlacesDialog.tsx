@@ -352,7 +352,9 @@ export default function TravelPlacesDialog(props: Props) {
 				) : (
 					<>
 						<div className='travel-places-toolbar'>
-							<h3>저장한 장소</h3>
+							<h3>
+								저장한 장소 <span>{props.items.length}곳</span>
+							</h3>
 							<button
 								className='text-button travel-add-place'
 								aria-label='주소·메모 추가'
@@ -365,7 +367,7 @@ export default function TravelPlacesDialog(props: Props) {
 								}}
 							>
 								<Icon name='plus' />
-								추가
+								장소 추가
 							</button>
 						</div>
 						<TravelPlaceSearch {...props} />

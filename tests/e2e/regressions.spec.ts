@@ -2,6 +2,7 @@ import {
 	test,
 	expect,
 	apiPrefix,
+	fixturePlaces,
 	seed,
 	seedAccount,
 	travel,
@@ -14,7 +15,7 @@ import {
 	locationsKey,
 	json,
 } from './fixtures'
-import type { Request } from '@playwright/test'
+import type { Locator, Request } from '@playwright/test'
 import type { TravelRecord } from '../../src/features/nearby/model/travel'
 
 type Places = { items: { id: string; name: string; note: string }[] }
@@ -582,4 +583,149 @@ test('지역 경로 선택과 모바일 드로어 키보드 조작을 유지한�
 			() => document.documentElement.scrollWidth > innerWidth,
 		),
 	).toBe(false)
+})
+
+// 가운데를 누를 수 있어도 드로어나 인접 도구가 버튼 가장자리를 가릴 수 있다.
+async function expectUncovered(buttons: Locator) {
+	await expect(buttons.first()).toBeVisible()
+	await expect
+		.poll(() =>
+			buttons.evaluateAll(elements => {
+				const points = [
+					[0.5, 0.5],
+					[0.1, 0.5],
+					[0.9, 0.5],
+					[0.5, 0.1],
+					[0.5, 0.9],
+				]
+				return elements.flatMap(button => {
+					const { x, y, width, height } = button.getBoundingClientRect()
+					const clear = points.every(([dx, dy]) =>
+						button.contains(
+							document.elementFromPoint(x + dx * width, y + dy * height),
+						),
+					)
+					return clear
+						? []
+						: [button.getAttribute('aria-label') || button.textContent]
+				})
+			}),
+		)
+		.toEqual([])
+}
+
+test('작은 화면에서 여행 지도 도구와 긴 지역 경로가 보이고 가로로 돌려도 재방문 날짜를 추가할 수 있다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await seed(context, [])
+	await page.setViewportSize(
+		isMobile ? { width: 320, height: 568 } : { width: 701, height: 480 },
+	)
+	await travel(page)
+	await selectDistrict(page, '경상남도', '창원시 마산합포구')
+	const tools = page.getByRole('group', { name: '여행 지도 도구' })
+	const path = page.getByRole('navigation', { name: '지도 지역 경로' })
+	const controls = tools.or(path).getByRole('button')
+	await expect(
+		tools.getByRole('button', { name: '여행 지도 축소' }),
+	).toBeVisible()
+	await expectUncovered(controls)
+	await tools
+		.getByRole('button', { name: '창원시 마산합포구 기본 색상으로 방문 기록' })
+		.click()
+	await page.setViewportSize(
+		isMobile ? { width: 568, height: 320 } : { width: 844, height: 390 },
+	)
+	await expectUncovered(controls)
+	const markers = tools.getByRole('button', { name: '여행 장소 마커 표시' })
+	await markers.click()
+	await expect(markers).toHaveAttribute('aria-pressed', 'false')
+	await page
+		.getByRole('button', { name: '창원시 마산합포구 방문 날짜 선택' })
+		.click()
+	const editor = page.getByRole('dialog', {
+		name: '창원시 마산합포구 방문 날짜',
+	})
+	await editor.getByRole('button', { name: '날짜 추가' }).click()
+	await editor.getByLabel('방문 날짜', { exact: true }).fill('2022-01-01')
+	const save = editor.getByRole('button', { name: '저장', exact: true })
+	const cancel = editor.getByRole('button', { name: '취소', exact: true })
+	await expect(save).toBeInViewport({ ratio: 1 })
+	await expect(cancel).toBeInViewport({ ratio: 1 })
+	await expectUncovered(save.or(cancel))
+	await save.click()
+	await expect(editor).toBeHidden()
+})
+
+test('작은 화면에서 매장 선택 후 지도 요약을 열고 닫을 때 조작 영역이 겹치지 않는다', async ({
+	page,
+	isMobile,
+}) => {
+	await page.setViewportSize(
+		isMobile ? { width: 320, height: 568 } : { width: 701, height: 500 },
+	)
+	await page.goto('/')
+	await expect(page.locator('.place-list')).toHaveAttribute(
+		'aria-busy',
+		'false',
+	)
+	const tools = page.getByRole('button', { name: /^(여행|내 위치에서 검색)$/ })
+	await expect(tools).toHaveCount(2)
+	await expectUncovered(tools)
+	if (isMobile)
+		await page.getByRole('button', { name: '목록 보기', exact: true }).click()
+	await page.locator('.place-select').first().click()
+	const summary = page.getByRole('region', { name: / 요약$/ })
+	await expect(summary).toBeVisible()
+	await expectUncovered(summary.getByRole('button'))
+	await summary.getByRole('button', { name: '매장 선택 해제' }).click()
+	await expect(summary).toBeHidden()
+	await page.setViewportSize(
+		isMobile ? { width: 667, height: 375 } : { width: 844, height: 390 },
+	)
+	await expect(tools).toHaveCount(2)
+	await expectUncovered(tools)
+})
+
+test('가로 타임라인에서 같은 날 장소를 묶고 첫 기록과 수정 버튼을 바로 누를 수 있다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await page.setViewportSize(
+		isMobile ? { width: 568, height: 320 } : { width: 844, height: 390 },
+	)
+	const places = fixturePlaces.map(place => ({
+		...place,
+		visits: [
+			{
+				id: 'visit-' + place.id,
+				date: '2025-10-20',
+				note: '',
+				inTimeline: true,
+			},
+		],
+	}))
+	await seed(context, places)
+	await travel(page)
+	await page.getByRole('button', { name: '타임라인', exact: true }).click()
+	const timeline = page.getByRole('region', { name: '방문 타임라인' })
+	await expect(timeline.getByRole('heading', { level: 3 })).toHaveCount(1)
+	const links = timeline.getByRole('button', { name: /방문 지도에서 보기$/ })
+	const edits = timeline.getByRole('button', { name: /방문 기록 수정$/ })
+	await expect(links).toHaveCount(2)
+	await expect(edits).toHaveCount(2)
+	await expectUncovered(links.first().or(edits.first()))
+	if (isMobile) {
+		const filters = timeline.getByRole('button', { name: '검색·지역 필터' })
+		const add = timeline.getByRole('button', {
+			name: '장소에서 방문 기록 추가',
+		})
+		await expectUncovered(filters.or(add))
+		await filters.click()
+		await expect(filters).toHaveAttribute('aria-expanded', 'true')
+		await expectUncovered(links.first().or(edits.first()))
+	}
 })

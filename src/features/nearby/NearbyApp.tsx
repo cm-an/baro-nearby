@@ -303,11 +303,19 @@ function NearbyContent({
 		const element = app.current!
 		const header = element.querySelector<HTMLElement>('.app-header')!
 		const search = element.querySelector<HTMLElement>('.search-panel')!
+		const mapPanel = element.querySelector<HTMLElement>('.map-panel')!
 		const resize = () => {
-			// Keep the middle stop above the map; the full list overlays the toolbar.
+			// In landscape the map can start beside the search tools instead of below.
+			const reserve =
+				parseFloat(
+					getComputedStyle(element).getPropertyValue('--map-reserve'),
+				) || 112
+			const available = element.clientHeight - mapPanel.offsetTop - reserve
+			// Keep the controls and a first result visible on short screens.
+			const preferred = Math.max(200, element.clientHeight * 0.42)
 			element.style.setProperty(
-				'--sheet-inline-max-height',
-				`${Math.max(90, element.clientHeight - header.offsetHeight - search.offsetHeight - 112)}px`,
+				'--sheet-peek-height',
+				`${Math.max(90, Math.min(available, preferred))}px`,
 			)
 			element.style.setProperty(
 				'--sheet-max-height',

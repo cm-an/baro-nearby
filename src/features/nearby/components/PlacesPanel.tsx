@@ -111,8 +111,9 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 			parseFloat(style.getPropertyValue('--sheet-max-height')) ||
 				viewportHeight * 0.88,
 		)
-		const inlineMax =
-			parseFloat(style.getPropertyValue('--sheet-inline-max-height')) || max
+		const peek =
+			parseFloat(style.getPropertyValue('--sheet-peek-height')) ||
+			viewportHeight * 0.42
 		drag.current = {
 			id: event.pointerId,
 			owner: event.currentTarget,
@@ -121,7 +122,7 @@ export default function PlacesPanel(props: PlacesPanelProps) {
 			height,
 			min,
 			max,
-			peek: Math.max(min, Math.min(max, inlineMax, viewportHeight * 0.42)),
+			peek: Math.max(min, Math.min(max, peek)),
 			moved: false,
 		}
 		suppressClick.current = false

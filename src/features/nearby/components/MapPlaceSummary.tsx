@@ -111,7 +111,8 @@ export default function MapPlaceSummary({
 			<div className='map-summary-body'>
 				<p className='map-summary-distance'>
 					<Icon name='locate' className='small' />
-					검색 위치에서 <strong>{formatDistance(place.distance)}</strong>
+					<span className='map-distance-origin'>검색 위치에서</span>
+					<strong>{formatDistance(place.distance)}</strong>
 					<span>직선거리</span>
 				</p>
 				<p

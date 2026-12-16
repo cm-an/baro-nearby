@@ -60,16 +60,17 @@ export default function TravelTimeline(props: Props) {
 			<div className='travel-timeline-layout'>
 				<aside className='travel-timeline-search'>
 					{props.groupControls}
-					<h2>{props.groupName || '방문의 순간들'}</h2>
-					<p>기억하고 싶은 날을 차곡차곡 모아보세요.</p>
-					<button
-						className='travel-timeline-stats text-button'
-						aria-label='여행 통계'
-						onClick={props.onOpenStats}
-					>
-						<Icon name='chart' />
-						여행 통계
-					</button>
+					<div className='timeline-heading'>
+						<h2>{props.groupName || '방문 기록'}</h2>
+						<button
+							className='travel-timeline-stats text-button'
+							aria-label='여행 통계'
+							onClick={props.onOpenStats}
+						>
+							<Icon name='chart' />
+							여행 통계
+						</button>
+					</div>
 					<button
 						className='travel-timeline-filter-toggle text-button'
 						aria-expanded={filtersOpen}
@@ -78,9 +79,13 @@ export default function TravelTimeline(props: Props) {
 					>
 						<Icon name='search' />
 						검색·지역 필터{filtersActive ? ' · 적용 중' : ''}
-						<span>{filtersOpen ? '접기' : '펼치기'}</span>
+						<Icon name='chevron' className='small' />
 					</button>
-					<div id={filtersId} hidden={props.mobile && !filtersOpen}>
+					<div
+						className='timeline-filters'
+						id={filtersId}
+						hidden={props.mobile && !filtersOpen}
+					>
 						<TravelPlaceSearch
 							{...props}
 							items={props.items.filter(place =>
@@ -93,14 +98,22 @@ export default function TravelTimeline(props: Props) {
 					<button
 						className='travel-entry-secondary'
 						onClick={props.onOpenPlaces}
+						aria-label='장소에서 방문 기록 추가'
 					>
 						<Icon name='plus' />
-						장소에서 방문 기록 추가
+						기록 추가
 					</button>
 				</aside>
 				<div className='travel-timeline-entries'>
 					<p className='travel-timeline-count' role='status'>
-						방문 기록 <strong>{entries.length}개</strong>
+						{entries.length > 0 && (
+							<>
+								방문한 날 <strong>{groups.size}일</strong>
+								<span>
+									방문 기록 <strong>{entries.length}건</strong>
+								</span>
+							</>
+						)}
 					</p>
 					{groups.size ? (
 						[...groups].map(([date, group]) => (
@@ -143,18 +156,21 @@ export default function TravelTimeline(props: Props) {
 						))
 					) : (
 						<div className='travel-places-empty'>
+							<Icon name='calendar' />
+							<h3>
+								{filtersActive
+									? '검색 결과가 없어요'
+									: '타임라인이 비어 있어요'}
+							</h3>
 							<p>
 								{props.items.some(place =>
 									place.visits?.some(visit => visit.inTimeline !== false),
 								)
-									? '조건에 맞는 방문 기록이 없어요. 검색어나 지역을 바꿔보세요.'
+									? '검색어나 지역을 바꿔보세요.'
 									: props.groupName
 										? '이 여행 기간에 타임라인에 추가한 방문 기록이 없어요.'
-										: '방문 날짜를 선택하고 ‘타임라인에 추가’를 체크해보세요.'}
+										: '기록 추가에서 장소를 고르고 방문 날짜와 ‘타임라인에 추가’를 선택하세요.'}
 							</p>
-							<button className='text-button' onClick={props.onOpenPlaces}>
-								기록한 장소 열기
-							</button>
 						</div>
 					)}
 				</div>
