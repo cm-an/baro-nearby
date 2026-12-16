@@ -499,3 +499,41 @@ test('구독 중 외부 변경을 갱신하고 해제한 구독에는 이후 변
 	assert.equal(notifications, 1)
 	assert.deepEqual(f.saved(), [place, other])
 })
+
+test('최근 방문일이 같아도 과거 방문일이 다르면 오래된 수정과 해제를 차단한다', () => {
+	const base: TravelRecord = {
+		version: 2,
+		boundaryVersion: 'test',
+		visitedDistrictIds: ['d1'],
+		visitedDistrictDates: { d1: ['2023-01-01', '2025-01-01'] },
+	}
+	const earlier = {
+		...base,
+		visitedDistrictDates: { d1: ['2024-01-01', '2025-01-01'] },
+	}
+	const incoming = {
+		...base,
+		visitedDistrictDates: { d1: ['2022-01-01', '2025-01-01'] },
+	}
+	const unmark = {
+		...base,
+		visitedDistrictIds: [],
+		visitedDistrictDates: undefined,
+	}
+	for (const change of [earlier, unmark]) {
+		const edit = changeGuestTravelRecord(base, change)
+		assert.throws(() => edit(incoming), /다른 탭/)
+	}
+	assert.deepEqual(
+		changeGuestTravelRecord(base, earlier)(structuredClone(base)),
+		earlier,
+	)
+	const recolor = changeGuestTravelRecord(base, {
+		...base,
+		regionColors: { d1: 'red' },
+	})
+	assert.deepEqual(
+		recolor(incoming).visitedDistrictDates,
+		incoming.visitedDistrictDates,
+	)
+})

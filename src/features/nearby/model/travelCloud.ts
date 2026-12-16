@@ -7,7 +7,12 @@ import {
 	type TravelVisit,
 } from './travelPlaces.ts'
 import {
+	MAX_DISTRICT_VISIT_DATES,
+	districtVisitHistory,
+	isDistrictVisitDates,
+	packDistrictVisitDates,
 	restoreTravelRecord,
+	sameDistrictHistory,
 	type TravelIndex,
 	type TravelRecord,
 } from './travel.ts'
@@ -85,9 +90,14 @@ export function createTravelApiClient(
 type RegionRow = {
 	regionId: string
 	visited: boolean
-	visitedOn: string | null
+	visitedOn?: string | null
+	visitedDates?: string[]
 	color: 'red' | null
 }
+type RegionValue = Pick<RegionRow, 'visited' | 'color'> & {
+	visitedDates: string[]
+}
+type SavedRegion = RegionValue & { regionId: string }
 type Page = {
 	data: TravelPlace[]
 	pagination: { total: number; offset: number; limit: number }
@@ -237,13 +247,29 @@ function withExpected<T extends object>(patch: Partial<T>, original: T) {
 		expected[key] = original[key]
 	return { ...patch, expected }
 }
-function regionValue(record: TravelRecord, id: string) {
-	const visited = record.visitedDistrictIds.includes(id)
+function regionValue(record: TravelRecord, id: string): RegionValue {
+	const history = districtVisitHistory(record, id)
 	return {
-		visited,
-		visitedOn: visited ? (record.visitedDistrictDates?.[id] ?? null) : null,
-		color: record.regionColors?.[id] ? ('red' as const) : null,
+		visited: history !== undefined,
+		visitedDates: history ?? [],
+		color: record.regionColors?.[id] ? 'red' : null,
 	}
+}
+
+function sameRegionVisit(a: RegionValue, b: RegionValue) {
+	return (
+		a.visited === b.visited &&
+		sameDistrictHistory(a.visitedDates, b.visitedDates)
+	)
+}
+
+function regionVisitBody(
+	{ visited, visitedDates }: RegionValue,
+	multiple: boolean,
+) {
+	return multiple
+		? { visited, visitedDates }
+		: { visited, visitedOn: visitedDates[0] ?? null }
 }
 
 export function validateCloudSnapshot(
@@ -279,10 +305,11 @@ export async function fetchCloudSnapshot(
 	index: TravelIndex,
 	signal: AbortSignal,
 	progress: (text: string) => void = () => {},
+	previous?: TravelRecord,
 ): Promise<CloudSnapshot> {
 	signal.throwIfAborted()
 	if (legacySnapshotClients.has(api))
-		return fetchLegacyCloudSnapshot(api, index, signal, progress)
+		return fetchLegacyCloudSnapshot(api, index, signal, progress, previous)
 	let first: SnapshotPage
 	try {
 		first = await api.request<SnapshotPage>(
@@ -300,13 +327,13 @@ export async function fetchCloudSnapshot(
 			error.code === 'NOT_FOUND'
 		) {
 			legacySnapshotClients.add(api)
-			return fetchLegacyCloudSnapshot(api, index, signal, progress)
+			return fetchLegacyCloudSnapshot(api, index, signal, progress, previous)
 		}
 		throw error
 	}
 	const items: TravelPlace[] = []
 	let total: number | undefined
-	let regions: RegionRow[] | undefined
+	let regions: SavedRegion[] | undefined
 	for (
 		let offset = 0;
 		offset < MAX_TRAVEL_PLACES;
@@ -329,7 +356,7 @@ export async function fetchCloudSnapshot(
 			SNAPSHOT_PAGE_SIZE,
 			total,
 		)
-		const pageRegions = validateRegions(page.data.regions)
+		const pageRegions = validateRegions(page.data.regions, previous)
 		if (regions !== undefined && !same(regions, pageRegions))
 			throw new Error(
 				'다른 기기에서 지역 기록이 변경됐어요. 다시 동기화해주세요.',
@@ -366,7 +393,10 @@ function validatePage(
 		throw new Error('다른 기기에서 기록이 변경됐어요. 다시 동기화해주세요.')
 }
 
-function validateRegions(regions: RegionRow[]): RegionRow[] {
+function validateRegions(
+	regions: RegionRow[],
+	previous?: TravelRecord,
+): SavedRegion[] {
 	if (
 		!Array.isArray(regions) ||
 		regions.length > 1000 ||
@@ -378,17 +408,23 @@ function validateRegions(regions: RegionRow[]): RegionRow[] {
 				typeof r.visited !== 'boolean' ||
 				(r.visited && r.regionId.length !== 5) ||
 				(r.visitedOn != null && (!r.visited || !isTravelDate(r.visitedOn))) ||
+				// A legacy response cannot prove that older visits were removed.
+				(r.visitedDates === undefined &&
+					Array.isArray(previous?.visitedDistrictDates?.[r.regionId])) ||
+				(r.visitedDates !== undefined &&
+					(!isDistrictVisitDates(r.visitedDates) ||
+						r.visitedOn !== (r.visitedDates.at(-1) ?? null))) ||
 				(r.color !== null && r.color !== 'red'),
 		) ||
 		new Set(regions.map(r => r.regionId)).size !== regions.length
 	)
 		throw new Error('지역 기록을 확인하지 못했어요.')
-	// Servers before 0.6.0 omitted visitedOn. Keep those visits undated.
+	// 0.6 returned only visitedOn. Earlier servers had no date for a mark.
 	return regions
-		.map(({ regionId, visited, visitedOn = null, color }) => ({
+		.map(({ regionId, visited, visitedOn, visitedDates, color }) => ({
 			regionId,
 			visited,
-			visitedOn,
+			visitedDates: visitedDates ?? (visitedOn ? [visitedOn] : []),
 			color,
 		}))
 		.sort((a, b) => a.regionId.localeCompare(b.regionId))
@@ -399,6 +435,7 @@ async function fetchLegacyCloudSnapshot(
 	index: TravelIndex,
 	signal: AbortSignal,
 	progress: (text: string) => void,
+	previous?: TravelRecord,
 ): Promise<CloudSnapshot> {
 	const items: TravelPlace[] = []
 	let total: number | undefined
@@ -454,12 +491,12 @@ async function fetchLegacyCloudSnapshot(
 		signal,
 	)
 	signal.throwIfAborted()
-	return snapshotFromRows(items, validateRegions(regions), index)
+	return snapshotFromRows(items, validateRegions(regions, previous), index)
 }
 
 function snapshotFromRows(
 	items: TravelPlace[],
-	regions: RegionRow[],
+	regions: SavedRegion[],
 	index: TravelIndex,
 ): CloudSnapshot {
 	return validateCloudSnapshot(
@@ -470,9 +507,10 @@ function snapshotFromRows(
 				boundaryVersion: index.boundaryVersion,
 				visitedDistrictIds: regions.filter(r => r.visited).map(r => r.regionId),
 				visitedDistrictDates: Object.fromEntries(
-					regions.flatMap(r =>
-						r.visitedOn ? [[r.regionId, r.visitedOn]] : [],
-					),
+					regions.flatMap(r => {
+						const dates = packDistrictVisitDates(r.visitedDates)
+						return dates ? [[r.regionId, dates]] : []
+					}),
 				),
 				regionColors: Object.fromEntries(
 					regions.filter(r => r.color).map(r => [r.regionId, 'red']),
@@ -594,6 +632,7 @@ export class AccountTravelStore {
 				progress => {
 					if (epoch === this.epoch) this.update({ progress })
 				},
+				this.state.record,
 			)
 			if (!this.active || epoch !== this.epoch) return
 			this.update({ ...snapshot, connected: true, lastSyncedAt: Date.now() })
@@ -856,29 +895,34 @@ export class AccountTravelStore {
 		})
 	private async saveRegionCore(
 		id: string,
-		value: ReturnType<typeof regionValue>,
-		prior: ReturnType<typeof regionValue>,
+		value: RegionValue,
+		prior: RegionValue,
 	) {
+		// Use the same representation on both sides of a conditional write.
+		// A deletion can change older dates without changing the latest date.
+		const multiple =
+			value.visitedDates.length > 1 || prior.visitedDates.length > 1
+		const changedVisit = !sameRegionVisit(value, prior)
 		const patch = {
-			...(value.visited !== prior.visited || value.visitedOn !== prior.visitedOn
-				? { visited: value.visited, visitedOn: value.visitedOn }
-				: {}),
+			...(changedVisit ? regionVisitBody(value, multiple) : {}),
 			...(value.color !== prior.color ? { color: value.color } : {}),
 		}
 		if (!Object.keys(patch).length) return
-		let saved: RegionRow
+		let saved: SavedRegion
 		try {
 			const result = await this.protectedRequest<{ data: RegionRow }>(
 				`/regions/${id}`,
 				'PUT',
-				withExpected(patch, prior),
+				withExpected(patch, {
+					...regionVisitBody(prior, multiple),
+					color: prior.color,
+				}),
 			)
 			saved = validateRegions([result.data])[0]
 			if (
 				saved.regionId !== id ||
-				(patch.visited !== undefined &&
-					(saved.visited !== value.visited ||
-						saved.visitedOn !== value.visitedOn))
+				(multiple && result.data.visitedDates === undefined) ||
+				(changedVisit && !sameRegionVisit(saved, value))
 			)
 				throw new Error('지역 기록을 확인하지 못했어요.')
 		} catch (error) {
@@ -889,7 +933,7 @@ export class AccountTravelStore {
 					const { data } = await this.request<{ data: RegionRow[] }>('/regions')
 					const fresh = snapshotFromRows(
 						this.state.items,
-						validateRegions(data),
+						validateRegions(data, this.state.record),
 						this.index,
 					)
 					this.update({ record: fresh.record })
@@ -914,7 +958,8 @@ export class AccountTravelStore {
 		if (saved.color) colors[id] = saved.color
 		else delete colors[id]
 		const dates = { ...this.state.record.visitedDistrictDates }
-		if (saved.visitedOn) dates[id] = saved.visitedOn
+		const packedDates = packDistrictVisitDates(saved.visitedDates)
+		if (packedDates) dates[id] = packedDates
 		else delete dates[id]
 		const record: TravelRecord = {
 			...this.state.record,
@@ -938,9 +983,11 @@ export class AccountTravelStore {
 				...Object.keys(next.regionColors || {}),
 			])) {
 				const value = regionValue(next, id)
-				if (same(regionValue(prior, id), value)) continue
+				const original = regionValue(prior, id)
+				if (original.color === value.color && sameRegionVisit(original, value))
+					continue
 				if (!this.index.byId.has(id)) continue
-				await this.saveRegionCore(id, value, regionValue(prior, id))
+				await this.saveRegionCore(id, value, original)
 			}
 		})
 	importGuest = (guest: CloudSnapshot) =>
@@ -982,6 +1029,8 @@ export class AccountTravelStore {
 					this.api,
 					this.index,
 					this.controller.signal,
+					undefined,
+					this.state.record,
 				)
 				if (!this.active || epoch !== this.epoch)
 					throw new DOMException('계정 작업이 중단됐어요.', 'AbortError')
@@ -1100,6 +1149,33 @@ export class AccountTravelStore {
 				}
 				if (existing) confirmPlace(place.id)
 			}
+			// Check the union before uploading any places or changing any regions.
+			const regions = [
+				...new Set([
+					...guest.record.visitedDistrictIds,
+					...Object.keys(guest.record.regionColors || {}),
+				]),
+			].map(id => {
+				const prior = regionValue(snapshot.record, id)
+				const incoming = regionValue(guest.record, id)
+				const visitedDates = [
+					...new Set([...prior.visitedDates, ...incoming.visitedDates]),
+				].sort()
+				if (visitedDates.length > MAX_DISTRICT_VISIT_DATES)
+					throw new TravelApiError(
+						409,
+						`가져오면 한 지역의 방문 날짜가 ${MAX_DISTRICT_VISIT_DATES}개를 초과해요.`,
+					)
+				return {
+					id,
+					prior,
+					value: {
+						visited: prior.visited || incoming.visited,
+						visitedDates,
+						color: prior.color ?? incoming.color,
+					},
+				}
+			})
 			// Persist stable targets and adopted acknowledgements before a POST.
 			persistManifest()
 			for (const [i, place] of guest.items.entries()) {
@@ -1124,24 +1200,18 @@ export class AccountTravelStore {
 					persistManifest()
 				}
 			}
-			const visited = new Set(guest.record.visitedDistrictIds)
-			for (const id of new Set([
-				...visited,
-				...Object.keys(guest.record.regionColors || {}),
-			])) {
-				if (!this.index.byId.has(id)) continue
-				const prior = regionValue(this.state.record, id)
-				const value = {
-					visited: prior.visited || visited.has(id),
-					visitedOn:
-						prior.visitedOn ?? guest.record.visitedDistrictDates?.[id] ?? null,
-					color:
-						prior.color ||
-						(guest.record.regionColors?.[id] ? ('red' as const) : null),
-				}
-				if (!same(prior, value)) await this.saveRegionCore(id, value, prior)
-			}
+			for (const { id, prior, value } of regions)
+				await this.saveRegionCore(id, value, prior)
 			const fresh = await loadSnapshot()
+			for (const id of guest.record.visitedDistrictIds) {
+				const incoming = regionValue(guest.record, id)
+				const saved = regionValue(fresh.record, id)
+				if (!saved.visited) throw deleted()
+				if (
+					incoming.visitedDates.some(date => !saved.visitedDates.includes(date))
+				)
+					throw conflict()
+			}
 			for (const place of guest.items) {
 				const existing = fresh.items.find(
 					p => p.id === manifest.placeIds[place.id],

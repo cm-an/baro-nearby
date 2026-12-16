@@ -107,9 +107,9 @@ export default function TravelAccount({
 									지금 동기화
 								</button>
 								<p className='account-help'>
-									화면을 다시 열거나 돌아오면 다른 기기의 변경을 확인해요. 같은
-									기록을 동시에 수정하면 마지막 저장이 반영돼요. 연결이 끊기면
-									보관한 기록을 읽기 전용으로 보여줘요.
+									화면으로 돌아오면 다른 기기의 변경을 확인해요. 같은 지역의
+									방문 날짜를 다른 기기에서 먼저 바꿨다면 최신 기록을 확인한 뒤
+									다시 저장해주세요. 연결이 끊기면 읽기만 가능해요.
 								</p>
 								<div className='account-import'>
 									<h3>이 기기 기록 가져오기</h3>
@@ -126,7 +126,8 @@ export default function TravelAccount({
 												<div className='account-import-confirm'>
 													<p>
 														이 기기의 주소·메모·방문 기록을 {name}님의 계정에
-														가져올까요?
+														가져올까요? 같은 지역의 방문 날짜는 중복 없이
+														합쳐요.
 													</p>
 													<button
 														className='location-save-button'

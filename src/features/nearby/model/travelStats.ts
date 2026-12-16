@@ -49,7 +49,7 @@ export function travelStatsMapVisits(
 	index: Pick<TravelIndex, 'byId'>,
 	record: Pick<TravelRecord, 'visitedDistrictIds' | 'visitedDistrictDates'>,
 ) {
-	const visits = new Map<string, string | null>()
+	const visits = new Map<string, string[] | null>()
 	for (const id of record.visitedDistrictIds) {
 		const district = index.byId.get(id)
 		if (
@@ -58,8 +58,14 @@ export function travelStatsMapVisits(
 			index.byId.get(district.parentId)?.level !== 'province'
 		)
 			continue
-		const date = record.visitedDistrictDates?.[id]
-		if (date === undefined || isTravelDate(date)) visits.set(id, date ?? null)
+		const value = record.visitedDistrictDates?.[id]
+		if (value === undefined) visits.set(id, null)
+		else {
+			const dates = (Array.isArray(value) ? value : [value]).filter(
+				isTravelDate,
+			)
+			if (dates.length) visits.set(id, dates)
+		}
 	}
 	return visits
 }
@@ -67,11 +73,12 @@ export function travelStatsMapVisits(
 export function travelStatsYears(
 	places: readonly TravelPlace[],
 	today: string,
-	mapVisits: ReadonlyMap<string, string | null> = new Map(),
+	mapVisits: ReadonlyMap<string, string[] | null> = new Map(),
 ): number[] {
 	const years = new Set([currentTravelYear(today)])
-	for (const date of mapVisits.values()) {
-		if (date && date <= today) years.add(Number(date.slice(0, 4)))
+	for (const dates of mapVisits.values()) {
+		for (const date of dates ?? [])
+			if (date <= today) years.add(Number(date.slice(0, 4)))
 	}
 	for (const place of places) {
 		for (const visit of place.visits || []) {
@@ -95,7 +102,7 @@ export function buildTravelStats(
 	placeDistricts: ReadonlyMap<string, string>,
 	today = todayTravelDate(),
 	period: TravelStatsPeriod = 'current',
-	mapVisits: ReadonlyMap<string, string | null> = new Map(),
+	mapVisits: ReadonlyMap<string, string[] | null> = new Map(),
 ): TravelStats {
 	const currentYear = currentTravelYear(today)
 	const year = period === 'current' ? currentYear : period
@@ -150,10 +157,11 @@ export function buildTravelStats(
 		return true
 	}
 	const visitedDistrictIds = new Set<string>()
-	for (const [id, date] of mapVisits) {
+	for (const [id, dates] of mapVisits) {
 		if (!districts.has(id)) continue
-		if (date === null ? year === 'all' : inPeriod(date))
-			visitedDistrictIds.add(id)
+		if (dates === null && year === 'all') visitedDistrictIds.add(id)
+		for (const date of dates ?? [])
+			if (inPeriod(date)) visitedDistrictIds.add(id)
 	}
 	for (const place of places) {
 		const entry = visitsByPlace.get(place.id) || {

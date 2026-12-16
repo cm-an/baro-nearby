@@ -5,7 +5,12 @@ import {
 	type TravelPlace,
 	type TravelVisit,
 } from './travelPlaces.ts'
-import { districtVisitDate, type TravelRecord } from './travel.ts'
+import {
+	districtVisitHistory,
+	sameDistrictHistory,
+	packDistrictVisitDates,
+	type TravelRecord,
+} from './travel.ts'
 
 export type GuestStorageLock = <T>(
 	name: string,
@@ -265,18 +270,19 @@ export function changeGuestTravelRecord(
 		const visited = new Set(latest.visitedDistrictIds)
 		const dates = { ...latest.visitedDistrictDates }
 		for (const id of visitIds) {
-			const before = districtVisitDate(base, id)
-			const after = districtVisitDate(next, id)
-			if (before === after) continue
-			const current = districtVisitDate(latest, id)
-			if (current === after) continue
-			if (current !== before)
+			const before = districtVisitHistory(base, id)
+			const after = districtVisitHistory(next, id)
+			if (sameDistrictHistory(before, after)) continue
+			const current = districtVisitHistory(latest, id)
+			if (sameDistrictHistory(current, after)) continue
+			if (!sameDistrictHistory(current, before))
 				throw new Error(
 					'다른 탭에서 방문 기록을 변경했어요. 최신 기록을 확인해주세요.',
 				)
 			if (after === undefined) visited.delete(id)
 			else visited.add(id)
-			if (after) dates[id] = after
+			const packed = after && packDistrictVisitDates(after)
+			if (packed) dates[id] = packed
 			else delete dates[id]
 		}
 		const colors = { ...latest.regionColors }

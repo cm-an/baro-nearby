@@ -338,6 +338,188 @@ test('날짜 없는 기존 방문에 날짜를 추가하고 연도를 바꿔도 
 	])
 })
 
+test('재방문 날짜를 추가하면 새로고침 뒤에도 같은 해와 전체 기간에 지역을 한 번씩만 센다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await freezeToday(page)
+	// This district already has both a single manual date and a place visit in 2025.
+	await seed(context, [places[3]])
+	await seedValue(context, recordKey, {
+		...manualRecord,
+		visitedDistrictDates: { '21010': '2025-12-31' },
+	})
+	await travel(page)
+	const originalPlaces = await stored(page, placeKey)
+	await selectDistrict(page, '부산광역시', '중구')
+	const editor = await openVisitDate(page, '중구', isMobile)
+	const add = editor.dialog.getByRole('button', {
+		name: '날짜 추가',
+		exact: true,
+	})
+	for (const [i, day] of [today, '2026-01-01', '2024-02-29'].entries()) {
+		if (i) await editor.trigger.click()
+		if (isMobile) await add.tap()
+		else await add.click()
+		if (i === 0) {
+			await editor.date.fill('2025-12-31')
+			await editor.save.click()
+			await expect(editor.dialog.getByRole('alert')).toContainText('이미')
+		}
+		await editor.date.fill(day)
+		await editor.save.click()
+		await expect(editor.dialog).toBeHidden()
+		await expect(editor.trigger).toContainText('2026.12.14')
+		await expect(editor.trigger).toContainText(`+${i + 1}`)
+	}
+	await page.reload()
+	const beforeStats = await sourceRaw(page)
+	const { dialog, period } = await openStats(page)
+	const panel = districtPanel(dialog, '부산광역시')
+	await panel.toggle.click()
+	for (const key of ['current', '2025', '2024', 'all']) {
+		await period.selectOption(key)
+		await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
+		await expect(dialog.getByTestId('travel-stats-places')).toHaveText(
+			key === '2025' || key === 'all' ? '1' : '0',
+		)
+		await expect(panel.visited.getByRole('listitem')).toHaveText(['중구'])
+		await expect(
+			dialog.getByRole('meter', { name: '부산광역시 방문 비율' }),
+		).toHaveJSProperty('value', 6.25)
+	}
+	await expect(dialog).toContainText('2024.02.29')
+	expect(await stored(page, recordKey)).toEqual({
+		...manualRecord,
+		visitedDistrictDates: {
+			'21010': ['2024-02-29', '2025-12-31', '2026-01-01', today],
+		},
+	})
+	expect(await stored(page, placeKey)).toEqual(originalPlaces)
+	expect(await sourceRaw(page)).toEqual(beforeStats)
+})
+
+test('재방문 중 과거 날짜를 수정·삭제해도 다른 날짜는 유지되고 사라진 연도만 통계에서 빠진다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	await seedValue(context, recordKey, {
+		...manualRecord,
+		visitedDistrictDates: { '21010': ['2024-02-29', '2025-12-31', today] },
+	})
+	if (isMobile) await page.setViewportSize({ width: 320, height: 640 })
+	await travel(page)
+	await selectDistrict(page, '부산광역시', '중구')
+	const before = await sourceRaw(page)
+	const { trigger, dialog, date, save } = await openVisitDate(
+		page,
+		'중구',
+		isMobile,
+	)
+	const button = (name: string) =>
+		dialog.getByRole('button', { name, exact: true })
+	await expect(date).toHaveValue(today)
+	expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(
+		true,
+	)
+	await button('2024.02.29 수정').click()
+	await expect(date).toHaveValue('2024-02-29')
+	await date.fill('2025-12-31')
+	await save.click()
+	await expect(dialog.getByRole('alert')).toContainText('이미')
+	expect(await sourceRaw(page)).toEqual(before)
+	await date.fill('2023-09-01')
+	await save.click()
+	await expect(dialog).toBeHidden()
+	expect(await stored(page, recordKey)).toEqual({
+		...manualRecord,
+		visitedDistrictDates: { '21010': ['2023-09-01', '2025-12-31', today] },
+	})
+	for (const day of ['2025.12.31', '2023.09.01']) {
+		await trigger.click()
+		await button(day + ' 삭제').click()
+		await button('삭제').click()
+		await expect(dialog).toBeHidden()
+		const stats = await openStats(page)
+		await expect(stats.period.getByRole('option')).toHaveText(
+			day === '2025.12.31'
+				? ['전체 기간', '2026년 (올해)', '2023년']
+				: ['전체 기간', '2026년 (올해)'],
+		)
+		await expect(stats.dialog.getByTestId('travel-stats-districts')).toHaveText(
+			'1',
+		)
+		await page.keyboard.press('Escape')
+		await expect(stats.dialog).toBeHidden()
+	}
+	expect(await stored(page, recordKey)).toEqual({
+		...manualRecord,
+		visitedDistrictDates: { '21010': today },
+	})
+})
+
+test('재방문 지역의 방문 표시 해제는 확인 후에만 모든 날짜를 지운다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	await seedValue(context, recordKey, {
+		...manualRecord,
+		visitedDistrictDates: { '21010': ['2025-12-31', today] },
+	})
+	await travel(page)
+	await selectDistrict(page, '부산광역시', '중구')
+	const original = await sourceRaw(page)
+	const unmark = page.getByRole('button', {
+		name: '중구 방문 표시 해제',
+		exact: true,
+	})
+	await unmark.click()
+	const dialog = page.getByRole('dialog', { name: '중구 방문 표시 해제' })
+	const cancel = dialog.getByRole('button', { name: '취소', exact: true })
+	const confirm = dialog.getByRole('button', {
+		name: '방문 표시 해제',
+		exact: true,
+	})
+	await cancel.click()
+	await expect(dialog).toBeHidden()
+	expect(await sourceRaw(page)).toEqual(original)
+	await unmark.click()
+	await expect(confirm).toBeEnabled()
+	// Another tab adds a historical date while confirmation is pending.
+	const other = await context.newPage()
+	await travel(other)
+	const updated = {
+		...manualRecord,
+		visitedDistrictDates: { '21010': ['2024-02-29', '2025-12-31', today] },
+	}
+	await other.evaluate(
+		({ key, record }) => localStorage.setItem(key, JSON.stringify(record)),
+		{ key: recordKey, record: updated },
+	)
+	await expect(dialog.getByRole('alert')).toBeVisible()
+	await expect(confirm).toBeDisabled()
+	await cancel.click()
+	await expect(dialog).toBeHidden()
+	expect(await stored(page, recordKey)).toEqual(updated)
+	await unmark.click()
+	await expect(dialog).toContainText('3개')
+	await confirm.click()
+	await expect(dialog).toBeHidden()
+	await expect(
+		page.getByRole('button', { name: '중구 기본 색상으로 방문 기록' }),
+	).toHaveAttribute('aria-pressed', 'false')
+	expect(await stored(page, recordKey)).toEqual({
+		...manualRecord,
+		visitedDistrictIds: [],
+	})
+})
+
 test('미래 방문 날짜를 저장할 수 없고 취소·Escape로 닫으면 기록이 바뀌지 않는다', async ({
 	context,
 	page,
@@ -408,40 +590,57 @@ test('기기에 방문 날짜를 저장하지 못하면 임시 보관을 알리�
 	await expect(editor.date).toHaveValue('')
 })
 
-test('두 탭에서 같은 지역의 방문 날짜를 편집하면 먼저 저장한 날짜를 보호하고 다른 탭의 초안을 보존한다', async ({
-	context,
-	page,
-}) => {
-	await freezeToday(page)
-	await seed(context, [])
-	await seedValue(context, recordKey, {
-		...manualRecord,
-		visitedDistrictDates: { '21010': '2024-01-01' },
+for (const multiple of [false, true]) {
+	test(`두 탭에서 ${multiple ? '재방문의 이전 날짜만' : '같은 지역의 방문 날짜를'} 편집하면 먼저 저장한 날짜를 보호하고 다른 탭의 초안을 보존한다`, async ({
+		context,
+		page,
+	}) => {
+		await freezeToday(page)
+		await seed(context, [])
+		await seedValue(context, recordKey, {
+			...manualRecord,
+			visitedDistrictDates: {
+				'21010': multiple ? ['2024-01-01', today] : '2024-01-01',
+			},
+		})
+		const other = await context.newPage()
+		const [first, second] = await Promise.all(
+			[page, other].map(async tab => {
+				await travel(tab)
+				await selectDistrict(tab, '부산광역시', '중구')
+				const editor = await openVisitDate(tab, '중구')
+				if (multiple)
+					await editor.dialog
+						.getByRole('button', { name: '2024.01.01 수정' })
+						.click()
+				return editor
+			}),
+		)
+		await first.date.fill('2025-08-02')
+		await second.date.fill('2026-07-01')
+		await first.save.click()
+		await expect(first.dialog).toBeHidden()
+		await expect(second.dialog.getByRole('alert')).toBeVisible()
+		await expect(second.date).toHaveValue('2026-07-01')
+		await expect(second.save).toBeDisabled()
+		await second.cancel.click()
+		await second.trigger.click()
+		if (multiple) {
+			await expect(second.date).toHaveValue(today)
+			await second.dialog
+				.getByRole('button', { name: '2025.08.02 수정' })
+				.click()
+		}
+		await expect(second.date).toHaveValue('2025-08-02')
+		expect(await stored(page, recordKey)).toEqual({
+			...manualRecord,
+			visitedDistrictDates: {
+				'21010': multiple ? ['2025-08-02', today] : '2025-08-02',
+			},
+		})
+		await other.close()
 	})
-	const other = await context.newPage()
-	const [first, second] = await Promise.all(
-		[page, other].map(async tab => {
-			await travel(tab)
-			await selectDistrict(tab, '부산광역시', '중구')
-			return openVisitDate(tab, '중구')
-		}),
-	)
-	await first.date.fill('2025-08-02')
-	await second.date.fill('2026-07-01')
-	await first.save.click()
-	await expect(first.dialog).toBeHidden()
-	await expect(second.dialog.getByRole('alert')).toBeVisible()
-	await expect(second.date).toHaveValue('2026-07-01')
-	await expect(second.save).toBeDisabled()
-	await second.cancel.click()
-	await second.trigger.click()
-	await expect(second.date).toHaveValue('2025-08-02')
-	expect(await stored(page, recordKey)).toEqual({
-		...manualRecord,
-		visitedDistrictDates: { '21010': '2025-08-02' },
-	})
-	await other.close()
-})
+}
 
 test('날짜 없는 예전 방문은 전체 기간에만 포함하고 주소만 저장된 장소의 자동 색칠은 제외한다', async ({
 	context,
@@ -1307,4 +1506,50 @@ test('계정 캐시 없이 조회가 실패하면 가짜 0개 대신 실패 상�
 	).toBeVisible()
 	expect(await sourceRaw(page)).toEqual(original)
 	expect(unexpected).toEqual([])
+})
+
+test('좁은 화면에서 긴 지역명과 여러 방문일이 있어도 저장 버튼이 보이고 개별 삭제를 취소해도 초안을 유지한다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	const dates = Array.from(
+		{ length: 12 },
+		(_, i) => `2024-${String(i + 1).padStart(2, '0')}-15`,
+	)
+	await seedValue(context, recordKey, {
+		version: 2,
+		boundaryVersion: manualRecord.boundaryVersion,
+		visitedDistrictIds: ['38113'],
+		visitedDistrictDates: { '38113': dates },
+	})
+	if (isMobile) await page.setViewportSize({ width: 320, height: 568 })
+	await travel(page)
+	await selectDistrict(page, '경상남도', '창원시 마산합포구')
+	const original = await sourceRaw(page)
+	const { dialog, save, date, cancel } = await openVisitDate(
+		page,
+		'창원시 마산합포구',
+		isMobile,
+	)
+	await expect(save).toBeInViewport({ ratio: 1 })
+	const list = dialog.getByRole('list', { name: '기록한 방문일' })
+	expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(
+		true,
+	)
+	await list.getByRole('button', { name: '2024.01.15 수정' }).click()
+	await expect(date).toHaveValue('2024-01-15')
+	await date.fill('2024-01-16')
+	await list.getByRole('button', { name: '2024.02.15 삭제' }).click()
+	await expect(
+		dialog.getByRole('button', { name: '삭제', exact: true }),
+	).toBeVisible()
+	await cancel.click()
+	await expect(date).toHaveValue('2024-01-16')
+	await expect(save).toBeInViewport({ ratio: 1 })
+	await cancel.click()
+	await expect(dialog).toBeHidden()
+	expect(await sourceRaw(page)).toEqual(original)
 })

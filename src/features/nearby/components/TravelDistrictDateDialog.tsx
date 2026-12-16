@@ -3,125 +3,271 @@
 import { useId, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import Modal from '@components/Modal'
+import Icon from '@components/Icon'
+import {
+	MAX_DISTRICT_VISIT_DATES,
+	sameDistrictHistory,
+	type DistrictDateChange,
+} from '../model/travel'
 import { isTravelDate, todayTravelDate } from '../model/travelPlaces'
 
 type Props = {
 	province: string
 	district: string
-	original: string | null | undefined
-	current: string | null | undefined
+	original: string[] | undefined
+	current: string[] | undefined
+	clear?: boolean
 	disabled: boolean
 	warning: string
-	onSave: (date: string) => Promise<string | null>
+	onSave: (change: DistrictDateChange) => Promise<string | null>
 	onClose: () => void
 }
+
+const displayDate = (value: string) => value.replaceAll('-', '.')
 
 export default function TravelDistrictDateDialog({
 	province,
 	district,
 	original,
 	current,
+	clear,
 	disabled,
 	warning: storageWarning,
 	onSave,
 	onClose,
 }: Props) {
 	const inputId = useId()
+	const dates = original ?? []
+	const today = todayTravelDate()
+	const [editing, setEditing] = useState(dates.at(-1))
+	const [confirmation, setConfirmation] = useState<Extract<
+		DistrictDateChange,
+		{ kind: 'remove' | 'clear' }
+	> | null>(clear ? { kind: 'clear' } : null)
 	const [message, setMessage] = useState('')
+	const [saving, setSaving] = useState(false)
 	const form = useForm<{ date: string }>({
-		defaultValues: {
-			date: original === undefined ? todayTravelDate() : (original ?? ''),
-		},
+		defaultValues: { date: original === undefined ? today : (editing ?? '') },
 	})
 	const { errors, isSubmitting } = form.formState
-	const changed = original !== current
-	const blocked = disabled || changed || isSubmitting
+	const changed = !sameDistrictHistory(original, current)
+	const busy = saving || isSubmitting
+	const blocked = disabled || changed || busy
 	const warning =
 		message ||
-		(disabled && !isSubmitting && storageWarning) ||
-		(changed && !isSubmitting
+		(disabled && !busy && storageWarning) ||
+		(changed && !busy
 			? '다른 탭이나 기기에서 방문 기록을 변경했어요. 창을 닫고 최신 기록을 확인해주세요.'
 			: errors.date?.message)
+	function selectDate(value?: string) {
+		setMessage('')
+		setEditing(value)
+		form.resetField('date', {
+			defaultValue: value ?? (dates.includes(today) ? '' : today),
+		})
+		form.setFocus('date')
+	}
+	async function save(change: DistrictDateChange) {
+		if (blocked) return
+		setSaving(true)
+		setMessage('')
+		try {
+			const error = await onSave(change)
+			if (error) setMessage(error)
+			else onClose()
+		} finally {
+			setSaving(false)
+		}
+	}
+	const limitReached = dates.length >= MAX_DISTRICT_VISIT_DATES
 	return (
 		<Modal
-			title={`${district} 방문 날짜`}
+			title={clear ? `${district} 방문 표시 해제` : `${district} 방문 날짜`}
 			kicker={province}
 			className='travel-district-date-dialog place-details-dialog'
 			onClose={() => {
-				if (!isSubmitting) onClose()
+				if (!busy) onClose()
 			}}
 		>
-			<form
-				className='travel-district-date-form'
-				noValidate
-				onSubmit={form.handleSubmit(async ({ date }) => {
-					if (blocked) return
-					setMessage('')
-					const error = date === original ? null : await onSave(date)
-					if (error) setMessage(error)
-					else onClose()
-				})}
-			>
-				<label htmlFor={inputId}>방문 날짜</label>
-				<div className='travel-visit-date-input'>
-					<input
-						id={inputId}
-						type='date'
-						max={todayTravelDate()}
-						disabled={isSubmitting}
-						aria-invalid={!!errors.date}
-						aria-describedby={`${inputId}-help`}
-						{...form.register('date', {
-							required: '방문 날짜를 선택해주세요.',
-							validate: date =>
-								(isTravelDate(date) && date <= todayTravelDate()) ||
-								'오늘 또는 이전 날짜를 선택해주세요.',
-						})}
-					/>
-					<button
-						type='button'
-						className='travel-entry-secondary'
-						disabled={isSubmitting}
-						onClick={() =>
-							form.setValue('date', todayTravelDate(), {
-								shouldValidate: true,
-								shouldDirty: true,
-							})
-						}
-					>
-						오늘
-					</button>
+			{confirmation ? (
+				<div className='travel-district-date-form'>
+					<p>
+						{confirmation.kind === 'clear'
+							? `이 지역에 기록한 방문 날짜 ${dates.length}개를 모두 지우고 방문 표시를 해제할까요?`
+							: `${displayDate(confirmation.original)} 방문 기록만 삭제할까요?`}
+					</p>
+					<p className='location-help'>
+						저장한 장소와 장소별 방문 기록은 그대로 남아요.
+					</p>
+					{warning && (
+						<p role='alert' className='location-error'>
+							{warning}
+						</p>
+					)}
+					<div className='travel-district-date-actions'>
+						<button
+							type='button'
+							className='travel-entry-secondary'
+							disabled={busy}
+							onClick={() => {
+								if (clear || changed) onClose()
+								else {
+									setConfirmation(null)
+									setMessage('')
+								}
+							}}
+						>
+							취소
+						</button>
+						<button
+							type='button'
+							className='location-save-button district-date-remove'
+							disabled={blocked}
+							onClick={() => void save(confirmation)}
+						>
+							{busy ? '저장 중…' : clear ? '방문 표시 해제' : '삭제'}
+						</button>
+					</div>
 				</div>
-				<p
-					id={`${inputId}-help`}
-					className={warning ? 'location-error' : 'location-help'}
-					role={warning ? 'alert' : undefined}
+			) : (
+				<form
+					className='travel-district-date-form'
+					noValidate
+					onSubmit={form.handleSubmit(async ({ date }) => {
+						if (blocked) return
+						if (date === editing) return onClose()
+						await save(
+							editing
+								? { kind: 'edit', original: editing, date }
+								: { kind: 'add', date },
+						)
+					})}
 				>
-					{warning ||
-						(original === undefined
-							? '저장하면 지도에 방문 표시가 되고 여행 통계에 반영돼요.'
-							: '선택한 날짜를 기준으로 여행 통계가 바뀌어요.')}
-				</p>
-				<div className='travel-district-date-actions'>
-					<button
-						type='button'
-						className='travel-entry-secondary'
-						disabled={isSubmitting}
-						onClick={onClose}
+					{dates.length > 0 && (
+						<>
+							<div className='district-history-heading'>
+								<h3>
+									방문 기록 <span>{dates.length}일</span>
+								</h3>
+								<button
+									type='button'
+									aria-pressed={!editing}
+									disabled={blocked || limitReached}
+									onClick={() => selectDate()}
+								>
+									<Icon name='plus' />
+									날짜 추가
+								</button>
+							</div>
+							{limitReached && (
+								<p className='location-help'>
+									지역별 한도인 {MAX_DISTRICT_VISIT_DATES}일을 모두 기록했어요.
+								</p>
+							)}
+							<ul className='district-history' aria-label='기록한 방문일'>
+								{dates
+									.slice()
+									.reverse()
+									.map(date => (
+										<li key={date}>
+											<button
+												type='button'
+												aria-label={`${displayDate(date)} 수정`}
+												aria-pressed={date === editing}
+												disabled={blocked}
+												onClick={() => selectDate(date)}
+											>
+												<time dateTime={date}>{displayDate(date)}</time>
+												<span>{date === editing ? '수정 중' : '수정'}</span>
+											</button>
+											{dates.length > 1 && (
+												<button
+													type='button'
+													aria-label={`${displayDate(date)} 삭제`}
+													disabled={blocked}
+													onClick={() => {
+														form.clearErrors()
+														setMessage('')
+														setConfirmation({ kind: 'remove', original: date })
+													}}
+												>
+													삭제
+												</button>
+											)}
+										</li>
+									))}
+							</ul>
+						</>
+					)}
+					<label htmlFor={inputId}>방문 날짜</label>
+					<div className='travel-visit-date-input'>
+						<input
+							id={inputId}
+							type='date'
+							max={today}
+							disabled={busy}
+							aria-invalid={!!errors.date}
+							aria-describedby={`${inputId}-help`}
+							{...form.register('date', {
+								required: '방문 날짜를 선택해주세요.',
+								validate: date => {
+									if (!isTravelDate(date) || date > todayTravelDate())
+										return '오늘 또는 이전 날짜를 선택해주세요.'
+									if (date !== editing && dates.includes(date))
+										return '이미 기록한 날짜예요. 다른 날짜를 선택해주세요.'
+									return true
+								},
+								onChange: () => setMessage(''),
+							})}
+						/>
+						<button
+							type='button'
+							className='travel-entry-secondary'
+							disabled={blocked}
+							onClick={() => {
+								setMessage('')
+								form.setValue('date', todayTravelDate(), {
+									shouldValidate: true,
+									shouldDirty: true,
+								})
+							}}
+						>
+							오늘
+						</button>
+					</div>
+					<p
+						id={`${inputId}-help`}
+						className={warning ? 'location-error' : 'location-help'}
+						role={warning ? 'alert' : undefined}
 					>
-						{changed && message && current === form.getValues('date')
-							? '닫기'
-							: '취소'}
-					</button>
-					<button
-						type='submit'
-						className='location-save-button'
-						disabled={blocked}
-					>
-						{isSubmitting ? '저장 중…' : '저장'}
-					</button>
-				</div>
-			</form>
+						{warning ||
+							(editing
+								? `${displayDate(editing)} 방문 날짜를 수정해요.`
+								: dates.length
+									? '기존 기록에 새 방문 날짜를 추가해요.'
+									: '저장하면 지도에 방문 표시가 되고 여행 통계에 반영돼요.')}
+					</p>
+					<div className='travel-district-date-actions'>
+						<button
+							type='button'
+							className='travel-entry-secondary'
+							disabled={busy}
+							onClick={onClose}
+						>
+							{changed && message && current?.includes(form.getValues('date'))
+								? '닫기'
+								: '취소'}
+						</button>
+						<button
+							type='submit'
+							className='location-save-button'
+							disabled={blocked}
+						>
+							{busy ? '저장 중…' : '저장'}
+						</button>
+					</div>
+				</form>
+			)}
 		</Modal>
 	)
 }

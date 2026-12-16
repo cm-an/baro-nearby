@@ -592,3 +592,45 @@ test('실제 17개 시도·252개 시군구 카탈로그로 장소·지역·시�
 	}
 	assert.equal(listedIds.size, 252)
 })
+
+test('같은 시군구의 여러 방문일은 각 연도에 한 번씩, 전체에도 한 번만 집계한다', () => {
+	const marks = travelStatsMapVisits(index, {
+		visitedDistrictIds: ['d1', 'd2'],
+		visitedDistrictDates: {
+			d1: [
+				'2022-05-01',
+				'2024-02-29',
+				'2024-06-01',
+				'2026-01-01',
+				'2027-03-01',
+			],
+			d2: '2024-06-01',
+		},
+	})
+	const places = [place('one', [visit('2024-03-04')])]
+	assert.deepEqual(travelStatsYears(places, today, marks), [2026, 2024, 2022])
+	for (const [year, count] of [
+		[2022, 1],
+		[2023, 0],
+		[2024, 2],
+		[2026, 1],
+		['all', 2],
+	] as const) {
+		const stats = buildTravelStats(
+			index,
+			places,
+			new Map([['one', 'd1']]),
+			today,
+			year,
+			marks,
+		)
+		assert.equal(stats.visitedDistrictCount, count)
+		assert.equal(
+			stats.visitedPlaceCount,
+			year === 2024 || year === 'all' ? 1 : 0,
+		)
+		assert.equal(stats.provinceRows[0].percentage, count * 50)
+		assert.equal(stats.provinceRows[0].visitedDistricts.length, count)
+		if (year === 'all') assert.equal(stats.startDate, '2022-05-01')
+	}
+})

@@ -6,6 +6,9 @@ import {
 	parseTravelGeometry,
 	restoreTravelRecord,
 	districtVisitDate,
+	districtVisitHistory,
+	changeDistrictVisitDate,
+	MAX_DISTRICT_VISIT_DATES,
 	setTravelDistrictVisitDate,
 	toggleTravelVisit,
 	toggleTravelMapVisit,
@@ -1056,5 +1059,146 @@ test('전국 경계 로딩 취소 후 후속 시도나 완료 콜백을 실행�
 		assert.equal(calls, 4)
 	} finally {
 		globalThis.fetch = original
+	}
+})
+
+test('한 지역의 방문일을 순서에 관계없이 추가·수정·삭제하고 기존 단일 형식도 보존한다', () => {
+	const index = parseTravelIndex(fixture)
+	const today = '2026-12-16'
+	const initial = setTravelDistrictVisitDate(
+		setTravelRegionColor(
+			restoreTravelRecord(null, index).record,
+			index,
+			'd1',
+			'red',
+		),
+		index,
+		'd1',
+		today,
+		today,
+	)
+	const add = changeDistrictVisitDate(
+		initial,
+		index,
+		'd1',
+		{ kind: 'add', date: '2024-02-29' },
+		today,
+	)
+	const three = changeDistrictVisitDate(
+		add,
+		index,
+		'd1',
+		{ kind: 'add', date: '2025-12-31' },
+		today,
+	)
+	assert.deepEqual(districtVisitHistory(three, 'd1'), [
+		'2024-02-29',
+		'2025-12-31',
+		today,
+	])
+	assert.equal(districtVisitDate(three, 'd1'), today)
+	assert.deepEqual(three.visitedDistrictIds, ['d1'])
+	assert.deepEqual(three.regionColors, { d1: 'red' })
+	assert.deepEqual(
+		restoreTravelRecord(JSON.stringify(three), index).record,
+		three,
+	)
+	const edited = changeDistrictVisitDate(
+		three,
+		index,
+		'd1',
+		{ kind: 'edit', original: today, date: '2023-09-12' },
+		today,
+	)
+	assert.deepEqual(districtVisitHistory(edited, 'd1'), [
+		'2023-09-12',
+		'2024-02-29',
+		'2025-12-31',
+	])
+	assert.equal(districtVisitDate(edited, 'd1'), '2025-12-31')
+	const removed = changeDistrictVisitDate(
+		edited,
+		index,
+		'd1',
+		{ kind: 'remove', original: '2024-02-29' },
+		today,
+	)
+	const one = changeDistrictVisitDate(
+		removed,
+		index,
+		'd1',
+		{ kind: 'remove', original: '2023-09-12' },
+		today,
+	)
+	assert.deepEqual(one.visitedDistrictDates, { d1: '2025-12-31' })
+	assert.equal(initial.visitedDistrictDates?.d1, today)
+	assert.deepEqual(toggleTravelVisit(three, index, 'd1'), {
+		...restoreTravelRecord(null, index).record,
+		regionColors: { d1: 'red' },
+	})
+	for (const date of ['2025-12-31', '2026-02-29', '2026-12-17']) {
+		assert.throws(() =>
+			changeDistrictVisitDate(three, index, 'd1', { kind: 'add', date }, today),
+		)
+		assert.throws(() =>
+			changeDistrictVisitDate(
+				three,
+				index,
+				'd1',
+				{ kind: 'edit', original: today, date },
+				today,
+			),
+		)
+	}
+	assert.throws(() =>
+		changeDistrictVisitDate(
+			three,
+			index,
+			'd1',
+			{ kind: 'remove', original: '2021-03-14' },
+			today,
+		),
+	)
+})
+
+test('방문일 배열의 잘못된 날짜·중복·순서·최대 개수를 검사하고 손상된 원본을 보호한다', () => {
+	const index = parseTravelIndex(fixture)
+	const dates = Array.from({ length: MAX_DISTRICT_VISIT_DATES }, (_, i) =>
+		new Date(Date.UTC(2020, 0, i + 1)).toISOString().slice(0, 10),
+	)
+	const record = {
+		...restoreTravelRecord(null, index).record,
+		visitedDistrictIds: ['d1'],
+		visitedDistrictDates: { d1: dates },
+	}
+	assert.equal(
+		restoreTravelRecord(JSON.stringify(record), index).readOnly,
+		false,
+	)
+	assert.throws(
+		() =>
+			changeDistrictVisitDate(
+				record,
+				index,
+				'd1',
+				{ kind: 'add', date: '2024-01-01' },
+				'2026-12-16',
+			),
+		/512/,
+	)
+	for (const bad of [
+		['2025-02-29'],
+		['2025-01-01', '2025-01-01'],
+		['2025-01-01', '2024-12-31'],
+		[...dates, '2024-01-01'],
+		[null],
+	]) {
+		assert.equal(
+			restoreTravelRecord(
+				JSON.stringify({ ...record, visitedDistrictDates: { d1: bad } }),
+				index,
+			).readOnly,
+			true,
+		)
 	}
 })

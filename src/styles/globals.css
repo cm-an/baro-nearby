@@ -4432,10 +4432,107 @@ input::placeholder {
 	}
 }
 .travel-district-date-form {
+	display: flex;
+	flex-direction: column;
 	padding: var(--space-5) var(--space-6) var(--space-6);
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	word-break: keep-all;
+}
+/* Leave the editor and its actions visible as the list grows. */
+.travel-district-date-form > :not(.district-history) {
+	flex: none;
+}
+@media (max-height: 680px) {
+	.app-dialog.travel-district-date-dialog {
+		max-height: 95dvh;
+	}
+	.travel-district-date-form {
+		padding: var(--space-3) var(--space-5) var(--space-4);
+	}
+}
+.district-history-heading,
+.district-history-heading button,
+.district-history li,
+.district-history button {
+	display: flex;
+	align-items: center;
+}
+.district-history-heading {
+	justify-content: space-between;
+	margin-top: calc(-1 * var(--space-2));
+	margin-bottom: var(--space-1);
+}
+.district-history-heading h3 {
+	font-size: 14px;
+	font-weight: 650;
+}
+.district-history-heading h3 span {
+	color: var(--muted);
+	margin-left: var(--space-1);
+}
+.district-history-heading button {
+	gap: var(--space-1);
+	color: var(--accent-ink);
+	font-size: 14px;
+	font-weight: 650;
+	min-height: 44px;
+}
+.district-history-heading button:disabled {
+	color: var(--muted);
+}
+.district-history-heading .icon {
+	width: 16px;
+	height: 16px;
+}
+.district-history {
+	min-height: 46px;
+	max-height: 187px;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	margin-bottom: var(--space-4);
+	font-variant-numeric: tabular-nums;
+}
+.district-history li + li {
+	border-top: 1px solid var(--line);
+}
+.district-history button {
+	min-height: 46px;
+	min-width: 48px;
+	justify-content: center;
+	font-size: 14px;
+	color: var(--muted);
+}
+.district-history button[aria-pressed] {
+	justify-content: space-between;
+	flex: 1;
+	border-radius: 9px;
+	padding-inline: var(--space-3);
+}
+.district-history time {
+	color: var(--ink);
+	font-size: 15px;
+	font-weight: 650;
+}
+.district-history button[aria-pressed='true'],
+.district-history-heading button[aria-pressed='true'] {
+	background: var(--accent-soft);
+	color: var(--accent-ink);
+	font-weight: 650;
+}
+.district-history-heading button[aria-pressed='true'] {
+	padding-inline: var(--space-2);
+	border-radius: 9px;
+}
+.district-history button:focus-visible {
+	outline-offset: -2px;
+}
+.district-history button:not([aria-pressed]):hover {
+	color: var(--danger);
+}
+.travel-district-date-actions .district-date-remove {
+	background: var(--danger);
+	color: var(--on-dark);
 }
 .travel-district-date-form label {
 	display: block;

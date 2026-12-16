@@ -24,6 +24,7 @@ async function account(context: BrowserContext, conditionalWrites = true) {
 			regionId: string
 			visited: boolean
 			visitedOn: string | null
+			visitedDates?: string[]
 			color: 'red' | null
 		}
 	} = {
@@ -74,18 +75,27 @@ async function account(context: BrowserContext, conditionalWrites = true) {
 			!hasLocation ||
 			location.every(key => current[key] === expected[key]) ||
 			location.every(key => current[key] === patch[key])
+		const dates =
+			current.visitedDates ?? (current.visitedOn ? [current.visitedOn] : [])
 		const visitMatches =
-			!('visitedOn' in patch) ||
+			!('visited' in patch) ||
 			[expected, patch].some(
 				row =>
 					current.visited === row.visited &&
-					current.visitedOn === row.visitedOn,
+					('visitedDates' in row
+						? JSON.stringify(dates) === JSON.stringify(row.visitedDates)
+						: Array.isArray(dates) &&
+							dates.length <= 1 &&
+							current.visitedOn === row.visitedOn),
 			)
 		if (
 			!locationMatches ||
 			!visitMatches ||
 			Object.keys(patch).some(
-				key => current[key] !== expected[key] && current[key] !== patch[key],
+				key =>
+					key !== 'visitedDates' &&
+					current[key] !== expected[key] &&
+					current[key] !== patch[key],
 			)
 		)
 			return {
@@ -134,6 +144,10 @@ async function account(context: BrowserContext, conditionalWrites = true) {
 			const error = rejected(state.region, input)
 			if (error) return json(route, { error }, error.status)
 			const { expected: _, ...patch } = input
+			if (patch.visitedDates)
+				patch.visitedOn = patch.visitedDates.at(-1) ?? null
+			else if ('visitedOn' in patch && state.region.visitedDates)
+				patch.visitedDates = patch.visitedOn ? [patch.visitedOn] : []
 			state.region = { ...state.region, ...patch }
 			return json(route, { data: state.region })
 		}
@@ -218,10 +232,17 @@ const saveVisit = (page: Page) =>
 async function districtEditor(
 	context: BrowserContext,
 	page: Page,
-	visitedOn: string | null,
+	dates: string | string[] | null,
 ) {
 	const f = await account(context)
-	f.state.region = { regionId: '32060', visited: true, visitedOn, color: 'red' }
+	const visitedOn = Array.isArray(dates) ? (dates.at(-1) ?? null) : dates
+	f.state.region = {
+		regionId: '32060',
+		visited: true,
+		visitedOn,
+		...(Array.isArray(dates) ? { visitedDates: dates } : {}),
+		color: 'red',
+	}
 	await ready(page, f.owner)
 	await selectDistrict(page, '강원특별자치도', '속초시')
 	const open = page.getByRole('button', {
@@ -287,6 +308,85 @@ test('계정에서 날짜 없는 지역에 방문 날짜를 추가하고 수정�
 		},
 	)
 	expect(await stored(page, recordKey)).toEqual(guest)
+	expect(f.unexpected).toEqual([])
+})
+
+const dateListWrite = (before: string[], after: string[]) => ({
+	path: '/regions/32060',
+	method: 'PUT',
+	body: {
+		visited: true,
+		visitedDates: after,
+		expected: { visited: true, visitedDates: before },
+	},
+})
+
+test('계정 재방문 날짜를 추가하고 새 탭에서 개별 삭제하면 계정 캐시와 서버만 갱신된다', async ({
+	context,
+	page,
+}) => {
+	const prior = ['2024-02-29']
+	const both = [...prior, '2025-12-31']
+	const f = await districtEditor(context, page, prior)
+	const originalGuest = await stored(page, recordKey)
+	await f.dialog.getByRole('button', { name: '날짜 추가', exact: true }).click()
+	await f.input.fill('2025-12-31')
+	await f.save.click()
+	await expect(f.dialog).toBeHidden()
+	expect(f.writes).toEqual([dateListWrite(prior, both)])
+	const cacheKey = `baro.travel-account.v1.${f.owner}`
+	expect(await stored(page, cacheKey)).toMatchObject({
+		record: { visitedDistrictDates: { '32060': both } },
+	})
+	const other = await context.newPage()
+	await ready(other, f.owner)
+	await selectDistrict(other, '강원특별자치도', '속초시')
+	await other.getByRole('button', { name: '속초시 방문 날짜 선택' }).click()
+	const editor = other.getByRole('dialog', { name: '속초시 방문 날짜' })
+	await expect(editor.getByLabel('방문 날짜', { exact: true })).toHaveValue(
+		'2025-12-31',
+	)
+	await editor
+		.getByRole('button', { name: '2025.12.31 삭제', exact: true })
+		.click()
+	await editor.getByRole('button', { name: '삭제', exact: true }).click()
+	await expect(editor).toBeHidden()
+	expect(f.writes).toEqual([
+		dateListWrite(prior, both),
+		dateListWrite(both, prior),
+	])
+	expect(f.state.region).toMatchObject({
+		visitedDates: prior,
+		visitedOn: '2024-02-29',
+		color: 'red',
+	})
+	expect(await stored(other, cacheKey)).toMatchObject({
+		record: { visitedDistrictDates: { '32060': '2024-02-29' } },
+	})
+	expect(await stored(other, recordKey)).toEqual(originalGuest)
+	expect(f.unexpected).toEqual([])
+})
+
+test('계정 재방문에서 최신 날짜가 같아도 이전 날짜가 바뀌면 409를 처리해 초안과 서버 기록을 보호한다', async ({
+	context,
+	page,
+}) => {
+	const prior = ['2024-02-29', '2025-12-31']
+	const fresh = ['2024-03-01', '2025-12-31']
+	const f = await districtEditor(context, page, prior)
+	await f.dialog.getByRole('button', { name: '2024.02.29 수정' }).click()
+	await f.input.fill('2024-03-02')
+	f.state.region!.visitedDates = fresh
+	await f.save.click()
+	await expect(f.dialog.getByRole('alert')).toContainText(/다른 기기|최신|변경/)
+	await expect(f.input).toHaveValue('2024-03-02')
+	await expect(f.save).toBeDisabled()
+	expect(f.writes).toEqual([dateListWrite(prior, ['2024-03-02', '2025-12-31'])])
+	expect(f.state.region!.visitedDates).toEqual(fresh)
+	await f.dialog.getByRole('button', { name: '취소', exact: true }).click()
+	await f.open.click()
+	await f.dialog.getByRole('button', { name: '2024.03.01 수정' }).click()
+	await expect(f.input).toHaveValue('2024-03-01')
 	expect(f.unexpected).toEqual([])
 })
 
@@ -582,5 +682,60 @@ test('충돌 보호를 지원하지 않는 구 API에서는 입력을 유지하�
 			},
 		},
 	])
+	expect(f.unexpected).toEqual([])
+})
+
+test('계정으로 가져올 때 같은 시군구의 재방문 날짜만 합치고 기기 원본은 그대로 둔다', async ({
+	context,
+	page,
+}) => {
+	const f = await account(context)
+	const guest = {
+		version: 2,
+		boundaryVersion: 'sgis-2025q2-v1',
+		visitedDistrictIds: ['32060'],
+		visitedDistrictDates: { '32060': ['2023-01-01', '2024-02-29'] },
+	}
+	await context.addInitScript(
+		({ key, guest }) => {
+			if (!localStorage.getItem(key))
+				localStorage.setItem(key, JSON.stringify(guest))
+		},
+		{ key: recordKey, guest },
+	)
+	const before = ['2024-02-29', '2025-03-04']
+	f.state.region = {
+		regionId: '32060',
+		visited: true,
+		visitedDates: before,
+		visitedOn: '2025-03-04',
+		color: 'red',
+	}
+	await ready(page, f.owner)
+	const button = (name: string) =>
+		page.getByRole('button', { name, exact: true })
+	await button('내 계정과 여행 기록 동기화').click()
+	await button('기록 가져오기 선택').click()
+	const dialog = page.getByRole('dialog', {
+		name: '내 계정과 여행 기록',
+		exact: true,
+	})
+	await expect(dialog).toContainText(
+		'같은 지역의 방문 날짜는 중복 없이 합쳐요.',
+	)
+	expect(f.writes).toEqual([])
+	await button('계정에 가져오기').click()
+	await expect(dialog).toContainText('이 계정으로 가져오기를 완료했어요.')
+	const after = ['2023-01-01', ...before]
+	expect(f.writes).toEqual([dateListWrite(before, after)])
+	expect(await stored(page, recordKey)).toEqual(guest)
+	expect(await stored(page, `baro.travel-account.v1.${f.owner}`)).toMatchObject(
+		{
+			record: {
+				visitedDistrictDates: { '32060': after },
+				regionColors: { '32060': 'red' },
+			},
+		},
+	)
 	expect(f.unexpected).toEqual([])
 })
