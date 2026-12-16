@@ -451,28 +451,61 @@ export function restoreTravelRecord(
 		}
 	}
 }
+// An undated manual visit (null) and an unmarked district (undefined) are
+// different states when editing or checking for concurrent changes.
+export function districtVisitDate(
+	record: TravelRecord,
+	id: string,
+): string | null | undefined {
+	return record.visitedDistrictIds.includes(id)
+		? (record.visitedDistrictDates?.[id] ?? null)
+		: undefined
+}
+function assertTravelDistrict(
+	record: TravelRecord,
+	index: TravelIndex,
+	id: string,
+) {
+	if (record.boundaryVersion !== index.boundaryVersion)
+		throw new Error('경계 기준을 확인해주세요.')
+	if (index.byId.get(id)?.level !== 'district')
+		throw new Error('시·군·구에서 방문 여부를 체크해주세요.')
+}
+export function setTravelDistrictVisitDate(
+	record: TravelRecord,
+	index: TravelIndex,
+	id: string,
+	date: string,
+	today = todayTravelDate(),
+): TravelRecord {
+	assertTravelDistrict(record, index, id)
+	if (!isTravelDate(date) || !isTravelDate(today) || date > today)
+		throw new Error('오늘 또는 이전 날짜를 선택해주세요.')
+	const prior = districtVisitDate(record, id)
+	if (prior === date) return record
+	return {
+		...record,
+		visitedDistrictIds:
+			prior === undefined
+				? [...record.visitedDistrictIds, id]
+				: record.visitedDistrictIds,
+		visitedDistrictDates: { ...record.visitedDistrictDates, [id]: date },
+	}
+}
 export function toggleTravelVisit(
 	record: TravelRecord,
 	index: TravelIndex,
 	id: string,
 	today = todayTravelDate(),
 ): TravelRecord {
-	if (record.boundaryVersion !== index.boundaryVersion)
-		throw new Error('경계 기준을 확인해주세요.')
-	if (index.byId.get(id)?.level !== 'district')
-		throw new Error('시·군·구에서 방문 여부를 체크해주세요.')
-	const removing = record.visitedDistrictIds.includes(id)
+	if (!record.visitedDistrictIds.includes(id))
+		return setTravelDistrictVisitDate(record, index, id, today, today)
+	assertTravelDistrict(record, index, id)
 	const dates = { ...record.visitedDistrictDates }
-	if (removing) delete dates[id]
-	else {
-		if (!isTravelDate(today)) throw new Error('방문 날짜를 확인해주세요.')
-		dates[id] = today
-	}
+	delete dates[id]
 	const next: TravelRecord = {
 		...record,
-		visitedDistrictIds: removing
-			? record.visitedDistrictIds.filter(v => v !== id)
-			: [...record.visitedDistrictIds, id],
+		visitedDistrictIds: record.visitedDistrictIds.filter(v => v !== id),
 	}
 	if (Object.keys(dates).length) next.visitedDistrictDates = dates
 	else delete next.visitedDistrictDates

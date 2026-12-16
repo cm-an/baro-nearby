@@ -4402,8 +4402,62 @@ input::placeholder {
 	overscroll-behavior: contain;
 	border-right: 1px solid var(--line);
 }
-.travel-drawer-toggle {
+.travel-drawer-heading {
 	display: none;
+}
+.travel-district-date {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	min-height: 44px;
+	padding: 0 var(--space-3);
+	color: var(--accent-ink);
+	background: var(--accent-soft);
+	border-radius: var(--control-radius);
+	font-size: 13px;
+	font-weight: 650;
+	font-variant-numeric: tabular-nums;
+}
+.travel-district-date .icon {
+	width: 17px;
+	height: 17px;
+}
+.travel-district-date:hover:not(:disabled) {
+	background: var(--accent-soft-hover);
+}
+@media (min-width: 701px) {
+	.app-dialog.travel-district-date-dialog {
+		max-width: 420px;
+	}
+}
+.travel-district-date-form {
+	padding: var(--space-5) var(--space-6) var(--space-6);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	word-break: keep-all;
+}
+.travel-district-date-form label {
+	display: block;
+	margin-bottom: var(--space-2);
+	font-size: 14px;
+	font-weight: 650;
+}
+.travel-district-date-form .travel-visit-date-input button {
+	min-width: 60px;
+}
+.travel-district-date-form input:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: 1px;
+}
+.travel-district-date-actions {
+	display: grid;
+	grid-template-columns: 1fr 2fr;
+	gap: var(--space-2);
+	margin-top: var(--space-5);
+}
+.travel-district-date-actions .location-save-button {
+	margin-top: 0;
 }
 .travel-breadcrumb {
 	display: flex;
@@ -4437,6 +4491,7 @@ input::placeholder {
 	margin-top: var(--space-3);
 }
 .travel-progress h2 {
+	word-break: keep-all;
 	font-size: 22px;
 	font-weight: 700;
 	letter-spacing: -0.7px;
@@ -4773,6 +4828,19 @@ input::placeholder {
 	}
 	.travel-card[data-dragging='true'] {
 		transition: none;
+	}
+	.travel-drawer-heading {
+		position: relative;
+		display: grid;
+		flex: none;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
+	}
+	.travel-drawer-heading .travel-district-date {
+		margin: var(--space-2) var(--space-4) 0 0;
+	}
+	.travel-drawer-heading:has(.travel-district-date) .travel-drawer-summary {
+		justify-content: flex-start;
 	}
 	.travel-drawer-toggle {
 		display: flex;
@@ -5238,11 +5306,15 @@ input::placeholder {
 		transition: transform var(--dur-short) var(--ease-out);
 	}
 	.travel-drawer-toggle {
-		padding: var(--space-2) var(--space-4) var(--space-3);
+		padding: var(--space-5) var(--space-4) var(--space-3);
 	}
 	.travel-drawer-handle {
+		position: absolute;
+		top: var(--space-2);
+		left: 50%;
+		transform: translateX(-50%);
 		width: 40px;
-		margin: 0 auto var(--space-2);
+		margin: 0;
 		background: var(--line-strong);
 	}
 	.travel-drawer-summary strong {

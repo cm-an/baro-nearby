@@ -133,6 +133,25 @@ async function openStats(page: Page) {
 	return { trigger, dialog, period }
 }
 
+async function openVisitDate(page: Page, district: string, touch = false) {
+	const trigger = page.getByRole('button', {
+		name: `${district} 방문 날짜 선택`,
+		exact: true,
+	})
+	await expect(trigger).toBeInViewport()
+	if (touch) await trigger.tap()
+	else await trigger.click()
+	const dialog = page.getByRole('dialog', {
+		name: `${district} 방문 날짜`,
+		exact: true,
+	})
+	await expect(dialog).toBeVisible()
+	const date = dialog.getByLabel('방문 날짜', { exact: true })
+	const save = dialog.getByRole('button', { name: '저장', exact: true })
+	const cancel = dialog.getByRole('button', { name: '취소', exact: true })
+	return { trigger, dialog, date, save, cancel }
+}
+
 function districtPanel(dialog: Locator, province: string) {
 	const toggle = dialog.getByRole('button', {
 		name: `${province} 시군구 보기`,
@@ -247,6 +266,181 @@ test('장소 없이 지도에서 방문을 표시하면 올해와 전체 통계�
 	await expect(regions).toHaveText('0')
 	await gangwon.toggle.click()
 	await expect(gangwon.unvisited.getByRole('listitem')).toHaveCount(18)
+})
+
+test('미방문 지역의 방문 날짜를 과거로 고르면 해당 연도와 전체 통계에만 반영된다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	await travel(page)
+	await selectDistrict(page, '강원특별자치도', '속초시')
+	const editor = await openVisitDate(page, '속초시', isMobile)
+	await expect(editor.date).toHaveValue(today)
+	await editor.date.fill('2024-02-29')
+	await editor.save.click()
+	await expect(editor.dialog).toBeHidden()
+	await expect(
+		page.getByRole('button', { name: '속초시 방문 표시 해제' }),
+	).toHaveAttribute('aria-pressed', 'true')
+	expect(await stored(page, recordKey)).toMatchObject({
+		visitedDistrictIds: ['32060'],
+		visitedDistrictDates: { '32060': '2024-02-29' },
+	})
+	const { dialog, period } = await openStats(page)
+	const count = dialog.getByTestId('travel-stats-districts')
+	await expect(count).toHaveText('0')
+	await period.selectOption('2024')
+	await expect(count).toHaveText('1')
+	const panel = districtPanel(dialog, '강원특별자치도')
+	await panel.toggle.click()
+	await expect(panel.visited.getByRole('listitem')).toHaveText(['속초시'])
+	await period.selectOption('all')
+	await expect(count).toHaveText('1')
+	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('0')
+})
+
+test('날짜 없는 기존 방문에 날짜를 추가하고 연도를 바꿔도 지정색과 장소 기록이 유지된다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, [places[5]])
+	await seedValue(context, recordKey, manualRecord)
+	await travel(page)
+	const originalPlaces = await stored(page, placeKey)
+	await selectDistrict(page, '부산광역시', '중구')
+	const editor = await openVisitDate(page, '중구')
+	await expect(editor.date).toHaveValue('')
+	await editor.date.fill('2025-12-31')
+	await editor.save.click()
+	await expect(editor.dialog).toBeHidden()
+	await page.reload()
+	await selectDistrict(page, '부산광역시', '중구')
+	await editor.trigger.click()
+	await expect(editor.date).toHaveValue('2025-12-31')
+	await editor.date.fill(today)
+	await editor.save.click()
+	await expect(editor.dialog).toBeHidden()
+	expect(await stored(page, recordKey)).toEqual({
+		...manualRecord,
+		visitedDistrictDates: { '21010': today },
+	})
+	expect(await stored(page, placeKey)).toEqual(originalPlaces)
+	const { dialog, period } = await openStats(page)
+	await expect(dialog.getByTestId('travel-stats-districts')).toHaveText('1')
+	await expect(dialog.getByTestId('travel-stats-places')).toHaveText('0')
+	await expect(period.getByRole('option')).toHaveText([
+		'전체 기간',
+		'2026년 (올해)',
+	])
+})
+
+test('미래 방문 날짜를 저장할 수 없고 취소·Escape로 닫으면 기록이 바뀌지 않는다', async ({
+	context,
+	page,
+	isMobile,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	if (isMobile) await page.setViewportSize({ width: 320, height: 640 })
+	await travel(page)
+	await selectDistrict(page, '강원특별자치도', '속초시')
+	const original = await sourceRaw(page)
+	const editor = await openVisitDate(page, '속초시', isMobile)
+	await expect(editor.date).toHaveAttribute('max', today)
+	await expect(editor.save).toBeInViewport()
+	expect(
+		await editor.dialog.evaluate(el => el.scrollWidth <= el.clientWidth),
+	).toBe(true)
+	await editor.date.fill('2026-12-15')
+	expect(
+		await editor.date.evaluate(
+			(el: HTMLInputElement) => el.validity.rangeOverflow,
+		),
+	).toBe(true)
+	await editor.save.click()
+	await expect(editor.dialog.getByRole('alert')).toContainText('오늘 또는 이전')
+	await expect(editor.dialog).toBeVisible()
+	await editor.cancel.click()
+	await expect(editor.dialog).toBeHidden()
+	expect(await sourceRaw(page)).toEqual(original)
+	await editor.trigger.click()
+	await expect(editor.date).toHaveValue(today)
+	await editor.date.fill('2025-03-01')
+	await page.keyboard.press('Escape')
+	await expect(editor.dialog).toBeHidden()
+	await expect(editor.trigger).toBeFocused()
+	expect(await sourceRaw(page)).toEqual(original)
+})
+
+test('기기에 방문 날짜를 저장하지 못하면 임시 보관을 알리고 기존 저장본을 지킨다', async ({
+	context,
+	page,
+}) => {
+	await seed(context, [])
+	await seedValue(context, recordKey, manualRecord)
+	await travel(page)
+	await selectDistrict(page, '부산광역시', '중구')
+	const editor = await openVisitDate(page, '중구')
+	await page.evaluate(key => {
+		const write = Storage.prototype.setItem
+		Storage.prototype.setItem = function (name, value) {
+			if (name === key) throw new DOMException('Quota', 'QuotaExceededError')
+			return write.call(this, name, value)
+		}
+	}, recordKey)
+	await editor.date.fill('2024-02-29')
+	await editor.save.click()
+	await expect(editor.dialog.getByRole('alert')).toContainText(
+		'이번 방문에서만',
+	)
+	await expect(editor.date).toHaveValue('2024-02-29')
+	await expect(editor.save).toBeDisabled()
+	expect(await stored(page, recordKey)).toEqual(manualRecord)
+	await editor.dialog.getByRole('button', { name: '닫기', exact: true }).click()
+	await expect(editor.trigger).toContainText('2024.02.29')
+	await page.reload()
+	await selectDistrict(page, '부산광역시', '중구')
+	await editor.trigger.click()
+	await expect(editor.date).toHaveValue('')
+})
+
+test('두 탭에서 같은 지역의 방문 날짜를 편집하면 먼저 저장한 날짜를 보호하고 다른 탭의 초안을 보존한다', async ({
+	context,
+	page,
+}) => {
+	await freezeToday(page)
+	await seed(context, [])
+	await seedValue(context, recordKey, {
+		...manualRecord,
+		visitedDistrictDates: { '21010': '2024-01-01' },
+	})
+	const other = await context.newPage()
+	const [first, second] = await Promise.all(
+		[page, other].map(async tab => {
+			await travel(tab)
+			await selectDistrict(tab, '부산광역시', '중구')
+			return openVisitDate(tab, '중구')
+		}),
+	)
+	await first.date.fill('2025-08-02')
+	await second.date.fill('2026-07-01')
+	await first.save.click()
+	await expect(first.dialog).toBeHidden()
+	await expect(second.dialog.getByRole('alert')).toBeVisible()
+	await expect(second.date).toHaveValue('2026-07-01')
+	await expect(second.save).toBeDisabled()
+	await second.cancel.click()
+	await second.trigger.click()
+	await expect(second.date).toHaveValue('2025-08-02')
+	expect(await stored(page, recordKey)).toEqual({
+		...manualRecord,
+		visitedDistrictDates: { '21010': '2025-08-02' },
+	})
+	await other.close()
 })
 
 test('날짜 없는 예전 방문은 전체 기간에만 포함하고 주소만 저장된 장소의 자동 색칠은 제외한다', async ({

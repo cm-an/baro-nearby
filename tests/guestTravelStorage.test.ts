@@ -387,6 +387,30 @@ test('이전 탭의 색상 변경은 새 방문 날짜를 유지하고 오래된
 	assert.deepEqual(removed.regionColors, recolored.regionColors)
 })
 
+test('방문 날짜 편집은 다른 탭의 새 날짜나 해제를 덮지 않고 색상 변경은 유지한다', () => {
+	const base: TravelRecord = {
+		version: 2,
+		boundaryVersion: 'test-boundary',
+		visitedDistrictIds: ['32060'],
+	}
+	const edited = { ...base, visitedDistrictDates: { '32060': '2024-02-29' } }
+	const other = { ...base, visitedDistrictDates: { '32060': '2025-01-01' } }
+	for (const before of [
+		base,
+		{ ...base, visitedDistrictDates: { '32060': '2024-01-01' } },
+	]) {
+		const edit = changeGuestTravelRecord(before, edited)
+		assert.throws(() => edit(other), /다른 탭/)
+		assert.throws(() => edit({ ...base, visitedDistrictIds: [] }), /다른 탭/)
+		assert.deepEqual(edit(edited), edited)
+		const regionColors = { '32060': 'red' as const }
+		assert.deepEqual(edit({ ...before, regionColors }), {
+			...edited,
+			regionColors,
+		})
+	}
+})
+
 test('지원하지 않거나 손상된 원본으로 바뀌면 편집을 거절하고 원문을 덮지 않는다', async () => {
 	for (const raw of ['{broken', '{"version":99,"items":[]}']) {
 		const f = placesFixture([place])

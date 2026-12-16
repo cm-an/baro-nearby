@@ -5,6 +5,8 @@ import {
 	parseTravelIndex,
 	parseTravelGeometry,
 	restoreTravelRecord,
+	districtVisitDate,
+	setTravelDistrictVisitDate,
 	toggleTravelVisit,
 	toggleTravelMapVisit,
 	visitCounts,
@@ -316,6 +318,98 @@ test('지도와 체크박스는 새 방문 날짜만 기록하고 해제·재방
 	assert.equal(first.visitedDistrictDates?.['32060'], '2024-02-29')
 	assert.deepEqual(toggleTravelMapVisit(first, index, '32060'), legacy)
 	assert.throws(() => toggleTravelVisit(legacy, index, '32060', '2025-02-29'))
+})
+
+test('선택한 날짜로 새 방문을 기록하고 기존 방문 날짜를 바꿔도 색상과 다른 지역은 유지한다', () => {
+	const index = parseTravelIndex(fixture)
+	const today = '2026-01-01'
+	const initial = {
+		...restoreTravelRecord(null, index).record,
+		visitedDistrictIds: ['d2', 'unknown'],
+		visitedDistrictDates: { d2: '2025-03-04' },
+		unmappedTownIds: ['old-town'],
+		regionColors: { d1: 'red' as const },
+	}
+	const original = structuredClone(initial)
+	assert.equal(districtVisitDate(initial, 'd1'), undefined)
+	const added = setTravelDistrictVisitDate(
+		initial,
+		index,
+		'd1',
+		'2024-02-29',
+		today,
+	)
+	const edited = setTravelDistrictVisitDate(added, index, 'd1', today, today)
+	assert.equal(districtVisitDate(added, 'd1'), '2024-02-29')
+	assert.deepEqual(edited, {
+		...original,
+		visitedDistrictIds: ['d2', 'unknown', 'd1'],
+		visitedDistrictDates: { d2: '2025-03-04', d1: today },
+	})
+	assert.equal(
+		setTravelDistrictVisitDate(edited, index, 'd1', today, today),
+		edited,
+	)
+	assert.deepEqual(
+		restoreTravelRecord(JSON.stringify(edited), index).record,
+		edited,
+	)
+	assert.deepEqual(initial, original)
+})
+
+test('날짜가 없는 기존 방문에 날짜를 추가해도 방문 수와 미확인 읍면동은 유지한다', () => {
+	const index = parseTravelIndex(fixture)
+	const legacy = JSON.stringify({
+		version: 1,
+		boundaryVersion: index.boundaryVersion,
+		visitedTownIds: ['t1', 't3', 'old-town'],
+	})
+	const { record } = restoreTravelRecord(null, index, legacy)
+	const dated = setTravelDistrictVisitDate(
+		record,
+		index,
+		'd1',
+		'2024-06-01',
+		'2026-01-01',
+	)
+	assert.equal(districtVisitDate(record, 'd1'), null)
+	assert.equal(districtVisitDate(dated, 'd2'), null)
+	assert.deepEqual(dated.visitedDistrictIds, ['d1', 'd2'])
+	assert.deepEqual(dated.unmappedTownIds, ['old-town'])
+	assert.deepEqual(dated.visitedDistrictDates, { d1: '2024-06-01' })
+	assert.equal(
+		districtVisitDate(toggleTravelVisit(dated, index, 'd1'), 'd1'),
+		undefined,
+	)
+})
+
+test('직접 선택한 방문 날짜는 시군구의 실제 달력 날짜만 오늘까지 허용한다', () => {
+	const index = parseTravelIndex(fixture)
+	const record = restoreTravelRecord(null, index).record
+	const today = '2026-01-01'
+	for (const date of ['', '2025-02-29', '2025-2-1', '2026-01-02', '0000-01-01'])
+		assert.throws(
+			() => setTravelDistrictVisitDate(record, index, 'd1', date, today),
+			/날짜/,
+		)
+	for (const id of ['p', 't1', 'missing'])
+		assert.throws(
+			() => setTravelDistrictVisitDate(record, index, id, today, today),
+			/시·군·구/,
+		)
+	assert.throws(
+		() =>
+			setTravelDistrictVisitDate(
+				{ ...record, boundaryVersion: 'old' },
+				index,
+				'd1',
+				today,
+				today,
+			),
+		/경계 기준/,
+	)
+	assert.deepEqual(record.visitedDistrictIds, [])
+	assert.equal(record.visitedDistrictDates, undefined)
 })
 
 test('직접 방문 날짜가 손상되면 원본 저장을 막고 확인 가능한 방문 지역은 남긴다', () => {

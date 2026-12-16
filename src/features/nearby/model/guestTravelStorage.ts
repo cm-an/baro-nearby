@@ -5,7 +5,7 @@ import {
 	type TravelPlace,
 	type TravelVisit,
 } from './travelPlaces.ts'
-import type { TravelRecord } from './travel.ts'
+import { districtVisitDate, type TravelRecord } from './travel.ts'
 
 export type GuestStorageLock = <T>(
 	name: string,
@@ -244,14 +244,6 @@ export const removeGuestTravelVisit =
 	(placeId: string, visitId: string) => (latest: TravelPlace[]) =>
 		removeTravelVisit(latest, placeId, visitId)
 
-// Compare the mark and date together. An undated legacy visit (null) is
-// distinct from a district that was never marked (undefined).
-function districtVisit(record: TravelRecord, id: string) {
-	return record.visitedDistrictIds.includes(id)
-		? (record.visitedDistrictDates?.[id] ?? null)
-		: undefined
-}
-
 export function changeGuestTravelRecord(
 	base: TravelRecord,
 	next: TravelRecord,
@@ -273,10 +265,10 @@ export function changeGuestTravelRecord(
 		const visited = new Set(latest.visitedDistrictIds)
 		const dates = { ...latest.visitedDistrictDates }
 		for (const id of visitIds) {
-			const before = districtVisit(base, id)
-			const after = districtVisit(next, id)
+			const before = districtVisitDate(base, id)
+			const after = districtVisitDate(next, id)
 			if (before === after) continue
-			const current = districtVisit(latest, id)
+			const current = districtVisitDate(latest, id)
 			if (current === after) continue
 			if (current !== before)
 				throw new Error(

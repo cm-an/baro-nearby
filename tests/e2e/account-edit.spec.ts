@@ -4,6 +4,8 @@ import {
 	apiPrefix,
 	seed,
 	seedAccount,
+	selectDistrict,
+	recordKey,
 	travel,
 	editPlace,
 	stored,
@@ -16,7 +18,15 @@ import type { TravelPlace } from '../../src/features/nearby/model/travelPlaces'
 async function account(context: BrowserContext, conditionalWrites = true) {
 	await seed(context, [])
 	const owner = await seedAccount(context)
-	const state: { place: TravelPlace | null } = {
+	const state: {
+		place: TravelPlace | null
+		region?: {
+			regionId: string
+			visited: boolean
+			visitedOn: string | null
+			color: 'red' | null
+		}
+	} = {
 		place: {
 			id: 'account-edit-place',
 			name: '계정 회귀 장소',
@@ -64,8 +74,16 @@ async function account(context: BrowserContext, conditionalWrites = true) {
 			!hasLocation ||
 			location.every(key => current[key] === expected[key]) ||
 			location.every(key => current[key] === patch[key])
+		const visitMatches =
+			!('visitedOn' in patch) ||
+			[expected, patch].some(
+				row =>
+					current.visited === row.visited &&
+					current.visitedOn === row.visitedOn,
+			)
 		if (
 			!locationMatches ||
+			!visitMatches ||
 			Object.keys(patch).some(
 				key => current[key] !== expected[key] && current[key] !== patch[key],
 			)
@@ -97,11 +115,28 @@ async function account(context: BrowserContext, conditionalWrites = true) {
 			})
 		if (path === '/travel-snapshot' && method === 'GET')
 			return json(route, {
-				data: { places: state.place ? [state.place] : [], regions: [] },
+				data: {
+					places: state.place ? [state.place] : [],
+					regions: state.region ? [state.region] : [],
+				},
 				pagination: { total: state.place ? 1 : 0, offset: 0, limit: 50 },
 			})
 		if (method !== 'GET')
 			writes.push({ path, method, body: req.postDataJSON() })
+		if (path === '/regions' && method === 'GET')
+			return json(route, { data: state.region ? [state.region] : [] })
+		if (
+			state.region &&
+			path === `/regions/${state.region.regionId}` &&
+			method === 'PUT'
+		) {
+			const input = req.postDataJSON()
+			const error = rejected(state.region, input)
+			if (error) return json(route, { error }, error.status)
+			const { expected: _, ...patch } = input
+			state.region = { ...state.region, ...patch }
+			return json(route, { data: state.region })
+		}
 		const notFound = () =>
 			json(
 				route,
@@ -179,6 +214,110 @@ const savePlace = (page: Page) =>
 		.click()
 const saveVisit = (page: Page) =>
 	page.getByRole('button', { name: '방문 기록 수정', exact: true }).click()
+
+async function districtEditor(
+	context: BrowserContext,
+	page: Page,
+	visitedOn: string | null,
+) {
+	const f = await account(context)
+	f.state.region = { regionId: '32060', visited: true, visitedOn, color: 'red' }
+	await ready(page, f.owner)
+	await selectDistrict(page, '강원특별자치도', '속초시')
+	const open = page.getByRole('button', {
+		name: '속초시 방문 날짜 선택',
+		exact: true,
+	})
+	await open.click()
+	const dialog = page.getByRole('dialog', {
+		name: '속초시 방문 날짜',
+		exact: true,
+	})
+	const input = dialog.getByLabel('방문 날짜', { exact: true })
+	await expect(input).toHaveValue(visitedOn ?? '')
+	return {
+		...f,
+		open,
+		dialog,
+		input,
+		save: dialog.getByRole('button', { name: '저장', exact: true }),
+	}
+}
+
+const districtWrite = (before: string | null, after: string) => ({
+	path: '/regions/32060',
+	method: 'PUT',
+	body: {
+		visited: true,
+		visitedOn: after,
+		expected: { visited: true, visitedOn: before },
+	},
+})
+
+test('계정에서 날짜 없는 지역에 방문 날짜를 추가하고 수정해도 지정색과 기기 원본을 유지한다', async ({
+	context,
+	page,
+}) => {
+	const f = await districtEditor(context, page, null)
+	const guest = await stored(page, recordKey)
+	await f.input.fill('2024-02-29')
+	await f.save.click()
+	await expect(f.dialog).toBeHidden()
+	await f.open.click()
+	await expect(f.input).toHaveValue('2024-02-29')
+	await f.input.fill('2023-12-31')
+	await f.save.click()
+	await expect(f.dialog).toBeHidden()
+	expect(f.writes).toEqual([
+		districtWrite(null, '2024-02-29'),
+		districtWrite('2024-02-29', '2023-12-31'),
+	])
+	expect(f.state.region).toMatchObject({
+		visited: true,
+		visitedOn: '2023-12-31',
+		color: 'red',
+	})
+	expect(await stored(page, `baro.travel-account.v1.${f.owner}`)).toMatchObject(
+		{
+			record: {
+				visitedDistrictIds: ['32060'],
+				visitedDistrictDates: { '32060': '2023-12-31' },
+				regionColors: { '32060': 'red' },
+			},
+		},
+	)
+	expect(await stored(page, recordKey)).toEqual(guest)
+	expect(f.unexpected).toEqual([])
+})
+
+for (const refresh of [false, true]) {
+	test(`계정 지역 방문 날짜 충돌을 ${refresh ? '편집 중 동기화로' : '저장 시 409 응답으로'} 감지하면 입력을 보존하고 다시 열 때 최신 날짜를 표시한다`, async ({
+		context,
+		page,
+	}) => {
+		const f = await districtEditor(context, page, '2023-12-31')
+		await f.input.fill('2024-01-01')
+		f.state.region!.visitedOn = '2024-03-01'
+		if (refresh) {
+			await page.evaluate(() => window.dispatchEvent(new Event('online')))
+		} else {
+			await f.save.click()
+		}
+		await expect(f.dialog.getByRole('alert')).toContainText(
+			/다른 기기|최신|변경/,
+		)
+		await expect(f.input).toHaveValue('2024-01-01')
+		await expect(f.save).toBeDisabled()
+		expect(f.writes).toEqual(
+			refresh ? [] : [districtWrite('2023-12-31', '2024-01-01')],
+		)
+		await f.dialog.getByRole('button', { name: '취소', exact: true }).click()
+		await f.open.click()
+		await expect(f.input).toHaveValue('2024-03-01')
+		expect(f.state.region!.visitedOn).toBe('2024-03-01')
+		expect(f.unexpected).toEqual([])
+	})
+}
 
 test('계정의 두 탭에서 열린 장소·방문 폼은 각자 바꾼 필드만 저장한다', async ({
 	context,

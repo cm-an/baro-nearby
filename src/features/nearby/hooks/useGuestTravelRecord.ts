@@ -85,11 +85,14 @@ export function useGuestTravelRecord(index: TravelIndex) {
 		ready: snapshot.ready,
 		readOnly: snapshot.readOnly,
 		warning: snapshot.warning,
-		save(next: TravelRecord) {
-			return (
-				store.current?.update(changeGuestTravelRecord(snapshot.value, next)) ??
-				Promise.resolve('방문 기록을 불러온 후 다시 시도해주세요.')
+		async save(next: TravelRecord) {
+			const active = store.current
+			if (!active) return '방문 기록을 불러온 후 다시 시도해주세요.'
+			const error = await active.update(
+				changeGuestTravelRecord(snapshot.value, next),
 			)
+			const saved = active.getSnapshot()
+			return error || (saved.memoryOnly ? saved.warning : null)
 		},
 	}
 }

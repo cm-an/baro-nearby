@@ -33,6 +33,7 @@ import {
 import TravelPlacesDialog from './TravelPlacesDialog'
 import TravelTimeline from './TravelTimeline'
 import TravelStatsDialog from './TravelStatsDialog'
+import TravelDistrictDateDialog from './TravelDistrictDateDialog'
 import TravelRegionNavigation from './TravelRegionNavigation'
 import { TravelPlaceSummary } from './MapPlaceSummary'
 import type { MapController } from '../model/types'
@@ -44,6 +45,8 @@ import {
 	canSelectTravelRegion,
 	travelPinchShouldGoUp,
 	KOREA_OVERVIEW_BOUNDS,
+	districtVisitDate,
+	setTravelDistrictVisitDate,
 	toggleTravelVisit,
 	toggleTravelMapVisit,
 	TRAVEL_CUSTOM_COLOR,
@@ -194,6 +197,10 @@ function TravelMap({
 	})
 	const [groupDialogOpen, setGroupDialogOpen] = useState(false)
 	const [statsOpen, setStatsOpen] = useState(false)
+	const [dateEditor, setDateEditor] = useState<{
+		id: string
+		original: string | null | undefined
+	} | null>(null)
 	const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
 	const selectedGroup =
 		groups.items.find(group => group.id === selectedGroupId) || null
@@ -583,6 +590,7 @@ function TravelMap({
 		if (
 			travelView !== 'map' ||
 			placeDialog ||
+			dateEditor ||
 			focusedPlace ||
 			filterViewBounds ||
 			loading ||
@@ -762,24 +770,43 @@ function TravelMap({
 		)
 	}
 	function toggle() {
-		if (!selected || !ready || readOnly) return
-		saveRecord(toggleTravelVisit(record, index, selected.id))
+		if (!selected || visitDisabled) return
+		void saveRecord(toggleTravelVisit(record, index, selected.id))
 	}
 	function quickVisit() {
-		if (!selected || !ready || readOnly || loading || current?.error) return
-		saveRecord(toggleTravelMapVisit(record, index, selected.id))
+		if (!selected || visitDisabled) return
+		void saveRecord(toggleTravelMapVisit(record, index, selected.id))
 	}
 	function changeColor(color: 'red' | null) {
 		const region = selected || parent
 		if (!region || !ready || readOnly || loading || current?.error) return
-		saveRecord(setTravelRegionColor(record, index, region.id, color))
+		void saveRecord(setTravelRegionColor(record, index, region.id, color))
 	}
 	function saveRecord(next: TravelRecord) {
-		if (auth.user && store) {
-			void store.saveRecord(next)
-			return
+		return auth.user && store ? store.saveRecord(next) : guestTravel.save(next)
+	}
+	async function saveVisitDate(date: string) {
+		if (
+			!dateEditor ||
+			!selected ||
+			dateEditor.id !== selected.id ||
+			visitDisabled
+		)
+			return '지역 정보를 확인한 후 다시 시도해주세요.'
+		// A sync may have finished while the calendar was open. Only this
+		// district's original mark and date belong to the draft.
+		const latest = store?.getSnapshot().record ?? record
+		if (districtVisitDate(latest, selected.id) !== dateEditor.original)
+			return '방문 기록이 변경됐어요. 창을 닫고 최신 기록을 확인해주세요.'
+		try {
+			return await saveRecord(
+				setTravelDistrictVisitDate(latest, index, selected.id, date),
+			)
+		} catch (error) {
+			return error instanceof Error
+				? error.message
+				: '방문 날짜를 저장하지 못했어요.'
 		}
-		guestTravel.save(next)
 	}
 	const nextLabel = !parent ? '시·도' : '시·군·구'
 	const statusLabel = (region: Region) =>
@@ -811,8 +838,33 @@ function TravelMap({
 	)
 	const hasCustomColor =
 		!!activeRegion && !!record.regionColors?.[activeRegion.id]
-	const quickVisitSaved =
-		!!selected && record.visitedDistrictIds.includes(selected.id)
+	const visitDate = selected
+		? districtVisitDate(record, selected.id)
+		: undefined
+	const quickVisitSaved = visitDate !== undefined
+	const visitDisabled =
+		!selected || !ready || readOnly || loading || !!current?.error
+	const dateButton = selected && (
+		<button
+			type='button'
+			className='travel-district-date'
+			aria-label={`${selected.name} 방문 날짜 선택`}
+			aria-haspopup='dialog'
+			aria-description={visitDate ? `현재 방문 날짜 ${visitDate}` : undefined}
+			title={visitDate ? `${visitDate} 방문 날짜 수정` : '방문 날짜 선택'}
+			disabled={visitDisabled}
+			onClick={() => setDateEditor({ id: selected.id, original: visitDate })}
+		>
+			<Icon name='calendar' />
+			{visitDate ? (
+				<time dateTime={visitDate}>{visitDate.replaceAll('-', '.')}</time>
+			) : quickVisitSaved ? (
+				'방문 날짜 추가'
+			) : (
+				'방문 날짜 선택'
+			)}
+		</button>
+	)
 	return (
 		<main
 			className='travel-mode'
@@ -949,9 +1001,7 @@ function TravelMap({
 										: `${selected.name} 방문 표시 · ${baseColor.name}`
 									: '먼저 시·군·구를 선택해주세요'
 							}
-							disabled={
-								!selected || !ready || readOnly || loading || !!current?.error
-							}
+							disabled={visitDisabled}
 							onClick={quickVisit}
 						>
 							<span className='travel-visit-icon' aria-hidden='true'>
@@ -1141,28 +1191,33 @@ function TravelMap({
 				aria-label='여행 지역과 방문 기록'
 				onKeyDown={onDrawerKeyDown}
 			>
-				<button
-					ref={drawerToggle}
-					type='button'
-					className='travel-drawer-toggle'
-					aria-label={`${regionTitle} 방문 기록 ${drawerOpen ? '접기' : '펼치기'}`}
-					aria-expanded={drawerOpen}
-					aria-controls='travel-drawer-content'
-					{...drawerToggleHandlers}
-				>
-					<span className='travel-drawer-handle' aria-hidden='true' />
-					<span className='travel-drawer-summary'>
-						<span>
-							<strong>{regionTitle}</strong>
+				<div className='travel-drawer-heading'>
+					<button
+						ref={drawerToggle}
+						type='button'
+						className='travel-drawer-toggle'
+						aria-label={`${regionTitle} 방문 기록 ${drawerOpen ? '접기' : '펼치기'}`}
+						aria-expanded={drawerOpen}
+						aria-controls='travel-drawer-content'
+						{...drawerToggleHandlers}
+					>
+						<span className='travel-drawer-handle' aria-hidden='true' />
+						<span className='travel-drawer-summary'>
 							<span>
-								{current?.error || storageWarning || (!parent && overviewError)
-									? '안내를 확인해주세요'
-									: progressText}
+								<strong>{regionTitle}</strong>
+								<span>
+									{current?.error ||
+									storageWarning ||
+									(!parent && overviewError)
+										? '안내를 확인해주세요'
+										: progressText}
+								</span>
 							</span>
+							<Icon name='chevron' />
 						</span>
-						<Icon name='chevron' />
-					</span>
-				</button>
+					</button>
+					{mobile && dateButton}
+				</div>
 				<div
 					id='travel-drawer-content'
 					className='travel-drawer-content'
@@ -1190,6 +1245,7 @@ function TravelMap({
 									: `방문 ${visited.toLocaleString()} / ${total.toLocaleString()}개 시·군·구`}
 							</p>
 						</div>
+						{!mobile && dateButton}
 					</div>
 					{selected ? (
 						<label className='travel-visited'>
@@ -1200,8 +1256,8 @@ function TravelMap({
 							</span>
 							<input
 								type='checkbox'
-								checked={record.visitedDistrictIds.includes(selected.id)}
-								disabled={!ready || readOnly || loading || !!current?.error}
+								checked={quickVisitSaved}
+								disabled={visitDisabled}
 								onChange={toggle}
 							/>
 							<span className='travel-check' aria-hidden='true'>
@@ -1491,6 +1547,18 @@ function TravelMap({
 						closePlaces()
 						focusPlace(id)
 					}}
+				/>
+			)}
+			{dateEditor && selected && dateEditor.id === selected.id && (
+				<TravelDistrictDateDialog
+					province={parent?.name || ''}
+					district={selected.name}
+					original={dateEditor.original}
+					current={visitDate}
+					disabled={visitDisabled}
+					warning={storageWarning}
+					onSave={saveVisitDate}
+					onClose={() => setDateEditor(null)}
 				/>
 			)}
 			{statsOpen && (
