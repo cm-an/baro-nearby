@@ -304,6 +304,62 @@ input::placeholder {
 	border-radius: 10px;
 	background: var(--accent);
 }
+.brand-suggestions {
+	position: fixed;
+	z-index: 800;
+	padding: var(--space-1);
+	border: 1px solid var(--line);
+	border-radius: var(--control-radius);
+	background: var(--paper);
+	box-shadow: 0 6px 24px var(--shadow-strong);
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: thin;
+}
+.brand-suggestions .brand-row-main {
+	width: 100%;
+	min-height: 58px;
+	padding: 6px var(--space-2);
+	border-radius: 8px;
+}
+.brand-suggestions .brand-row-main:hover {
+	background: var(--surface-hover);
+}
+.brand-suggestions button:focus-visible {
+	outline-offset: -2px;
+}
+.brand-suggestions .brand-mark {
+	flex: none;
+	width: 36px;
+	height: 36px;
+	font-size: 17px;
+	border-radius: 11px;
+}
+.brand-suggestions .brand-row-desc {
+	margin-top: 0;
+}
+.brand-suggestions .icon {
+	margin-left: auto;
+	color: var(--muted);
+}
+.franchise-status {
+	min-height: 52px;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2);
+	padding: var(--space-1) var(--space-2);
+	font-size: 13px;
+	color: var(--muted);
+	word-break: keep-all;
+	text-align: center;
+}
+.franchise-status .text-button {
+	flex: none;
+	min-height: 44px;
+	padding-inline: var(--space-2);
+	color: var(--accent-ink);
+}
 .favorites-heading {
 	display: flex;
 	align-items: center;
@@ -2360,6 +2416,7 @@ input::placeholder {
 	border-top: 0;
 }
 .brand-row .brand-mark {
+	flex: none;
 	width: 45px;
 	height: 45px;
 	border-radius: 14px;

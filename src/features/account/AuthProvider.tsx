@@ -22,6 +22,7 @@ type Auth = {
 	login: (mode?: 'travel' | 'nearby') => Promise<void>
 	logout: () => Promise<void>
 	token: (owner: string) => Promise<string>
+	supabaseUrl: string
 	apiUrl: string
 	publicKey: string
 }
@@ -116,6 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 			configured,
 			user,
 			error,
+			supabaseUrl: url,
 			apiUrl,
 			publicKey,
 			async login(mode = 'travel') {

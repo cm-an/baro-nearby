@@ -4,9 +4,11 @@ import { useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
+import { useBrandSuggestions } from '../hooks/useBrandSuggestions'
 import { createSearchFavorite, isPlaceFavorite } from '../model/favorites'
 import type { Brand, Category, CategoryId, Favorite } from '../model/types'
 import BrandMark from './BrandMark'
+import { BrandSuggestionStatus } from './BrandSearch'
 
 export type BrandDialogProps = {
 	brands: Brand[]
@@ -19,7 +21,7 @@ export type BrandDialogProps = {
 	storageLabel?: string
 	readOnly?: boolean
 	onToggle: (favorite: Favorite) => void
-	onSaveQuery: (query: string) => Brand | null | Promise<Brand | null>
+	onSaveQuery: (brand: Brand) => Brand | null | Promise<Brand | null>
 	onMove: (id: string, delta: number) => void
 	onChoose: (favorite: Favorite) => void
 	onChooseCategory: (category: Category) => void
@@ -48,6 +50,7 @@ export default function BrandDialog({
 	const {
 		register,
 		control,
+		reset,
 		handleSubmit,
 		formState: { errors },
 	} = useForm<{ query: string }>({
@@ -57,28 +60,28 @@ export default function BrandDialog({
 		.normalize('NFC')
 		.trim()
 		.replace(/\s+/g, ' ')
-		.toLowerCase()
-	const available: Favorite[] = editMode
-		? favorites
-		: [
-				...catalogBrands,
-				...favorites.filter(
-					(item): item is Brand => !isPlaceFavorite(item) && !!item.custom,
-				),
-			]
+	const suggest = !editMode && category === 'all'
+	const suggestions = useBrandSuggestions(
+		suggest ? query : '',
+		catalogBrands,
+		favorites,
+	)
+	const available: Favorite[] = editMode ? favorites : catalogBrands
 	const saved = new Set(favorites.map(brand => brand.id))
-	const brands = available.filter(b => {
-		const search = isPlaceFavorite(b) ? b.brand : b
-		return (
-			(category === 'all' || search.category === category) &&
-			[
-				b.name,
-				b.id,
-				search.query,
-				isPlaceFavorite(b) ? b.place.address : '',
-			].some(v => v.toLowerCase().includes(query))
-		)
-	})
+	const brands: Favorite[] = suggest
+		? suggestions.items
+		: available.filter(b => {
+				const search = isPlaceFavorite(b) ? b.brand : b
+				return (
+					(category === 'all' || search.category === category) &&
+					[
+						b.name,
+						b.id,
+						search.query,
+						isPlaceFavorite(b) ? b.place.address : '',
+					].some(v => v.toLowerCase().includes(query.toLowerCase()))
+				)
+			})
 
 	return (
 		<Modal
@@ -109,7 +112,11 @@ export default function BrandDialog({
 					editMode
 						? event => event.preventDefault()
 						: handleSubmit(async ({ query }) => {
-								const favorite = await onSaveQuery(query)
+								const search =
+									suggestions.exact ||
+									createSearchFavorite(query, catalogBrands)
+								if (!search) return
+								const favorite = await onSaveQuery(search)
 								if (favorite) onChoose(favorite)
 							})
 				}
@@ -190,7 +197,7 @@ export default function BrandDialog({
 					)}
 				</>
 			)}
-			<div className='brand-list'>
+			<div className='brand-list' key={category + query}>
 				{brands.map(b => (
 					<div key={b.id} className='brand-row'>
 						<button
@@ -243,7 +250,8 @@ export default function BrandDialog({
 						</button>
 					</div>
 				))}
-				{!brands.length && (
+				<BrandSuggestionStatus {...suggestions} />
+				{!brands.length && suggestions.status === 'ready' && (
 					<div className='empty-state'>
 						<h3>
 							{editMode && !favorites.length
@@ -258,7 +266,10 @@ export default function BrandDialog({
 						{editMode && (
 							<button
 								className='retry-button'
-								onClick={() => setEditMode(false)}
+								onClick={() => {
+									reset()
+									setEditMode(false)
+								}}
 							>
 								자주 찾는 곳 추가
 							</button>

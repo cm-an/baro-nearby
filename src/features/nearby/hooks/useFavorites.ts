@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-	createSearchFavorite,
 	createPlaceFavorite,
 	isPlaceFavorite,
 	refreshFavorites,
@@ -161,12 +160,7 @@ export function useFavorites(
 			notify('실제 검색 결과의 매장만 저장할 수 있어요.')
 			return '실제 매장을 선택해주세요.'
 		},
-		async saveQuery(query: string) {
-			const favorite = createSearchFavorite(query, brands)
-			if (!favorite) {
-				notify('1~60글자의 가게 이름이나 검색어를 입력해 주세요.')
-				return null
-			}
+		async saveQuery(favorite: Brand) {
 			const error = await change(
 				setGuestFavorite(favorite, true),
 				`${favorite.name} 검색을 저장했어요`,

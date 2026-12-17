@@ -3,11 +3,7 @@ import { useMemo } from 'react'
 import { useFavorites } from './useFavorites'
 import type { useAccountNearby } from './useAccountNearby'
 import type { useSavedLocations } from './useSavedLocations'
-import {
-	createPlaceFavorite,
-	createSearchFavorite,
-	refreshFavorites,
-} from '../model/favorites'
+import { createPlaceFavorite, refreshFavorites } from '../model/favorites'
 import type {
 	Brand,
 	Favorite,
@@ -78,13 +74,8 @@ export function useNearbyPersonalization(
 			}
 			return toggle(favorite)
 		},
-		async saveQuery(query: string) {
-			if (!server) return guest.saveQuery(query)
-			const favorite = createSearchFavorite(query, brands)
-			if (!favorite) {
-				notify('1~60글자의 가게 이름이나 검색어를 입력해주세요.')
-				return null
-			}
+		async saveQuery(favorite: Brand) {
+			if (!server) return guest.saveQuery(favorite)
 			if (favorites.some(item => item.id === favorite.id)) return favorite
 			const error = await run(
 				() => account.store!.setFavorite(favorite, true),

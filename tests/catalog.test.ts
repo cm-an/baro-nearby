@@ -17,6 +17,22 @@ import {
 	hasUnresolvedLegacyBrands,
 } from '../src/features/nearby/model/favorites.ts'
 import { findBrand } from '../src/features/nearby/model/search.ts'
+import {
+	brandSuggestions,
+	franchiseQuery,
+	requestFranchiseBrands,
+} from '../src/features/nearby/model/franchiseBrands.ts'
+import {
+	defaultSearchPreferences,
+	readSearchPreferences,
+	serializeSearchPreferences,
+} from '../src/features/nearby/model/searchPreferences.ts'
+import {
+	emptyNearbyProfile,
+	encodeNearbyProfile,
+	readNearbyProfile,
+	readStoredFavorites,
+} from '../src/features/nearby/model/nearbyProfile.ts'
 
 const fixture = JSON.parse(
 	readFileSync(
@@ -186,5 +202,219 @@ test('네트워크·HTTP 오류와 잘못된 JSON을 거절하고 정상 목록�
 		requestBrandCatalog(CATALOG_URL, signal, async () => {
 			throw new Error('offline')
 		}),
+	)
+})
+
+const franchise = {
+	id: 'ftc-12345678901234567890',
+	name: '우리피자(OUR PIZZA)',
+	industry: '외식',
+	subindustry: '피자',
+}
+const lookup = (rows: unknown) =>
+	requestFranchiseBrands(
+		'https://example.invalid',
+		'public',
+		'피자',
+		0,
+		new AbortController().signal,
+		async () => Response.json(rows),
+	)
+
+test('브랜드 자동완성은 이름만 조회하고 공백·기호·긴 입력·연락처·주소는 보내지 않는다', async () => {
+	for (const input of [
+		'',
+		'\t  ',
+		'?!',
+		'가'.repeat(61),
+		'010-1234-5678',
+		'메일@example.com',
+		'https://example.com',
+		'서울시 중구 세종대로 110',
+		'강남구 역삼동123-1',
+	]) {
+		assert.equal(franchiseQuery(input), '')
+	}
+	assert.equal(franchiseQuery('쌀'), '쌀')
+	assert.equal(franchiseQuery('가'.repeat(60)), '가'.repeat(60))
+	const signal = new AbortController().signal
+	let calls = 0
+	const rows = Array.from({ length: 13 }, (_, index) => ({
+		...franchise,
+		id: 'ftc-' + (100000 + index),
+	}))
+	const result = await requestFranchiseBrands(
+		'https://example.invalid/',
+		'public',
+		'  우리   피자 ',
+		12,
+		signal,
+		async (url, init) => {
+			calls++
+			assert.equal(
+				url,
+				'https://example.invalid/rest/v1/rpc/search_franchise_brands',
+			)
+			assert.deepEqual(init, {
+				method: 'POST',
+				headers: { apikey: 'public', 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					p_query: '우리 피자',
+					p_limit: 13,
+					p_offset: 12,
+				}),
+				credentials: 'omit',
+				referrerPolicy: 'no-referrer',
+				signal,
+			})
+			return Response.json(rows)
+		},
+	)
+	assert.equal(calls, 1)
+	assert.equal(result.more, true)
+	assert.equal(result.brands.length, 12)
+	assert.equal(result.brands.at(-1)?.id, rows[11].id)
+	assert.deepEqual(await lookup([]), { brands: [], more: false })
+})
+
+test('주소와 비슷한 상호는 숫자를 보내지 않고 기기에서 전체 이름을 대조한다', async () => {
+	for (const [name, prefix] of [
+		['샤브로21', '샤브로'],
+		['읍천리 382', '읍천리'],
+		['철인7호', '철인'],
+		['마린보이 코다리1번가', '코다리'],
+	]) {
+		assert.equal(franchiseQuery(name), prefix)
+		const { brands } = await requestFranchiseBrands(
+			'https://example.invalid',
+			'public',
+			name,
+			0,
+			new AbortController().signal,
+			async (_, init) => {
+				assert.equal(JSON.parse(String(init?.body)).p_query, prefix)
+				return Response.json([
+					{ ...franchise, name: prefix + '식당' },
+					{ ...franchise, id: 'ftc-00000000000000000001', name },
+				])
+			},
+		)
+		const result = brandSuggestions(name, [], [], brands)
+		assert.deepEqual(result.items, [brands[1]])
+		assert.equal(result.exact?.name, name)
+	}
+	assert.equal(franchiseQuery('강남구 역삼동 111'), '')
+	assert.equal(franchiseQuery('세종대로 110'), '')
+})
+
+test('공정위 표기는 유지하고 괄호 속 영문 별칭은 지도 검색어에서 분리한다', async () => {
+	const {
+		brands: [brand],
+	} = await lookup([
+		{
+			...franchise,
+			pattern: '.*',
+			logoSrc: 'https://example.invalid/logo',
+			category: 'food',
+		},
+	])
+	assert.deepEqual(brand, {
+		id: franchise.id,
+		name: franchise.name,
+		query: '우리피자',
+		mark: '우',
+		color: '#B93619',
+		bg: '#FFF1EB',
+		description: '외식 · 피자',
+	})
+	const favorite = createPlaceFavorite(place, brand, legacy)!
+	const items = [brand, favorite]
+	assert.deepEqual(readStoredFavorites(serializeFavoritesList(items)), items)
+	const profile = { ...emptyNearbyProfile(), favorites: items }
+	assert.deepEqual(
+		readNearbyProfile({ ...encodeNearbyProfile(profile), revision: 0 }),
+		profile,
+	)
+	const settings = { ...defaultSearchPreferences(), brand }
+	assert.deepEqual(
+		readSearchPreferences(serializeSearchPreferences(settings)),
+		settings,
+	)
+})
+
+test('이름·검색어·별칭이 같으면 기존 로고와 ID를 쓰고 부분 일치하는 다른 브랜드는 남긴다', async () => {
+	const labels = [
+		'다 이-소',
+		'씨유(ＣＵ)',
+		'메가엠지씨커피(MEGA MGC COFFEE)',
+		'이디야커피',
+		'써브웨이(Subway)',
+		'우리피자(OUR PIZZA)',
+		'우리 피자',
+		'우리피자치킨',
+	]
+	const { brands } = await lookup(
+		labels.map((name, index) => ({
+			...franchise,
+			id: 'ftc-' + (100000 + index),
+			name,
+		})),
+	)
+	for (const [index, id] of [
+		'daiso',
+		'cu',
+		'mega',
+		'ediya',
+		'subway',
+	].entries()) {
+		const oldBrand = legacy.find(item => item.id === id)
+		const query = brands[index].query
+		const result = brandSuggestions(query, legacy, [], [brands[index]])
+		assert.deepEqual(result.items, [oldBrand])
+		assert.equal(result.exact, oldBrand)
+	}
+	const saved = createSearchFavorite('우리 피자', [])!
+	const custom = brandSuggestions('우리피자', legacy, [saved], brands.slice(5))
+	assert.deepEqual(custom.items, [saved, brands[7]])
+	assert.equal(custom.exact, saved)
+	const repeated = brandSuggestions(
+		'OUR pizza',
+		legacy,
+		[brands[5]],
+		[brands[5]],
+	)
+	assert.deepEqual(repeated.items, [brands[5]])
+	assert.equal(repeated.exact, brands[5])
+	assert.equal(
+		brandSuggestions('우리', legacy, [brands[5]], []).exact,
+		undefined,
+	)
+})
+
+test('잘못된 공정위 응답과 HTTP 오류를 빈 검색 결과로 처리하지 않는다', async () => {
+	for (const bad of [
+		{},
+		[null],
+		Array(14).fill(franchise),
+		...[
+			{ id: 'other' },
+			{ id: 'ftc-12345' },
+			{ id: 'ftc-' + '1'.repeat(21) },
+			{ name: '' },
+			{ name: '가'.repeat(61) },
+			{ industry: null },
+			{ subindustry: 1 },
+		].map(fields => [{ ...franchise, ...fields }]),
+	])
+		await assert.rejects(lookup(bad))
+	await assert.rejects(
+		requestFranchiseBrands(
+			'https://example.invalid',
+			'public',
+			'커피',
+			0,
+			new AbortController().signal,
+			async () => new Response(null, { status: 503 }),
+		),
 	)
 })

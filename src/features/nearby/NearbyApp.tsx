@@ -7,11 +7,7 @@ import { useForm } from 'react-hook-form'
 import Icon from '@components/Icon'
 import Modal from '@components/Modal'
 import { brandsInCategory, distanceMeters } from './model/search'
-import {
-	createSearchFavorite,
-	isPlaceFavorite,
-	placeFavoriteId,
-} from './model/favorites'
+import { isPlaceFavorite, placeFavoriteId } from './model/favorites'
 import type {
 	Brand,
 	Category,
@@ -38,6 +34,7 @@ import {
 import { useBrandCatalog } from './hooks/useBrandCatalog'
 import { useNearbyPlaces } from './hooks/useNearbyPlaces'
 import BrandDialog from './components/BrandDialog'
+import BrandSearch from './components/BrandSearch'
 import BrandMark from './components/BrandMark'
 import MapCanvas from './components/MapCanvas'
 import PlacesPanel, { type SheetState } from './components/PlacesPanel'
@@ -223,9 +220,10 @@ function NearbyContent({
 		storageAvailable,
 		migrationPending,
 	} = personal
-	const { register, handleSubmit, reset, setFocus } = useForm<{
+	const searchForm = useForm<{
 		query: string
 	}>({ defaultValues: { query: '' } })
+	const { reset } = searchForm
 	const preview = !process.env.NEXT_PUBLIC_KAKAO_JAVASCRIPT_KEY && !live
 	const nearby = useNearbyPlaces(
 		map,
@@ -610,38 +608,13 @@ function NearbyContent({
 								{origin.gps ? '내 위치 기준' : '검색 기준 위치'}
 							</span>
 						</div>
-						<form
-							className='search-box'
-							role='search'
-							onSubmit={handleSubmit(({ query }) => {
-								const text = query.trim()
-								if (!text) {
-									setFocus('query')
-									return
-								}
-								const search = createSearchFavorite(text, brands)
-								if (search) choose(search)
-								else notify('1~60글자의 가게 이름이나 검색어를 입력해 주세요.')
-							})}
-						>
-							<Icon name='search' />
-							<input
-								type='search'
-								placeholder='어디를 찾고 있나요?'
-								aria-label='주변에서 찾을 브랜드나 장소'
-								maxLength={60}
-								autoComplete='off'
-								enterKeyHint='search'
-								{...register('query')}
-							/>
-							<button
-								type='submit'
-								className='search-submit'
-								aria-label='장소 검색'
-							>
-								검색
-							</button>
-						</form>
+						<BrandSearch
+							form={searchForm}
+							brands={brands}
+							favorites={favorites}
+							onChoose={choose}
+							notify={notify}
+						/>
 						<nav
 							ref={categoryNav}
 							className='category-searches'
@@ -1299,6 +1272,11 @@ function NearbyContent({
 									즐겨찾기·브랜드 묶음·저장한 위치·검색 조합·마지막 검색 조건은
 									이 브라우저에 저장해요. 검색에 필요한 검색어와 좌표는
 									지도·검색 제공업체에 전달돼요.
+								</p>
+								<p>
+									브랜드를 추천할 때는 입력 중인 검색어를 Supabase로 보내
+									공정거래위원회 가맹 브랜드 목록에서 찾아요. 현재 위치는 보내지
+									않아요.
 								</p>
 								<a
 									href='https://www.openstreetmap.org/copyright'
